@@ -18,6 +18,8 @@ use strangecoin_storage::{
     verify_file as verify_snapshot_file, Cf, RocksDbEngine, StorageEngine, META_TIP_HEIGHT,
 };
 
+use crate::storage::upgrade::upgrade_v1_account_values;
+
 /// Parsed arguments for `snapshot export` / `snapshot import`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SnapshotArgs {
@@ -101,6 +103,9 @@ pub fn snapshot(args: &[String]) -> Result<i32, String> {
 
     let engine = RocksDbEngine::open(&parsed.data_dir)
         .map_err(|e| format!("не удалось открыть БД {}: {e}", parsed.data_dir.display()))?;
+    // BF-S3-P02: a v1 database must be rewritten before export, otherwise
+    // the v2 snapshot body would carry legacy JSON account values.
+    upgrade_v1_account_values(&engine).map_err(|e| format!("не удалось обновить схему БД: {e}"))?;
     let dyn_engine: &dyn StorageEngine = &engine;
 
     match parsed.action {

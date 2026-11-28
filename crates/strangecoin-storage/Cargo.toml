@@ -35,19 +35,15 @@ blake3 = "1"
 # hit/miss decisions); bumps go through SCIP after mainnet freeze.
 lru = "=0.19.0"
 # S3-P13 snapshot: pure-core types for commitment verification —
-# `Account` decode + `SparseMerkleTrie::compute_root` (ADR-0026 step c)
-# and `serialize::serialize_block` for the tip-block body section.
+# canonical binary `Account` codec (BF-S3-P02) + `SparseMerkleTrie::compute_root`
+# (ADR-0026 step c) and `serialize::serialize_block` for the tip-block body.
+# serde_json was removed here: no account body is JSON anymore.
 # Dependency direction storage→core is allowed (ADR-0024 §Decision; core
 # is pure 0-I/O); the reverse (core→storage) stays forbidden.
 strangecoin-core = { path = "../strangecoin-core" }
 # S3-P13: hex for `snapshot-{height}-{state_root_hex}.scsnap` filenames and
 # hex `Block::hash` ↔ `[u8;32]` conversions in the tip-block cross-check.
 hex = "0.4"
-# S3-P13: decode the stored flat-form account bytes during verify step (c)
-# — same encoding the monolith `codec::encode_account` writes (S3-P07
-# deviation: core has no binary Account codec; fixed-order serde_json).
-serde_json = "1.0"
-
 [features]
 default = ["rocksdb"]
 # Enables the RocksDbEngine backend (S3-P06) and StorageError's

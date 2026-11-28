@@ -4,6 +4,22 @@
 
 Accepted (2026-10-30) — S3-P03
 
+**Amendment (2026-11-28, BF-S3-P02) — body encoding is now the core binary
+Account codec.** The S3-P13 implementation used raw state-CF bytes (flat
+`serde_json`) for account bodies — a documented deviation from the decision
+table below. BF-S3-P02 added `encode_account`/`decode_account` to pure
+`strangecoin-core` and closed that deviation: `format_version` is bumped
+1 → **2**, account records carry the 18-/82-byte canonical binary value, and
+export re-canonicalizes every value so a v2 file cannot embed legacy JSON.
+Version-1 `.scsnap` files are transport artifacts, not persistent storage:
+they are rejected by the existing fail-closed version gate with an
+actionable "regenerate snapshot" error; no back-compat parser is added.
+serde_json remains allowed only for the optional sidecar manifest (and is
+no longer a dependency of `strangecoin-storage` at all). Verify step (c)
+keeps the same semantics — decode every body account, recompute the SMT
+root, compare to the header commitment. The forge test now mutates a binary
+balance byte and still fails step (c).
+
 ## Context
 
 ROADMAP3 Этап 3 requires "быстрая синхронизация новых узлов без скачивания
@@ -63,7 +79,7 @@ Stage 4+ residual.**
 | Aspect | Decision |
 |---|---|
 | **File name** | `snapshot-{height}-{state_root_hex}.scsnap` (height decimal, state root lowercase hex); self-describing for ops tooling |
-| **Header** | magic `SCSNAP01` (8 bytes ASCII), `format_version` (u8, starts at 1), `network_id` (u32 BE), `height` (u64 BE), `block_hash` ([u8; 32]), `state_root` ([u8; 32]), `receipts_root` ([u8; 32]) |
+| **Header** | magic `SCSNAP01` (8 bytes ASCII), `format_version` (u8, started at 1; **current 2** per BF-S3-P02 amendment), `network_id` (u32 BE), `height` (u64 BE), `block_hash` ([u8; 32]), `state_root` ([u8; 32]), `receipts_root` ([u8; 32]) |
 | **Body — accounts** | one record per account: address (canonical bytes) ‖ canonical `AccountState` encoding; **sorted lexicographically by address** |
 | **Body — contract storage** | one record per slot: address ‖ slot key ‖ value bytes; **sorted by (address, slot)** |
 | **Body encoding** | **canonical binary serialization from `strangecoin-core`** (blake3 ecosystem, `FORMAT_VERSION`-aligned); serde_json is allowed **only** as an optional sidecar manifest for tooling, never as the body |
@@ -75,7 +91,7 @@ Stage 4+ residual.**
 | **Transport (residual)** | P2P `GET_SNAPSHOT` message — Stage 4+ residual (would require new wire message, rate-limit class, capability gating, Erlay/compact interaction in `strangecoin-net`) |
 | **Application** | import → run verification (a)–(c) → write `state` CF + `contract_storage` CF + `meta` tip = `height` → resume headers-first sync (Stage 1) to current tip → trusted only after (d). No block bodies below `height` are needed to *apply*; they remain needed only if the operator later wants deep replay |
 | **Interaction with pruning** | snapshots capture **current state only**, not `state_history` (ADR-0025); a snapshot-bootstrapped node's history window starts at the import height |
-| **Format evolution** | `format_version` byte gates parsers: unknown version → reject (fail-closed, same rail as ADR-0024 schema versioning); additive fields require a version bump |
+| **Format evolution** | `format_version` byte gates parsers: unknown version → reject (fail-closed, same rail as ADR-0024 schema versioning); additive fields require a version bump; v1 → v2 (BF-S3-P02) changed account body encoding, so v1 files are explicitly rejected with a "regenerate snapshot" message |
 
 ### Threat mitigations (Stage 2 residual §1)
 

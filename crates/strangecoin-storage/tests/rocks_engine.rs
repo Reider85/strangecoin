@@ -15,7 +15,7 @@ use std::process::Command;
 use strangecoin_storage::{
     block_by_height_key, decode_block_height_key, decode_mempool_key, encode_schema_version,
     mempool_key, mempool_sender_prefix, meta_key, Cf, RocksDbEngine, StorageEngine, StorageError,
-    WriteBatchOp, META_SCHEMA_VERSION, SCHEMA_VERSION,
+    WriteBatchOp, LEGACY_SCHEMA_VERSION_V1, META_SCHEMA_VERSION, SCHEMA_VERSION,
 };
 
 /// Fixed-length bech32-like senders (the schema's fixed-length address
@@ -37,7 +37,29 @@ fn open_initializes_schema_version_on_a_fresh_db() {
         Some(encode_schema_version(SCHEMA_VERSION).to_vec()),
         "fresh DB must be initialized to SCHEMA_VERSION (ADR-0024 guard)"
     );
-    assert_eq!(SCHEMA_VERSION, 1);
+    assert_eq!(SCHEMA_VERSION, 2);
+}
+
+#[test]
+fn legacy_schema_v1_is_accepted_for_the_rewrite_window() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let engine = RocksDbEngine::open(dir.path()).unwrap();
+        engine
+            .put(
+                Cf::Meta,
+                &meta_key(META_SCHEMA_VERSION),
+                &encode_schema_version(LEGACY_SCHEMA_VERSION_V1),
+            )
+            .unwrap();
+    }
+    let engine = RocksDbEngine::open(dir.path()).expect("v1 must stay readable until rewrite");
+    assert_eq!(
+        engine
+            .get(Cf::Meta, &meta_key(META_SCHEMA_VERSION))
+            .unwrap(),
+        Some(encode_schema_version(LEGACY_SCHEMA_VERSION_V1).to_vec())
+    );
 }
 
 #[test]

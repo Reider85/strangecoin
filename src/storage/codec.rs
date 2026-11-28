@@ -9,8 +9,9 @@
 //! |---|---|---|
 //! | block | [`serialize_block`](strangecoin_core::serialize) | canonical binary (project constraint) |
 //! | mempool tx | `serialize_transaction_signed` | canonical, carries the signature (txid preimage) |
-//! | account (state + state_history) | serde_json flat form | *Deviation (S3-P07):* ADR-0024 says "canonical bytes", but core has no binary `Account` codec; the flat `{balance,nonce,code_hash?,storage_root?}` form is a fixed-order struct encoding — deterministic, and the value is derived state (invariant #1), never a consensus preimage |
-//! | contract slot | raw bytes | the value *is* the slot; the key carries `address ‖ slot` |
+//! | account (state + state_history) | `strangecoin_core::serialize::encode_account` | canonical binary v2 (`[ver][tag][balance BE][nonce BE]` + contract hashes); BF-S3-P02 closed the S3-P07 serde_json deviation (ADR-0024 Amendment A) |
+//! | account — legacy v1 read | flat serde_json | read-only compatibility until the one-shot rewrite in [`crate::storage::upgrade`] flips `meta.schema_version` to 2; never written again |
+//! | contract slot | raw bytes | the value *is* the slot; the key carries `address ‖ slot` (already binary — no framing introduced by BF-S3-P02; `contract_storage` values are opaque VM slot bytes, not accounts) |
 //! | tip height / difficulty / chain id | big-endian integers | fixed width, matches the schema's BE rule |
 //! | tip hash | 32 raw bytes of the hex `Block::hash` | ADR-0024 meta table: "32-byte value" |
 //!
@@ -51,14 +52,21 @@ pub(crate) fn decode_tx(bytes: &[u8]) -> Result<Transaction, StorageError> {
 
 // ---------------------------------------------------------------- accounts
 
-/// serde_json of a fixed-order struct: encoding a primitive-field enum
-/// struct cannot fail (documented in the module table).
+/// Canonical binary v2 value (BF-S3-P02): pure core codec, never JSON.
 pub(crate) fn encode_account(account: &AccountState) -> Vec<u8> {
-    serde_json::to_vec(account).expect("AccountState serialization cannot fail")
+    strangecoin_core::serialize::encode_account(account)
 }
 
+/// Read-both decoder: legacy flat JSON starts with `{` (the binary codec's
+/// version byte is `2`, so the two forms cannot be confused). JSON is
+/// **read-only** — the one-shot rewrite in `storage::upgrade` converts such
+/// values and flips the schema version in the same atomic batch.
 pub(crate) fn decode_account(bytes: &[u8]) -> Result<AccountState, StorageError> {
-    serde_json::from_slice(bytes).map_err(|_| corrupt("account decode failed"))
+    if bytes.first() == Some(&b'{') {
+        return serde_json::from_slice(bytes)
+            .map_err(|_| corrupt("legacy account JSON decode failed"));
+    }
+    strangecoin_core::serialize::decode_account(bytes).map_err(|_| corrupt("account decode failed"))
 }
 
 // ----------------------------------------------------------- meta scalars

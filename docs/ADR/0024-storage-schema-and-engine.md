@@ -4,6 +4,37 @@
 
 Accepted (2026-10-30) — S3-P01
 
+**Amendment A (2026-11-28, BF-S3-P02) — Value encoding & schema v2.** The
+original §Decision "Values" row promised canonical bytes for `AccountState`,
+but S3-P07 implemented a fixed-order `serde_json` value (documented deviation:
+core had no binary account codec). That deviation is now closed:
+
+- **Canonical account value codec** lives in pure `strangecoin-core`:
+  `encode_account`/`decode_account` with
+  `[version=2][tag][balance u64 BE][nonce u64 BE]` + contract
+  `[code_hash 32][storage_root 32]` (18 / 82 bytes). It is a *value* format,
+  independent of the block/tx wire `FORMAT_VERSION`; block hashes are
+  unaffected. Golden vectors, proptest round-trips and strict decode
+  negatives pin it in `crates/strangecoin-core/tests/account_codec.rs`.
+- **`SCHEMA_VERSION` 1 → 2.** `meta.schema_version` is now 2 for newly
+  created databases. Version **1 is a known readable legacy version** (same
+  key layout, flat-JSON account values) and is accepted by the open guard
+  only for the rewrite window; any other version remains fail-closed with
+  `StorageError::SchemaVersion`, and a non-4-byte value stays `Corrupt`.
+- **Compatibility strategy: read-both / write-new + one-shot rewrite.**
+  `src/storage/codec.rs` decodes v1 JSON (`{` first byte) or v2 binary and
+  only ever writes binary. On open, `src/storage/upgrade.rs` rewrites all
+  `state` and `state_history` account values (skipping S3-P12 expiry
+  markers) and flips `meta.schema_version` to 2 in the **same atomic
+  WriteBatch** + flush. A crash before the batch leaves v1 intact and the
+  rewrite is retried; no silent engine-level auto-upgrade was introduced.
+  `contract_storage` slot values stay raw opaque bytes (already binary,
+  key-framed) — no framing change.
+- **Snapshot format version 2** (ADR-0026 amendment): account bodies use the
+  same core codec, are re-canonicalized on export, and v1 `.scsnap` files
+  are rejected with an actionable "regenerate snapshot" error (transport
+  artifacts get no back-compat).
+
 ## Context
 
 ADR-0008 (Accepted) decided *that* Strangecoin migrates from `rusty-leveldb`
@@ -56,10 +87,12 @@ Additional forces at play:
 
 **We will introduce `crates/strangecoin-storage` (S3-P04) exposing a
 `StorageEngine` trait over seven RocksDB column families with a versioned
-key schema (`SCHEMA_VERSION = 1`), per-block/per-account/per-transaction
+key schema (`SCHEMA_VERSION = 1`, superseded to **2** by Amendment A for
+canonical binary account values), per-block/per-account/per-transaction
 value keys (eliminating the chain blob), and a fail-closed schema-version
-guard; upgrades happen only through `migrations.rs`, never implicitly on
-open.**
+guard; upgrades happen only at the monolith edge (`migrations.rs` for the
+legacy LevelDB blob, `upgrade.rs` for the v1 → v2 account rewrite), never
+implicitly inside the engine.**
 
 | Aspect | Decision |
 |---|---|
@@ -67,7 +100,7 @@ open.**
 | Column families | **7**: `meta`, `blocks`, `state`, `transactions`, `contract_storage`, `state_history`, `mempool` (table below) |
 | Key encoding | pure functions in `schema.rs`: big-endian `u64` for heights/nonces, raw address/slot/txid bytes; lexicographic key order == numeric order for height-prefixed keys |
 | Values | **opaque bytes** at the engine boundary; encode/decode of core types (`Block`, `AccountState`, `Transaction`) happens at the monolith edge. `strangecoin-storage` may depend on `strangecoin-core` (pure, 0 I/O) for the snapshot/witness modules (S3-P11/S3-P13); the reverse dependency is forbidden |
-| Schema versioning | `meta.schema_version: u32`; legacy LevelDB blob layout = **0**, this schema = **1**; fresh DB → initialize to 1; existing DB with different value → `StorageError::SchemaVersion { found, expected }` fail-closed; upgrades only via `migrations.rs` (S3-P08) |
+| Schema versioning | `meta.schema_version: u32`; legacy LevelDB blob layout = **0**, this schema = **1**, canonical-binary account layout = **2** (Amendment A); fresh DB → initialize to 2; existing DB with any other version than 1 or 2 → `StorageError::SchemaVersion { found, expected }` fail-closed; bad length → `Corrupt`; upgrades only at the monolith edge (S3-P08 / BF-S3-P02) |
 | Trait surface | `get` / `put` / `delete` / `write_batch` (atomic) / `iterate_prefix` (sorted, deterministic) / `flush`; `Cf` enum mirrors the CF list; **raw DB handle never leaves the crate** (ADR-0008 Decision, now binding) |
 | Concurrency | `rocksdb::DB` is thread-safe ⇒ no `Arc<Mutex<DB>>` inside the engine; the DB-lock level disappears from the monolith lock ordering (S3-P07 documents the new order) |
 | Write path | adopt-block writes **O(changed records)**: changed accounts → `state`, block → `blocks` + `hash → height` index, txs → `transactions` (`txid → (height, tx_index)` index + raw copy) + `mempool` deletes, touched pre-state → `state_history`, touched contracts → `storage_root` cache; reorg deletes the superseded fork's index records before the new-tail puts; no full-chain or full-state rewrite (S3-P09) |

@@ -57,6 +57,52 @@ confirmed by commits).
 
 ---
 
+## 3.0.2 — canonical binary Account codec (schema v2)
+
+**Status**: Unreleased / post-`v3.0.0-stage3` bugfix (BF-S3-P02)
+**Date**: 2026-11-28
+**Prompt**: `analytics/BUGFIXES-stage3.md` BF-S3-P02
+
+### Что сделано
+
+- **Канонический бинарный Account-кодек в pure core** (`strangecoin-core::encode_account` /
+  `decode_account`): `[version=2][tag][balance BE][nonce BE]` + contract hashes
+  (18 / 82 байта), golden-векторы, proptest round-trip, strict-негативы.
+  Закрыто deviation S3-P07 (fixed-order `serde_json` в `state`/`state_history`).
+- **`SCHEMA_VERSION` 1 → 2**: свежие БД пишут 2; версия 1 остаётся читаемой и
+  переписывается один раз при открытии (`src/storage/upgrade.rs`) в том же
+  атомарном `WriteBatch`, что и flip `meta.schema_version`; все остальные версии
+  и некорректная длина по-прежнему fail-closed. `contract_storage` слоты остаются
+  raw bytes (framing не вводится).
+- **Snapshot format v2**: account body — тот же core-кодек, экспорт
+  ре-канонизирует значения; старые `.scsnap` (v1) reject'ятся с понятным
+  «regenerate snapshot»; `serde_json` удалён из `strangecoin-storage`.
+- **Документы**: аменда ADR-0024 (Value encoding / schema v2) и ADR-0026
+  (body encoding / format v2), уточнение инварианта #23 и V-46 (v1 — читаемое
+  исключение), STAGE3_SUMMARY §4/§6.6.
+
+### Breaking changes (pre-mainnet)
+
+- Изменился формат значения аккаунта в БД и формат snapshot-файла; после mainnet
+  freeze такие изменения — только через SCIP + activation height. Существующие
+  v1-БД конвертируются автоматически при первом открытии одним атомарным
+  batch'ом; v1 `.scsnap` нужно перегенерировать текущей нодой.
+
+### Проверка
+
+- `cargo test -p strangecoin-core --test account_codec` + `cargo test -p strangecoin-core` — green;
+  `cargo test -p strangecoin-storage` — 44/44 green (incl. v1 guard, v2 snapshot forge/reject).
+- `cargo test -p strangecoin --lib` + таргетированные suite
+  (`account_codec_migration`, `snapshot_sync`, `per_block_writes`, `indices`,
+  `pruning`, `mempool_persistence`) — green; legacy-нога
+  (`--features legacy-migrate --test leveldb_migration --test address_migration`) — green.
+- `cargo check --workspace` / `cargo fmt --all -- --check` — green.
+- Полный `cargo test --workspace` на Windows-хосте был прерван после ~45 мин
+  на параллельной линковке тест-бинарей (известный gotcha AGENTS.md); все
+  затронутые изменениями suite прогонялись чанками и зелёные.
+
+---
+
 ## 3.0.1 — post-tag follow-up: LevelDB reader out of runtime deps
 
 **Status**: Unreleased / post-`v3.0.0-stage3` bugfix (BF-S3-P01)

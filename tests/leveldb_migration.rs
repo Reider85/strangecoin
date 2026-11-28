@@ -26,7 +26,7 @@ use strangecoin::config::StorageConfig;
 use strangecoin::storage::{
     contract_storage_key, decode_block_height_key, decode_schema_version, meta_key, state_key, Cf,
     RocksDbEngine, StorageEngine, META_DIFFICULTY, META_SCHEMA_VERSION, META_TIP_HASH,
-    META_TIP_HEIGHT,
+    META_TIP_HEIGHT, SCHEMA_VERSION,
 };
 use strangecoin::test_support::{
     blockchain_db_path_for_port, generate_keypair, random_port, sign_transaction, TestDir,
@@ -188,7 +188,7 @@ fn migrates_chain_state_contract_and_mempool_to_rocksdb() {
         .get(Cf::Meta, &meta_key(META_SCHEMA_VERSION))
         .expect("meta read")
         .expect("schema version must be initialized by the open guard");
-    assert_eq!(decode_schema_version(&version), Some(1));
+    assert_eq!(decode_schema_version(&version), Some(SCHEMA_VERSION));
 
     let block_entries = engine
         .iterate_prefix(Cf::Blocks, b"")
@@ -218,7 +218,7 @@ fn migrates_chain_state_contract_and_mempool_to_rocksdb() {
             .get(Cf::State, &state_key(address))
             .expect("state read")
             .unwrap_or_else(|| panic!("account {address} must be migrated"));
-        let decoded: AccountState = serde_json::from_slice(&raw).expect("account json");
+        let decoded: AccountState = strangecoin_core::decode_account(&raw).expect("binary account");
         assert_eq!(&decoded, account, "account {address} must round-trip");
     }
 

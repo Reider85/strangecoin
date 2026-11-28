@@ -18,7 +18,8 @@
 //!
 //! **Deviations (FBP, fixed in the S3-P13 commit):** tip block section in
 //! the body (ADR lists only accounts + storage — parent linkage needs the
-//! full block); account body = raw state-CF bytes (S3-P07 alignment);
+//! full block); account body = canonical binary `core::Account` (BF-S3-P02,
+//! format v2 — v1 files are explicitly rejected);
 //! `chain_base_height` partial-chain meta (beyond literal ADR «meta tip =
 //! height»); catch-up via direct `add_block` (headers-first for snapshot
 //! nodes is Stage 4+ residual).
@@ -31,6 +32,7 @@ use strangecoin::storage::{
     export_snapshot, import_snapshot, verify_snapshot_file, Cf, SnapshotError,
 };
 use strangecoin::BlockchainFacade;
+use strangecoin_core::encode_account;
 use strangecoin_core::state::sparse_merkle::SparseMerkleTrie;
 use strangecoin_core::types::Account;
 #[allow(unused_imports)]
@@ -76,7 +78,7 @@ fn all_accounts(bc: &BlockchainFacade) -> std::collections::HashMap<String, Acco
         .expect("iterate state")
     {
         let addr = String::from_utf8(key).expect("utf-8 address");
-        let account: Account = serde_json::from_slice(&value).expect("account json");
+        let account: Account = strangecoin_core::decode_account(&value).expect("binary account");
         out.insert(addr, account);
     }
     out
@@ -182,8 +184,8 @@ fn snapshot_node_catches_up_via_direct_blocks() {
     assert_eq!(root_b, a.tip().expect("A tip").state_root);
 }
 
-/// Negative: flip a balance digit inside the body, recompute the trailer
-/// so step (a) passes — step (c) state-root recomputation must reject.
+/// Negative: flip a balance byte in a binary account body, recompute the
+/// trailer so step (a) passes — step (c) state-root recomputation must reject.
 #[test]
 fn forged_body_is_rejected() {
     let (a, _dir_a, _wallet, _sk) = mined_chain("snap_forged", 5);
@@ -191,21 +193,16 @@ fn forged_body_is_rejected() {
     let snap_path = snap_dir.path().join("f.scsnap");
     export_snapshot(a.storage_engine().as_ref(), &snap_path, CHAIN_ID_REGTEST).expect("export");
 
+    let accounts = all_accounts(&a);
+    let (_, account) = accounts.iter().next().expect("at least one account");
+    let needle = encode_account(account);
     let mut bytes = std::fs::read(&snap_path).expect("read");
-    let needle = b"\"balance\":";
     let idx = bytes
         .windows(needle.len())
         .position(|w| w == needle)
-        .expect("balance field present");
-    let value_start = idx + needle.len();
-    let value_end = value_start
-        + bytes[value_start..]
-            .iter()
-            .position(|&b| b == b'}' || b == b',')
-            .expect("value end");
-    let d = &mut bytes[value_end - 1];
-    assert!(d.is_ascii_digit(), "expected digit");
-    *d = if *d == b'9' { b'0' } else { *d + 1 };
+        .expect("binary account value present");
+    // [version][tag][balance 8 BE]: index 9 is the balance LSB.
+    bytes[idx + 9] ^= 1;
     recompute_trailer(&mut bytes);
     std::fs::write(&snap_path, &bytes).expect("write");
 

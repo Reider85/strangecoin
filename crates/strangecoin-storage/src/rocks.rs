@@ -14,12 +14,18 @@
 //! - `meta.schema_version` absent (fresh database) → initialized to
 //!   [`SCHEMA_VERSION`];
 //! - present and equal → open succeeds;
-//! - present but different → [`StorageError::SchemaVersion`];
+//! - present as [`LEGACY_SCHEMA_VERSION_V1`] → open succeeds: v1 account
+//!   values are still readable, and the monolith performs a one-shot
+//!   atomic rewrite (`src/storage/upgrade.rs`, BF-S3-P02) that flips the
+//!   meta version to 2;
+//! - present as any other version → [`StorageError::SchemaVersion`];
 //! - present but not 4 bytes → [`StorageError::Corrupt`].
 //!
-//! There is **no auto-upgrade on open**: layout upgrades happen only in
-//! `migrations.rs` (S3-P08), never implicitly (ADR-0024 §Decision
-//! "Schema versioning").
+//! There is **no silent auto-upgrade on open**: the engine never rewrites
+//! values itself. Legacy conversions live at the monolith edge —
+//! `migrations.rs` (S3-P08, LevelDB blob → this schema) and `upgrade.rs`
+//! (BF-S3-P02, v1 JSON account values → canonical binary) — ADR-0024
+//! §Decision "Schema versioning".
 //!
 //! # Concurrency / lock ordering
 //!
@@ -55,7 +61,8 @@
 
 use crate::engine::{Cf, KvPair, StorageEngine, StorageError, WriteBatchOp};
 use crate::schema::{
-    decode_schema_version, encode_schema_version, meta_key, META_SCHEMA_VERSION, SCHEMA_VERSION,
+    decode_schema_version, encode_schema_version, meta_key, LEGACY_SCHEMA_VERSION_V1,
+    META_SCHEMA_VERSION, SCHEMA_VERSION,
 };
 
 use rocksdb::{
@@ -108,7 +115,8 @@ impl RocksDbEngine {
     }
 
     /// Fresh database → write `SCHEMA_VERSION`; existing → verify.
-    /// No auto-upgrade (ADR-0024): `migrations.rs` (S3-P08) owns that.
+    /// v1 is a known readable legacy version (BF-S3-P02 rewrite window);
+    /// any other mismatch stays fail-closed. No silent auto-upgrade here.
     fn init_schema_version(&self) -> Result<(), StorageError> {
         let handle = self.handle(Cf::Meta)?;
         match self.db.get_cf(handle, meta_key(META_SCHEMA_VERSION))? {
@@ -124,10 +132,12 @@ impl RocksDbEngine {
                 None => Err(StorageError::Corrupt(
                     "meta.schema_version: not a 4-byte big-endian u32",
                 )),
-                Some(found) if found != SCHEMA_VERSION => Err(StorageError::SchemaVersion {
-                    found,
-                    expected: SCHEMA_VERSION,
-                }),
+                Some(found) if found != SCHEMA_VERSION && found != LEGACY_SCHEMA_VERSION_V1 => {
+                    Err(StorageError::SchemaVersion {
+                        found,
+                        expected: SCHEMA_VERSION,
+                    })
+                }
                 Some(_) => Ok(()),
             },
         }

@@ -48,13 +48,23 @@
 /// On-disk schema version written to `meta` CF under
 /// [`META_SCHEMA_VERSION`].
 ///
-/// `1` = this per-block/per-account layout (ADR-0024). `0` is reserved
-/// for the legacy LevelDB blob schema (`chain`/`balances` blobs —
+/// `2` = this per-block/per-account layout with canonical binary account
+/// values (BF-S3-P02, ADR-0024 Amendment A). `1` = the same key layout but
+/// flat-JSON account values (S3-P05/S3-P07); it is a **known compatible**
+/// version accepted by the open guard only until the monolith's one-shot
+/// rewrite converts the values and flips `meta` to 2 atomically. `0` is
+/// reserved for the legacy LevelDB blob schema (`chain`/`balances` blobs —
 /// ADR-0024 §Context), which only `migrations.rs` (S3-P08) ever reads.
 /// The guard itself lives in `RocksDbEngine::open` (S3-P06): fresh DB →
-/// initialize to `1`, existing DB with a different value →
-/// `StorageError::SchemaVersion` (fail-closed, no auto-upgrade).
-pub const SCHEMA_VERSION: u32 = 1;
+/// initialize to [`SCHEMA_VERSION`], existing DB with any other value →
+/// `StorageError::SchemaVersion` (fail-closed, no silent auto-upgrade).
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// Last legacy schema version whose account values are still readable
+/// (`{balance,nonce,code_hash?,storage_root?}` flat JSON). Accepted by the
+/// guard for the duration of the BF-S3-P02 rewrite window; all other
+/// versions besides [`SCHEMA_VERSION`] remain fail-closed.
+pub const LEGACY_SCHEMA_VERSION_V1: u32 = 1;
 
 /// Known `meta` CF name keys (ADR-0024 §Column families → `meta`).
 ///
@@ -372,13 +382,14 @@ mod tests {
 
     #[test]
     fn schema_version_constant_and_roundtrip() {
-        assert_eq!(SCHEMA_VERSION, 1, "ADR-0024 fixes schema v1");
+        assert_eq!(SCHEMA_VERSION, 2, "BF-S3-P02 bumps schema to v2");
+        assert_eq!(LEGACY_SCHEMA_VERSION_V1, 1);
 
-        assert_eq!(encode_schema_version(SCHEMA_VERSION), [0, 0, 0, 1]);
+        assert_eq!(encode_schema_version(SCHEMA_VERSION), [0, 0, 0, 2]);
         assert_eq!(encode_schema_version(0), [0, 0, 0, 0]);
         assert_eq!(encode_schema_version(u32::MAX), [0xff, 0xff, 0xff, 0xff]);
 
-        for v in [0u32, 1, 42, u32::MAX] {
+        for v in [0u32, 1, 2, 42, u32::MAX] {
             assert_eq!(decode_schema_version(&encode_schema_version(v)), Some(v));
         }
         assert_eq!(decode_schema_version(&[0, 0, 1]), None, "wrong length");

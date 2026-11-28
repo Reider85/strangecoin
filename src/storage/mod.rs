@@ -16,6 +16,9 @@
 //! example (`--features legacy-migrate`). The node open path fails closed
 //! on a legacy directory with the conversion command instead of migrating.
 //!
+//! BF-S3-P02: [`upgrade`] performs a one-shot v1 → v2 account-value rewrite
+//! on open (canonical binary codec, atomic batch + meta version flip).
+//!
 //! Lock ordering (ADR-0024 §Decision "Concurrency"): the RocksDB engine is
 //! `Send + Sync` with no interior mutex, so the Stage 1 `Arc<Mutex<DB>>`
 //! level is gone from the hierarchy — see the re-documented order in
@@ -27,6 +30,7 @@ pub mod acp_nonce;
 pub mod codec;
 #[cfg(feature = "legacy-migrate")]
 pub mod migrations;
+pub mod upgrade;
 
 pub use acp_nonce::MetaNonceStore;
 pub use strangecoin_storage::schema;
@@ -124,6 +128,9 @@ impl Storage {
     ) -> Result<Self, StrangecoinError> {
         std::fs::create_dir_all(path)?;
         let engine = RocksDbEngine::open(path)?;
+        // BF-S3-P02: v1 databases stay readable; convert their account
+        // values once, atomically, before any facade reads them.
+        upgrade::upgrade_v1_account_values(&engine)?;
         let boxed: Arc<dyn StorageEngine> = if block_cache_capacity == 0 {
             Arc::new(engine)
         } else {

@@ -64,8 +64,8 @@ pub use schema::{
     decode_mempool_key, decode_schema_version, decode_state_history_key, decode_tx_index_value,
     encode_expiry_marker_value, encode_schema_version, encode_tx_index_value, expiry_marker_key,
     mempool_key, mempool_sender_prefix, meta_key, state_history_key, state_key, tx_index_key,
-    tx_raw_key, KeyPrefix, META_CHAIN_BASE, META_CHAIN_ID, META_DIFFICULTY, META_SCHEMA_VERSION,
-    META_TIP_HASH, META_TIP_HEIGHT, SCHEMA_VERSION,
+    tx_raw_key, KeyPrefix, LEGACY_SCHEMA_VERSION_V1, META_CHAIN_BASE, META_CHAIN_ID,
+    META_DIFFICULTY, META_SCHEMA_VERSION, META_TIP_HASH, META_TIP_HEIGHT, SCHEMA_VERSION,
 };
 pub use snapshot::{
     default_filename, export, import, verify_file, SnapshotError, SnapshotHeader,

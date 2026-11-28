@@ -978,8 +978,8 @@ impl Blockchain {
         // without indices) carries a tip but no hash-index entry for it:
         // rebuild every index record for the whole in-memory chain in
         // this same atomic batch. Fresh DBs (no tip) take the normal
-        // per-height path below; the keys are additive, so
-        // `SCHEMA_VERSION` stays 1 (pre-mainnet, no schema bump).
+        // per-height path below; the keys are additive and account values
+        // go through the canonical binary codec (BF-S3-P02, schema v2).
         //
         // The probe is the **persisted** tip (the DB's last written
         // block), never the in-memory one: a block adopted from a peer

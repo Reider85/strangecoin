@@ -31,14 +31,15 @@
 //!    `chain_base_height` becomes that window's start. Step (d) of the
 //!    verification (`tip_block.hash == header.block_hash`) is checked
 //!    locally at import time rather than only after a network catch-up.
-//! 2. **Account body encoding = raw state-CF bytes** (serde_json flat
-//!    form, the same encoding `codec::encode_account` writes — S3-P07
-//!    documented deviation: core has no binary Account codec). The ADR
-//!    says "canonical binary from strangecoin-core"; a new binary codec
-//!    would diverge from what the DB actually stores without improving
-//!    integrity (the blake3 trailer covers the bytes either way). Verify
-//!    step (c) decodes these bytes into `core::Account` for
-//!    `SparseMerkleTrie::compute_root`.
+//! 2. **Account body encoding = canonical binary `core::Account`**
+//!    (BF-S3-P02, format_version 2). BF-S3-P02 closed the S3-P07 deviation:
+//!    accounts are encoded by `strangecoin_core::serialize::encode_account`
+//!    (re-canonicalized on export so even an unrewritten v1 database cannot
+//!    leak flat JSON into a v2 file). Verify step (c) decodes them with the
+//!    strict core codec for `SparseMerkleTrie::compute_root`. Version-1
+//!    `.scsnap` files are transport artifacts, not persistent storage: they
+//!    are explicitly rejected with a "regenerate snapshot" error (no
+//!    back-compat by design, ADR-0026 Amendment).
 //!
 //! ## Determinism (Stage 3 checklist)
 //!
@@ -61,6 +62,7 @@ use strangecoin_core::consensus::MEDIAN_TIME_WINDOW;
 use strangecoin_core::serialize::serialize_block;
 use strangecoin_core::state::sparse_merkle::SparseMerkleTrie;
 use strangecoin_core::types::{Account, Block};
+use strangecoin_core::{decode_account, encode_account};
 
 use crate::engine::{Cf, StorageEngine, StorageError, WriteBatchOp};
 use crate::schema::{
@@ -70,9 +72,11 @@ use crate::schema::{
 
 /// Magic bytes at offset 0 of every `.scsnap` file (ADR-0026).
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"SCSNAP01";
-/// Current format version; unknown versions are rejected fail-closed
-/// (same rail as ADR-0024 schema versioning).
-pub const SNAPSHOT_FORMAT_VERSION: u8 = 1;
+/// Current format version: v2 carries canonical binary account bodies
+/// (BF-S3-P02); v1 carried flat-JSON bodies and is rejected on read with
+/// an actionable "regenerate snapshot" error. Unknown versions stay
+/// fail-closed (same rail as ADR-0024 schema versioning).
+pub const SNAPSHOT_FORMAT_VERSION: u8 = 2;
 /// Fixed header size: 8 + 1 + 4 + 8 + 32 + 32 + 32.
 pub const SNAPSHOT_HEADER_LEN: usize = 117;
 /// Trailer size (blake3 output).
@@ -105,7 +109,9 @@ pub enum SnapshotError {
     #[error("snapshot tip block hash mismatch: header {header}, block {block}")]
     TipBlockHashMismatch { header: String, block: String },
 
-    #[error("snapshot format version {0} is not supported")]
+    #[error(
+        "snapshot format version {0} is not supported; regenerate snapshot with the current node"
+    )]
     UnsupportedFormatVersion(u8),
 
     #[error("database already has a chain (tip meta present); import requires a fresh store")]
@@ -219,10 +225,16 @@ pub fn export(
     for (key, value) in &accounts {
         let addr_len =
             u16::try_from(key.len()).map_err(|_| SnapshotError::Corrupt("address too long"))?;
+        // Re-canonicalize: a v2 snapshot must never carry v1 JSON bytes,
+        // even if the engine was opened without the monolith's one-shot
+        // rewrite (BF-S3-P02).
+        let account =
+            decode_account(value).map_err(|_| SnapshotError::Corrupt("account decode failed"))?;
+        let canonical = encode_account(&account);
         body.extend_from_slice(&addr_len.to_be_bytes());
         body.extend_from_slice(key);
-        body.extend_from_slice(&(value.len() as u32).to_be_bytes());
-        body.extend_from_slice(value);
+        body.extend_from_slice(&(canonical.len() as u32).to_be_bytes());
+        body.extend_from_slice(&canonical);
     }
     let slot_count_src = storage
         .iter()
@@ -321,8 +333,8 @@ pub fn verify_file(
     // (c) state root recomputation from body accounts (forged mitigation).
     let mut map: HashMap<String, Account> = HashMap::with_capacity(accounts.len());
     for (addr, value) in &accounts {
-        let account: Account = serde_json::from_slice(value)
-            .map_err(|_| SnapshotError::Corrupt("account decode failed"))?;
+        let account =
+            decode_account(value).map_err(|_| SnapshotError::Corrupt("account decode failed"))?;
         map.insert(addr.clone(), account);
     }
     let recomputed = SparseMerkleTrie::compute_root(&map);
@@ -698,11 +710,10 @@ mod tests {
         let tip = blocks.last().expect("window non-empty").clone();
         let tip_hash_raw = strangecoin_core::serialize::block_hash(&tip);
 
-        let account_json = serde_json::to_vec(&Account::eoa(balance, 1)).expect("json");
         let mut ops = vec![WriteBatchOp::Put {
             cf: Cf::State,
             key: addr.as_bytes().to_vec(),
-            value: account_json,
+            value: encode_account(&Account::eoa(balance, 1)),
         }];
         for blk in &blocks {
             ops.push(WriteBatchOp::Put {
@@ -750,7 +761,7 @@ mod tests {
     #[test]
     fn header_round_trip() {
         let h = SnapshotHeader {
-            format_version: 1,
+            format_version: SNAPSHOT_FORMAT_VERSION,
             network_id: 3,
             height: 42,
             block_hash: hex::encode([0x11; 32]),
@@ -791,7 +802,7 @@ mod tests {
             .get(Cf::State, addr.as_bytes())
             .expect("get")
             .expect("account present");
-        let account: Account = serde_json::from_slice(&got).expect("decode");
+        let account = decode_account(&got).expect("decode");
         assert_eq!(account.balance(), 1000);
 
         // Tip meta + chain base (recent window starts at 15-10 = 5).
@@ -872,32 +883,19 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         export(&engine, &path, 3).expect("export");
 
-        // Flip a balance digit inside the account JSON value, then
-        // recompute the trailer so step (a) passes and step (c) fires.
+        // Flip the low byte of the BE balance in the binary account value,
+        // then recompute the trailer so step (a) passes and step (c) fires.
         let mut bytes = std::fs::read(&path).expect("read");
-        // Find `"balance":1000` (or similar) and bump the last digit.
         let body_start = SNAPSHOT_HEADER_LEN;
         let body_end = bytes.len() - SNAPSHOT_TRAILER_LEN;
-        let needle = b"\"balance\":";
+        let needle = encode_account(&Account::eoa(1000, 1));
         let region = &bytes[body_start..body_end];
         let idx = region
             .windows(needle.len())
             .position(|w| w == needle)
-            .expect("balance field present");
-        // The value starts right after the needle; flip its last digit.
-        let value_start = body_start + idx + needle.len();
-        let value_end = value_start
-            + region[idx + needle.len()..]
-                .iter()
-                .position(|&b| b == b'}' || b == b',')
-                .expect("value end");
-        // Increment the last ASCII digit (wraps 9→0, good enough).
-        let d = &mut bytes[value_end - 1];
-        if d.is_ascii_digit() {
-            *d = if *d == b'9' { b'0' } else { *d + 1 };
-        } else {
-            panic!("expected digit at {value_end}");
-        }
+            .expect("binary account value present");
+        // [version][tag][balance 8 BE]: index 9 is the balance LSB.
+        bytes[body_start + idx + 9] ^= 1;
         // Recompute trailer over header ‖ body.
         let (rest, _) = bytes.split_at(bytes.len() - SNAPSHOT_TRAILER_LEN);
         let checksum = blake3::hash(rest);
@@ -910,6 +908,31 @@ mod tests {
             matches!(err, SnapshotError::StateRootMismatch { .. }),
             "{err:?}"
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn version_one_snapshot_is_rejected_with_regenerate_hint() {
+        let engine = SnapEngine::new();
+        seed(&engine, 1, 1, 3);
+        let path = tmp_file("v1");
+        let _ = std::fs::remove_file(&path);
+        export(&engine, &path, 3).expect("export");
+
+        let mut bytes = std::fs::read(&path).expect("read");
+        bytes[8] = 1; // header format_version
+        let (rest, _) = bytes.split_at(bytes.len() - SNAPSHOT_TRAILER_LEN);
+        let checksum = blake3::hash(rest);
+        let n = bytes.len();
+        bytes[n - SNAPSHOT_TRAILER_LEN..].copy_from_slice(checksum.as_bytes());
+        std::fs::write(&path, &bytes).expect("write");
+
+        let err = verify_file(&path, 3).expect_err("v1 file must be rejected");
+        assert!(
+            matches!(err, SnapshotError::UnsupportedFormatVersion(1)),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("regenerate snapshot"), "{err}");
         let _ = std::fs::remove_file(&path);
     }
 

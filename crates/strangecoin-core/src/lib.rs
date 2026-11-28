@@ -16,7 +16,10 @@ pub mod vm;
 
 pub use chain_selector::{ChainInfo, ChainSelector};
 pub use error::CoreError;
-pub use serialize::{compute_receipts_root, compute_tx_root, merkle_root, serialize_receipt};
+pub use serialize::{
+    compute_receipts_root, compute_tx_root, decode_account, encode_account, merkle_root,
+    serialize_receipt, ACCOUNT_FORMAT_VERSION,
+};
 pub use state::witness::{
     build_witness, deserialize_state_witness, serialize_state_witness, verify_block_stateless,
     AccountProof, StateWitness, WITNESS_FORMAT_VERSION,

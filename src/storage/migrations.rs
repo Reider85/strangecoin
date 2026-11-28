@@ -225,8 +225,10 @@ fn build_ops(snapshot: &LegacySnapshot) -> Result<Vec<WriteBatchOp>, StorageErro
     Ok(ops)
 }
 
-/// Open a fresh RocksDB at `dir` (schema version 1 is initialized by the
-/// engine guard) and land the snapshot in one atomic batch + flush.
+/// Open a fresh RocksDB at `dir` (schema version 2 is initialized by the
+/// engine guard; BF-S3-P02) and land the snapshot in one atomic batch +
+/// flush. Account values are written by `codec::encode_account` (canonical
+/// binary), so converted legacy databases never contain flat JSON values.
 fn write_snapshot(dir: &Path, snapshot: &LegacySnapshot) -> Result<MigrationReport, StorageError> {
     let engine = RocksDbEngine::open(dir)?;
     let ops = build_ops(snapshot)?;

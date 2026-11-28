@@ -4856,7 +4856,6 @@ dependencies = [
  "proptest",
  "rocksdb",
  "serde",
- "serde_json",
  "strangecoin-core",
  "tempfile",
  "thiserror 2.0.21",

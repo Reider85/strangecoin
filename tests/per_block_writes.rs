@@ -169,7 +169,7 @@ fn adopt_writes_only_changed_records_not_the_whole_chain() {
     let history_value = |address: &str| -> Option<strangecoin::AccountState> {
         entries.iter().find_map(|(key, value)| {
             if key.len() > 8 && &key[8..] == address.as_bytes() {
-                Some(serde_json::from_slice(value).expect("history account decodes"))
+                Some(strangecoin_core::decode_account(value).expect("history account decodes"))
             } else {
                 None
             }

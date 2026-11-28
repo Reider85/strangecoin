@@ -1,5 +1,7 @@
 use crate::abi::AbiParam;
-use crate::types::{Block, BlockHeader, CallTx, CreateTx, Transaction, TransferTx};
+use crate::types::{
+    Account, Block, BlockHeader, CallTx, ContractAccount, CreateTx, Transaction, TransferTx,
+};
 use blake3;
 use hex;
 
@@ -15,6 +17,17 @@ pub const FORMAT_VERSION: u8 = 7;
 pub const TX_TAG_TRANSFER: u8 = 0;
 pub const TX_TAG_CREATE: u8 = 1;
 pub const TX_TAG_CALL: u8 = 2;
+
+/// Canonical value-format version for stored/snapshotted `Account` values
+/// (BF-S3-P02, ADR-0024 Amendment A). Independent of [`FORMAT_VERSION`]:
+/// account bytes are storage values, never a block/tx wire preimage, so a
+/// bump here does not change block hashes. The first byte also acts as a
+/// disambiguator against the legacy flat-JSON values (which start with `{`).
+pub const ACCOUNT_FORMAT_VERSION: u8 = 2;
+pub const ACCOUNT_TAG_EOA: u8 = 0;
+pub const ACCOUNT_TAG_CONTRACT: u8 = 1;
+pub const ACCOUNT_EOA_LEN: usize = 18;
+pub const ACCOUNT_CONTRACT_LEN: usize = 82;
 
 pub fn serialize_transaction(tx: &Transaction) -> Vec<u8> {
     let mut out = Vec::new();
@@ -509,6 +522,82 @@ pub fn deserialize_transaction_signed(bytes: &[u8]) -> Result<Transaction, &'sta
     *tx.signature_mut() = bytes[offset..].to_vec();
 
     Ok(tx)
+}
+
+// ---------------------------------------------------------------- accounts
+
+/// Canonical binary `Account` encoding (BF-S3-P02, ADR-0024 Amendment A,
+/// ADR-0026 body encoding): `[version=2][tag][balance u64 BE][nonce u64 BE]`
+/// plus `[code_hash 32][storage_root 32]` for contracts (18 / 82 bytes).
+/// Pure function: same input → same bytes, no clock/RNG/I/O.
+pub fn encode_account(account: &Account) -> Vec<u8> {
+    let mut out = Vec::with_capacity(match account {
+        Account::Eoa(_) => ACCOUNT_EOA_LEN,
+        Account::Contract(_) => ACCOUNT_CONTRACT_LEN,
+    });
+    out.push(ACCOUNT_FORMAT_VERSION);
+    match account {
+        Account::Eoa(eoa) => {
+            out.push(ACCOUNT_TAG_EOA);
+            out.extend_from_slice(&eoa.balance.to_be_bytes());
+            out.extend_from_slice(&eoa.nonce.to_be_bytes());
+        }
+        Account::Contract(contract) => {
+            out.push(ACCOUNT_TAG_CONTRACT);
+            out.extend_from_slice(&contract.balance.to_be_bytes());
+            out.extend_from_slice(&contract.nonce.to_be_bytes());
+            out.extend_from_slice(&contract.code_hash);
+            out.extend_from_slice(&contract.storage_root);
+        }
+    }
+    out
+}
+
+/// Strict inverse of [`encode_account`]: rejects any other version byte,
+/// unknown tag, truncation or trailing bytes (fail-closed, no repair).
+/// Legacy flat-JSON values are decoded at the monolith edge, not here.
+pub fn decode_account(bytes: &[u8]) -> Result<Account, &'static str> {
+    let mut offset = 0usize;
+    if bytes.first() != Some(&ACCOUNT_FORMAT_VERSION) {
+        return Err("account: unsupported format version");
+    }
+    offset += 1;
+    let tag = *bytes.get(offset).ok_or("account: missing tag")?;
+    offset += 1;
+    let balance = read_u64_be(bytes, &mut offset)?;
+    let nonce = read_u64_be(bytes, &mut offset)?;
+    match tag {
+        ACCOUNT_TAG_EOA => {
+            if offset != bytes.len() {
+                return Err("account: trailing bytes");
+            }
+            Ok(Account::eoa(balance, nonce))
+        }
+        ACCOUNT_TAG_CONTRACT => {
+            let code_hash: [u8; 32] = bytes
+                .get(offset..offset + 32)
+                .ok_or("account: truncated code_hash")?
+                .try_into()
+                .map_err(|_| "account: truncated code_hash")?;
+            offset += 32;
+            let storage_root: [u8; 32] = bytes
+                .get(offset..offset + 32)
+                .ok_or("account: truncated storage_root")?
+                .try_into()
+                .map_err(|_| "account: truncated storage_root")?;
+            offset += 32;
+            if offset != bytes.len() {
+                return Err("account: trailing bytes");
+            }
+            Ok(Account::Contract(ContractAccount {
+                code_hash,
+                storage_root,
+                nonce,
+                balance,
+            }))
+        }
+        _ => Err("account: unknown tag"),
+    }
 }
 
 #[cfg(test)]
