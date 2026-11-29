@@ -24,6 +24,15 @@
 //!   The `state_history` CF (touched deltas only) cannot rebuild the leaf
 //!   set and is therefore not an optimization path.
 //!
+//! **BF-S3-P03 — contract blocks (variant B, fail-closed):** a block carrying
+//! any [`Transaction::Create`] or [`Transaction::Call`] is rejected up front
+//! with [`CoreError::ContractBlockUnsupported`], regardless of witness
+//! contents. [`build_witness`] can still prove such a block (it only needs
+//! the pre-state), but a light client must hand contract blocks to a full
+//! node. Executing the VM stateless needs contract-storage sibling proofs and
+//! a `WITNESS_FORMAT_VERSION` bump — Stage 4+ residual (see
+//! `docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md`); the wire version stays 1.
+//!
 //! **Codec determinism** (Stage 3 determinism checklist, V-21 extension):
 //! `serialize_state_witness` is a pure byte function — no time, no RNG,
 //! no I/O — and sorts proofs by address bytes, so one `StateWitness`
@@ -35,7 +44,7 @@ use std::collections::HashMap;
 
 use crate::error::CoreError;
 use crate::serialize::{read_string, read_u32_be, read_u64_be};
-use crate::types::{Account, Block, ContractAccount};
+use crate::types::{Account, Block, ContractAccount, Transaction};
 
 use super::inner::State;
 use super::sparse_merkle::{LeafUpdate, SparseMerkleTrie};
@@ -276,12 +285,25 @@ pub fn build_witness(pre_state: &State, block: &Block) -> Result<StateWitness, C
 /// (BUG-S1-004) — the caller supplies the expected network constant; the
 /// state transition rejects foreign-chain transactions and applies the
 /// chain's own coinbase reward schedule.
+///
+/// Contract blocks are rejected explicitly (BF-S3-P03, variant B): a
+/// `Create`/`Call` transaction returns [`CoreError::ContractBlockUnsupported`]
+/// *before* any witness data is inspected, so a light client never mistakes
+/// an unverifiable contract block for a verified transfer block.
 pub fn verify_block_stateless(
     parent_state_root: &[u8; 32],
     block: &Block,
     chain_id: u32,
     witness: &StateWitness,
 ) -> Result<(), CoreError> {
+    if block
+        .transactions
+        .iter()
+        .any(|tx| matches!(tx, Transaction::Create(_) | Transaction::Call(_)))
+    {
+        return Err(CoreError::ContractBlockUnsupported);
+    }
+
     if witness.pre_state_root != *parent_state_root {
         return Err(CoreError::WitnessVerificationFailed);
     }

@@ -147,6 +147,12 @@ impl From<strangecoin_core::CoreError> for StrangecoinError {
             strangecoin_core::CoreError::WitnessVerificationFailed => {
                 StrangecoinError::ConfigError("witness verification failed".to_string())
             }
+            strangecoin_core::CoreError::ContractBlockUnsupported => {
+                StrangecoinError::InvalidBlock(
+                    "stateless verification does not support contract blocks; use full-node replay"
+                        .to_string(),
+                )
+            }
             strangecoin_core::CoreError::ProofAccountMismatch => StrangecoinError::ConfigError(
                 "proof account mismatch: claimed account not found in trie state".to_string(),
             ),

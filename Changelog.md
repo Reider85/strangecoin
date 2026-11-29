@@ -57,6 +57,53 @@ confirmed by commits).
 
 ---
 
+## 3.0.3 — explicit stateless contract-block semantics (BF-S3-P03)
+
+**Status**: Unreleased / post-`v3.0.0-stage3` bugfix (BF-S3-P03)
+**Date**: 2026-11-29
+**Prompt**: `analytics/BUGFIXES-stage3.md` BF-S3-P03
+
+### Что сделано
+
+- **Вариант B (fail-closed)**: `verify_block_stateless` отклоняет блок с любой
+  `Transaction::Create`/`Transaction::Call` типизированной
+  `CoreError::ContractBlockUnsupported` **до** проверки witness — light client
+  не может принять контрактный блок как stateless-верифицированный. Facade
+  маппит ошибку в `InvalidBlock` с подсказкой «full-node replay».
+- Wire-формат witness не меняется (`WITNESS_FORMAT_VERSION = 1`); `build_witness`
+  по-прежнему строит пруфы для контрактных блоков (нужен только pre-state).
+- **Семантика зафиксирована** в module-docs `state/witness.rs`, doc-комментарии
+  `verify_incoming_block_with_witness`, `STAGE3_SUMMARY.md` §6/§6.1 и
+  `RESIDUAL_RISKS_STAGE4_PLUS.md` §1: VM-исполнение stateless (вариант A —
+  storage-sibling proofs + `WITNESS_FORMAT_VERSION=2`) — residual Stage 4+.
+- **Тесты**: core witness suite — 3 новых (Call/Create typed reject +
+  приоритет type-guard над битым witness); `tests/stateless_light_client.rs` —
+  e2e с реальным WASM-деплоем (typed reject на light-пути и facade, legacy
+  transfer-сценарии без регрессии).
+
+### Breaking changes (pre-mainnet)
+
+- Новый вариант `CoreError::ContractBlockUnsupported` в публичном API
+  `strangecoin-core`; маппинг добавлен в `StrangecoinError`. После mainnet
+  freeze такие изменения API — только через SCIP + activation height.
+
+### Проверка
+
+- `cargo test -p strangecoin-core --test witness` — 25/25 green;
+  `cargo test -p strangecoin --test stateless_light_client` — 4/4 green.
+- `cargo check --workspace` — green; `cargo fmt --all -- --check` — green.
+- `cargo clippy -p strangecoin-core --all-targets -- -D warnings` — green;
+  root с `-A` на 3 pre-existing lint'ах в не тронутом `src/api/mod.rs`
+  (прецедент BF-S3-P01) — green.
+- Workspace-регрессия чанками: `cargo test -p strangecoin` — 54 suite green,
+  `cargo test --workspace --exclude strangecoin --exclude strangecoin-core` —
+  53 suite green (включая `strangecoin-core` как отдельный пакет — 25 тестов
+  witness suite); `0 failed`. Первый ориентировочный прогон был убит
+  харнессом на ~5-й минуте посреди gcc-линковки (известный gotcha AGENTS.md),
+  перезапуск detached с `-j 2` — зелёный.
+
+---
+
 ## 3.0.2 — canonical binary Account codec (schema v2)
 
 **Status**: Unreleased / post-`v3.0.0-stage3` bugfix (BF-S3-P02)

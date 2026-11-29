@@ -38,6 +38,10 @@ pub enum CoreError {
     TxRootMismatch { expected: [u8; 32], got: [u8; 32] },
     #[error("witness verification failed")]
     WitnessVerificationFailed,
+    /// BF-S3-P03: a Create/Call block cannot be verified stateless — the
+    /// light client must fall back to a full node (variant B, fail-closed).
+    #[error("stateless verification does not support contract blocks: use full-node replay")]
+    ContractBlockUnsupported,
     #[error("proof account mismatch: claimed account not found in trie state")]
     ProofAccountMismatch,
     #[error("invalid address checksum")]

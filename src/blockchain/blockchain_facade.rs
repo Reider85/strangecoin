@@ -599,9 +599,12 @@ impl BlockchainFacade {
     /// API + тесты. Genesis (`index == 0`) не поддерживается: incoming
     /// genesis не имеет parent'а в цепочке → `InvalidBlock`.
     ///
-    /// Ограничение baseline (S1-P07): core-verify применяет transfer-only
-    /// `apply_block` — блоки с Create/Call транзакциями stateless не
-    /// верифицируются (исправляется отдельным SCIP/промптом, не S3-P11).
+    /// BF-S3-P03 (variant B): блоки с Create/Call транзакциями stateless не
+    /// верифицируются — core возвращает типизированную ошибку
+    /// `CoreError::ContractBlockUnsupported` (маппится в `InvalidBlock` с
+    /// подсказкой «full-node replay»), ещё до проверки witness. Light client
+    /// обязан направить такой блок полной ноде; исполнение VM в stateless-пути
+    /// (variant A) — residual Stage 4+ (`RESIDUAL_RISKS_STAGE4_PLUS.md`).
     pub fn verify_incoming_block_with_witness(
         &self,
         block: &Block,

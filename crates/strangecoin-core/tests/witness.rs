@@ -7,7 +7,7 @@ use strangecoin_core::state::witness::{
     AccountProof, StateWitness, WITNESS_FORMAT_VERSION,
 };
 use strangecoin_core::state::{apply_block, State};
-use strangecoin_core::types::{Account, Block, Transaction};
+use strangecoin_core::types::{Account, Block, ContractAccount, Transaction};
 use strangecoin_core::CoreError;
 
 use proptest::prelude::*;
@@ -602,4 +602,121 @@ fn decoded_real_witness_still_verifies() {
     let decoded = deserialize_state_witness(&serialize_state_witness(&witness)).unwrap();
     let result = verify_block_stateless(&genesis_root, &block, CHAIN_ID_REGTEST, &decoded);
     assert!(result.is_ok());
+}
+
+// ------------------------------------------------- BF-S3-P03: contract blocks
+
+/// Contract header that never passes through the no-VM `apply_block` helper:
+/// that helper rejects Create/Call itself, which would hide the typed
+/// stateless error under test here.
+fn contract_block(index: u64, tx: Transaction) -> Block {
+    Block {
+        index,
+        timestamp: index * 600,
+        transactions: vec![coinbase("miner", 0), tx],
+        previous_hash: format!("prev_{}", index - 1),
+        hash: format!("hash_{}", index),
+        nonce: 0,
+        target: "ff".to_string(),
+        consensus_version: 1,
+        state_root: [0x11; 32],
+        tx_root: [0u8; 32],
+        receipts_root: [0u8; 32],
+    }
+}
+
+fn pre_state_with_contract() -> (State, [u8; 32]) {
+    let mut state = State::new();
+    state
+        .balances
+        .insert("alice".to_string(), Account::eoa(1000, 0));
+    state.balances.insert(
+        "contract".to_string(),
+        Account::Contract(ContractAccount {
+            code_hash: [0x22; 32],
+            storage_root: [0x33; 32],
+            balance: 0,
+            nonce: 0,
+        }),
+    );
+    let root = SparseMerkleTrie::compute_root(&state.balances);
+    (state, root)
+}
+
+/// Variant B is fail-closed: a Call block gets a dedicated error even though
+/// its witness proofs are well-formed and `build_witness` supports it.
+#[test]
+fn contract_call_block_is_explicitly_rejected_stateless() {
+    let (state, root) = pre_state_with_contract();
+    let block = contract_block(
+        1,
+        Transaction::call(
+            "alice",
+            "contract",
+            vec![],
+            10,
+            200_000,
+            1,
+            CHAIN_ID_REGTEST,
+        ),
+    );
+    let witness = build_witness(&state, &block).expect("proof building must work for Call");
+
+    let result = verify_block_stateless(&root, &block, CHAIN_ID_REGTEST, &witness);
+    assert!(
+        matches!(result, Err(CoreError::ContractBlockUnsupported)),
+        "contract Call must be typed-rejected, got {:?}",
+        result
+    );
+}
+
+#[test]
+fn contract_create_block_is_explicitly_rejected_stateless() {
+    let (state, root) = pre_state_with_contract();
+    let block = contract_block(
+        1,
+        Transaction::create("alice", vec![0x00], vec![], 0, 1, CHAIN_ID_REGTEST),
+    );
+    let witness = build_witness(&state, &block).expect("proof building must work for Create");
+
+    let result = verify_block_stateless(&root, &block, CHAIN_ID_REGTEST, &witness);
+    assert!(
+        matches!(result, Err(CoreError::ContractBlockUnsupported)),
+        "contract Create must be typed-rejected, got {:?}",
+        result
+    );
+}
+
+/// The type guard runs before witness inspection: no tampering can turn a
+/// contract block into a `WitnessVerificationFailed` (or worse, an `Ok`).
+#[test]
+fn contract_block_rejection_precedes_witness_validation() {
+    let (state, root) = pre_state_with_contract();
+    let block = contract_block(
+        1,
+        Transaction::call(
+            "alice",
+            "contract",
+            vec![],
+            10,
+            200_000,
+            1,
+            CHAIN_ID_REGTEST,
+        ),
+    );
+    let witness = build_witness(&state, &block).unwrap();
+
+    let mut stripped = witness.clone();
+    stripped.proofs.clear();
+    let mut wrong_root = witness;
+    wrong_root.pre_state_root = [0xff; 32];
+
+    for candidate in [stripped, wrong_root] {
+        let result = verify_block_stateless(&root, &block, CHAIN_ID_REGTEST, &candidate);
+        assert!(
+            matches!(result, Err(CoreError::ContractBlockUnsupported)),
+            "contract rejection must take precedence, got {:?}",
+            result
+        );
+    }
 }
