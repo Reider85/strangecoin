@@ -7,6 +7,6 @@ pub mod mcp_backend;
 pub mod read_only;
 pub mod state_cache;
 
-pub use blockchain_facade::{Blockchain, BlockchainFacade};
+pub use blockchain_facade::{Blockchain, BlockchainFacade, WitnessBuildMode, WitnessBuildStats};
 pub use chain_selector::BlockchainDeserialize;
 pub use consensus_manager::{ConsensusManager, ConsensusPhase};

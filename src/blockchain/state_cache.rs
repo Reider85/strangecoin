@@ -297,6 +297,55 @@ impl StateCache {
             history,
         })
     }
+
+    /// BF-S3-P04: roll the current (post-tip) cache back to the pre-state of
+    /// the target block using `state_history` pre-apply snapshots. Lives in
+    /// the state-cache layer so raw account-map mutations stay behind the
+    /// `balances_gate` seam (BUG-S0-022 / S1-P12).
+    ///
+    /// Every height in `positions` (descending) contributes the values its
+    /// touched accounts had *before* the block. Accounts created at one of
+    /// those heights have no snapshot there and are removed instead. The
+    /// caller validates the resulting root against the parent header — a
+    /// history gap (pruning/migration/unsaved blocks) therefore degrades to
+    /// the replay fallback instead of producing a wrong witness.
+    pub(crate) fn reconstruct_pre_state_via_history(
+        engine: &dyn StorageEngine,
+        chain: &[Block],
+        positions: impl Iterator<Item = usize>,
+        current: &StateCache,
+    ) -> Result<(Self, usize, usize), StrangecoinError> {
+        let mut pre = current.clone();
+        let mut heights = 0usize;
+        let mut rows = 0usize;
+        for pos in positions {
+            let height = chain[pos].index;
+            let entries = engine.iterate_prefix(Cf::StateHistory, &height.to_be_bytes())?;
+            let mut recorded: HashSet<&str> = HashSet::new();
+            for (key, value) in &entries {
+                let Some((row_height, address)) = decode_state_history_key(key) else {
+                    continue;
+                };
+                if row_height != height {
+                    continue;
+                }
+                recorded.insert(address);
+                pre.accounts
+                    .insert(address.to_string(), codec::decode_account(value)?);
+                rows += 1;
+            }
+            // `capture_pre_state` stores only accounts that existed before
+            // the block: a newly created account has no row and must be
+            // absent from the reconstructed pre-state.
+            for address in strangecoin_core::state::witness::touched_addresses(&chain[pos]) {
+                if !recorded.contains(address.as_str()) {
+                    pre.accounts.remove(&address);
+                }
+            }
+            heights += 1;
+        }
+        Ok((pre, heights, rows))
+    }
 }
 
 impl Serialize for StateCache {

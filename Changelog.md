@@ -57,6 +57,57 @@ confirmed by commits).
 
 ---
 
+## 3.0.4 — witness build cascade (BF-S3-P04)
+
+**Status**: Unreleased / post-`v3.0.0-stage3` bugfix (BF-S3-P04)
+**Date**: 2026-11-29
+**Prompt**: `analytics/BUGFIXES-stage3.md` BF-S3-P04
+
+### Что сделано
+
+- `BlockchainFacade::build_witness_for_block` больше не делает безусловный
+  O(height) replay: pre-state восстанавливается откатом `state_history`
+  pre-apply-дельт (один height для tip, bounded window внутри retention),
+  с проверкой восстановленного root против root'а родителя. Полный replay
+  остаётся fallback'ом для глубокой истории и дыр в истории
+  (pruning/migration/несохранённые блоки) — fail-closed, без подмены pre-state.
+- Граница окна уточнена: `height > tip − retention_blocks` (строки на cutoff
+  уже удалены sweep'ом S3-P12); archival-режим использует историю на любой
+  глубине ≥ `chain_base`.
+- `#[doc(hidden)]` диагностический API `WitnessBuildMode` /
+  `build_witness_for_block_with_mode` с детерминированными счётчиками
+  (`WitnessBuildStats`) — для проверки байт-эквивалентности путей и того,
+  что fresh/windowed не ре-исполняют блоки.
+- Core: `touched_addresses` открыт как общий источник touched-множества для
+  witness и `state_history`-отката; wire-формат не меняется
+  (`WITNESS_FORMAT_VERSION = 1`).
+- **Тесты**: `tests/witness_path_equivalence.rs` — 300 блоков, байт-эквивалентность
+  Fresh/Windowed/Replay, micro-assert по счётчикам, deep-history fallback и
+  archival-путь; существующие e2e light-client тесты без изменений.
+
+### Breaking changes
+
+- Нет: добавление pub-типов (`WitnessBuildMode`, `WitnessBuildStats`) и метода
+  обратно совместимо; wire/консенсус-форматы не тронуты.
+
+### Проверка
+
+- `cargo check --workspace` — green; `cargo fmt --all -- --check` — green;
+  `cargo clippy -p strangecoin -p strangecoin-core --all-targets -- -D warnings`
+  с `-A` на 3 pre-existing lint'ах в не тронутом `src/api/mod.rs` — green.
+- `tests/witness_path_equivalence.rs` — 2/2, `tests/stateless_light_client.rs` —
+  4/4, core `tests/witness.rs` — 25/25, `tests/balances_gate.rs` — 2/2 green.
+- Полный `cargo test --workspace -j 2`: первый прогон дошёл до
+  `tests/balances_gate.rs` (все предыдущие suite зелёные), gate упал на двух
+  новых строках прямой мутации `balances` в facade — перенесено в
+  `state_cache.rs` (whitelisted слой, BUG-S0-022/S1-P12), после чего gate и
+  все затронутые suite зелёные. Повторный полный прогон **не завершён**: на
+  этом Windows-хосте `-j 2` перелинковывает ~70 test-exe ≈2 ч и был остановлен;
+  статус полного workspace-прогона — «не верифицировано цельным прогоном»,
+  причина — время/линковка, а не падение тестов.
+
+---
+
 ## 3.0.3 — explicit stateless contract-block semantics (BF-S3-P03)
 
 **Status**: Unreleased / post-`v3.0.0-stage3` bugfix (BF-S3-P03)

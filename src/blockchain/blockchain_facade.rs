@@ -30,6 +30,7 @@ use crate::storage::{
     decode_tx_index_value, tx_index_key, tx_raw_key, Cf,
 };
 use crate::AccountState;
+use strangecoin_core::state::compute_state_root;
 use strangecoin_core::types::{Block, BlockHeader, ChainSnapshot, Transaction};
 
 /// Chain data. Not part of the public API — use [`BlockchainFacade`].
@@ -100,6 +101,34 @@ impl Blockchain {
     pub(crate) fn calculate_hash(&self, block: &Block) -> String {
         hex::encode(strangecoin_core::serialize::block_hash(block))
     }
+}
+
+/// Which pre-state reconstruction path the witness builder takes.
+///
+/// `Auto` is the production cascade; the explicit variants exist only for
+/// deterministic equivalence checks and diagnostics (BF-S3-P04). Forcing
+/// `Fresh` at a height other than the tip falls back to replay: only the
+/// tip's pre-apply delta is rolled back in that mode.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WitnessBuildMode {
+    Auto,
+    Fresh,
+    Windowed,
+    Replay,
+}
+
+/// Deterministic counters of the reconstruction work behind one witness
+/// build (BF-S3-P04). Pure diagnostics — no timing, no wall clock.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WitnessBuildStats {
+    /// Number of blocks re-executed by the replay fallback.
+    pub replayed_blocks: usize,
+    /// Number of heights unwound from `state_history`.
+    pub history_heights: usize,
+    /// Number of `state_history` account rows read during the unwind.
+    pub history_rows: usize,
 }
 
 /// Public entry point over `Arc<RwLock<Blockchain>>`.
@@ -529,24 +558,45 @@ impl BlockchainFacade {
 
     // ------------------------------------------------------------- stateless
 
-    /// State witness для блока на `height`: pre-state = replay цепочки
-    /// `chain[..height]` (S3-P11). **Expensive** — O(height) полной
-    /// реплеи-валидации; вызывается по запросу, не в hot-path.
+    /// State witness для блока на `height` (S3-P11, BF-S3-P04).
     ///
-    /// `state_history` CF (S3-P07) как optimization здесь **не
-    /// применяется** (FBP): он хранит только touched-дельты высоты, а
-    /// генерация SMT-доказательств требует полного набора leaves
-    /// (`SparseMerkleTrie::prove`) — полный pre-state из дельт не
-    /// реконструируется, fallback = replay (зафиксировано в
-    /// `strangecoin_core::state::witness` module docs).
+    /// Pre-state реконструируется каскадом: `state_history`-откат для свежего
+    /// блока (один height) и для блока внутри retention-окна, полный replay
+    /// `chain[..height]` — fallback для глубокой истории и при расхождении
+    /// восстановленного root с root'ом родителя. Граница окна строгая:
+    /// `height > tip − retention_blocks` (строки на cutoff уже удалены
+    /// sweep'ом S3-P12); в archival-режиме окно неограничено `chain_base`.
     ///
-    /// Replay идёт вне blockchain-лока (клонируем срез цепочки под
-    /// read-lock), чтобы не блокировать writers на всё время реконструкции.
+    /// Реконструкция и replay идут вне blockchain-лока (снимки клонируются
+    /// под read-lock), чтобы не блокировать writers.
     pub fn build_witness_for_block(
         &self,
         height: u64,
     ) -> Result<strangecoin_core::StateWitness, StrangecoinError> {
-        let (blocks, allow_grant_blocks, allow_zero_state_root, rules, chain_id) = {
+        self.build_witness_for_block_with_mode(height, WitnessBuildMode::Auto)
+            .map(|(witness, _)| witness)
+    }
+
+    /// [`Self::build_witness_for_block`] with an explicit reconstruction path
+    /// and deterministic work counters. `#[doc(hidden)]`: intended for the
+    /// equivalence/micro-assert tests, not for consensus or wire callers.
+    #[doc(hidden)]
+    pub fn build_witness_for_block_with_mode(
+        &self,
+        height: u64,
+        mode: WitnessBuildMode,
+    ) -> Result<(strangecoin_core::StateWitness, WitnessBuildStats), StrangecoinError> {
+        let (
+            chain,
+            target_pos,
+            current,
+            pruning,
+            engine,
+            allow_grant_blocks,
+            allow_zero_state_root,
+            rules,
+            chain_id,
+        ) = {
             let guard = self.inner.read().expect(BLOCKCHAIN_LOCK);
             // S3-P13: map real height → vector position (snapshot chains
             // start at `chain[0].index > 0`).
@@ -562,9 +612,12 @@ impl BlockchainFacade {
                     guard.chain.len()
                 )));
             };
-            let idx = idx as usize;
             (
-                guard.chain[..=idx].to_vec(),
+                guard.chain.clone(),
+                idx as usize,
+                guard.balances.clone(),
+                guard.pruning,
+                Arc::clone(guard.storage.engine()),
                 guard.allow_grant_blocks,
                 guard.allow_zero_state_root,
                 guard.rules.clone(),
@@ -572,21 +625,74 @@ impl BlockchainFacade {
             )
         };
 
-        let chain_base = blocks.first().map(|b| b.index).unwrap_or(0);
-        let target_pos = (height - chain_base) as usize;
-        let (pre_cache, _receipts) = StateCache::rebuild_from_chain(
-            &blocks[..target_pos],
-            block_executor::now_secs(),
-            allow_grant_blocks,
-            allow_zero_state_root,
-            &rules,
-            chain_id,
-        )?;
-        let pre_state = pre_cache.to_state();
-        Ok(strangecoin_core::build_witness(
-            &pre_state,
-            &blocks[target_pos],
-        )?)
+        let mode = match mode {
+            WitnessBuildMode::Auto => {
+                let tip = chain.last().map(|block| block.index).unwrap_or(height);
+                if pruning.archival || height > tip.saturating_sub(pruning.retention_blocks) {
+                    WitnessBuildMode::Windowed
+                } else {
+                    WitnessBuildMode::Replay
+                }
+            }
+            explicit => explicit,
+        };
+
+        // Genesis has no parent commitment against which to validate an
+        // unwind, so it always takes the replay path.
+        let candidate = if target_pos > 0 && !matches!(mode, WitnessBuildMode::Replay) {
+            let positions: Vec<usize> = if matches!(mode, WitnessBuildMode::Fresh) {
+                vec![chain.len() - 1]
+            } else {
+                (target_pos..chain.len()).rev().collect()
+            };
+            StateCache::reconstruct_pre_state_via_history(
+                engine.as_ref(),
+                &chain,
+                positions.into_iter(),
+                &current,
+            )
+            .ok()
+            .filter(|(pre, _, _)| {
+                compute_state_root(pre.accounts()) == chain[target_pos - 1].state_root
+            })
+            .map(|(pre, heights, rows)| {
+                (
+                    pre.to_state(),
+                    WitnessBuildStats {
+                        history_heights: heights,
+                        history_rows: rows,
+                        ..WitnessBuildStats::default()
+                    },
+                )
+            })
+        } else {
+            None
+        };
+
+        let (pre_state, stats) = match candidate {
+            Some(reconstructed) => reconstructed,
+            None => {
+                let (pre_cache, _receipts) = StateCache::rebuild_from_chain(
+                    &chain[..target_pos],
+                    block_executor::now_secs(),
+                    allow_grant_blocks,
+                    allow_zero_state_root,
+                    &rules,
+                    chain_id,
+                )?;
+                (
+                    pre_cache.to_state(),
+                    WitnessBuildStats {
+                        replayed_blocks: target_pos,
+                        ..WitnessBuildStats::default()
+                    },
+                )
+            }
+        };
+        Ok((
+            strangecoin_core::build_witness(&pre_state, &chain[target_pos])?,
+            stats,
+        ))
     }
 
     /// Проверка входящего блока с stateless-свидетелем против parent'а

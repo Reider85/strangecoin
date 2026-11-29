@@ -17,12 +17,14 @@
 //!   wired into the `strangecoin-net` message enum — carrying witnesses
 //!   over gossip/sync is Stage 4+ residual. Stage 3 exposes the codec,
 //!   the node-side API and tests only.
-//! - **Pre-state comes from replay.** `build_witness` needs the *full*
-//!   pre-state (the SMT proof spans every leaf), so the node-side
-//!   `BlockchainFacade::build_witness_for_block` reconstructs it by
-//!   replaying `chain[..height]` — expensive, documented at the facade.
-//!   The `state_history` CF (touched deltas only) cannot rebuild the leaf
-//!   set and is therefore not an optimization path.
+//! - **Pre-state reconstruction (BF-S3-P04).** `build_witness` needs the
+//!   *full* pre-state (the SMT proof spans every leaf). The node-side
+//!   `BlockchainFacade::build_witness_for_block` no longer replays
+//!   `chain[..height]` unconditionally: it rolls the current state back
+//!   with `state_history` pre-apply deltas (one height for the tip, a bounded
+//!   window inside retention), checks the reconstructed root against the
+//!   parent header and falls back to full replay outside the window or on a
+//!   history gap. The wire codec is unchanged.
 //!
 //! **BF-S3-P03 — contract blocks (variant B, fail-closed):** a block carrying
 //! any [`Transaction::Create`] or [`Transaction::Call`] is rejected up front
@@ -251,7 +253,7 @@ pub fn build_witness(pre_state: &State, block: &Block) -> Result<StateWitness, C
     let trie = build_trie(pre_state);
 
     let mut proofs = HashMap::new();
-    let touched = collect_touched_addresses(block);
+    let touched = touched_addresses(block);
 
     for addr in &touched {
         let account = pre_state.balances.get(addr).cloned().unwrap_or_default();
@@ -319,7 +321,7 @@ pub fn verify_block_stateless(
     // apply_block on a partial state defaults a missing account to (0, 0):
     // the witness must cover every address the block touches, or a stripped
     // proof would silently invent an absent pre-image.
-    for addr in collect_touched_addresses(block) {
+    for addr in touched_addresses(block) {
         if !witness.proofs.contains_key(&addr) {
             return Err(CoreError::WitnessVerificationFailed);
         }
@@ -375,7 +377,11 @@ fn build_trie(state: &State) -> SparseMerkleTrie {
     trie
 }
 
-fn collect_touched_addresses(block: &Block) -> Vec<String> {
+/// Addresses whose pre-image a witness for `block` must prove: coinbase
+/// receivers plus senders/receivers of every other transaction, deduplicated
+/// in first-seen order. Public for the node-side `state_history` rollback
+/// (BF-S3-P04) so both paths derive the same touched set from one source.
+pub fn touched_addresses(block: &Block) -> Vec<String> {
     let mut addresses = Vec::new();
     for tx in &block.transactions {
         if tx.is_coinbase() {

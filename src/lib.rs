@@ -35,7 +35,10 @@ pub mod network;
 pub mod storage;
 pub mod wallet;
 
-pub use blockchain::{Blockchain, BlockchainDeserialize, BlockchainFacade, ConsensusManager};
+pub use blockchain::{
+    Blockchain, BlockchainDeserialize, BlockchainFacade, ConsensusManager, WitnessBuildMode,
+    WitnessBuildStats,
+};
 pub use strangecoin_core::serialize;
 pub use strangecoin_core::types::{Block, ChainSnapshot, Transaction};
 pub use strangecoin_core::AccountState;
