@@ -108,6 +108,43 @@ confirmed by commits).
 
 ---
 
+## 3.0.4 — release verification follow-up (BF-S3-P05)
+
+**Status**: Unreleased / post-`v3.0.0-stage3` process fix (BF-S3-P05)
+**Date**: 2026-11-30
+**Prompt**: `analytics/BUGFIXES-stage3.md` BF-S3-P05
+
+### Что сделано
+
+- `docs/stage3/STAGE3_SUMMARY.md` §7.1 заполнен фактическими данными GitHub
+  REST: последний run `v3.0.0-stage3` — **#14 / `44571036571`, `failure`**
+  (2026-11-19); 6 сборок, `aggregate-hashes` и SLSA зелёные, упал
+  `Sign artifacts` (exit 1), `Create Release` пропущен. GitHub Release
+  существует (stable), но содержит только `multiple.intoto.jsonl` — без
+  бинарей, `SHA256SUMS.txt` и cosign-подписей. Зелёного v3-прогона нет;
+  это явно помечено как «не верифицировано + причина» (логи job требуют
+  токен, артефакты истекли, `gh` на хосте отсутствует).
+- `release.yml`: Guard иммутабельности stage-тега (`preflight`: peeled-SHA
+  тега на origin против целевого commit; override `inputs.allow_retag=true`
+  только для явного `workflow_dispatch`); `continue-on-error` для ячеек
+  матрицы с `allow_failure:true` (раньше ключ был инертным); диагностика
+  и один retry в `sign` (без подавления ошибки); `notify-failed` теперь
+  реагирует и на отказ guard'а.
+- Retag-отступление зафиксировано cross-link'ом: `v3.0.0-stage3`
+  перетагирован 2026-11-19 → `23f4641` (tag object `a653a0d…`),
+  оригинальный target `89dd756`; источник —
+  `docs/release-retag-v3.0.0-stage3.md`.
+
+### Оговорки
+
+- Полный зелёный release-прогон с 6 бинарками + `SHA256SUMS.txt` + cosign
+  требует внешнего CI-запуска после починки `sign`; в этом коммите не
+  выполнялся. Верификация `cosign verify-blob`/`slsa-verifier` локально
+  невозможна (утилиты и подписанные артефакты отсутствуют).
+- Изменения только в workflow/dok; консенсус и storage-форматы не затронуты.
+
+---
+
 ## 3.0.3 — explicit stateless contract-block semantics (BF-S3-P03)
 
 **Status**: Unreleased / post-`v3.0.0-stage3` bugfix (BF-S3-P03)

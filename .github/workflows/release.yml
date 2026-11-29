@@ -51,6 +51,13 @@ name: Release
 # the tag will still point to the old commit. To move the tag itself,
 # use Промпт 1 (delete + re-push). workflow_dispatch only creates the
 # GitHub Release metadata + uploads assets; it does not move git refs.
+# [BF-S3-P05] Stage tags are immutable: `preflight` fails when an existing
+# tag points to a commit other than the requested target. workflow_dispatch
+# can override this explicitly (`allow_retag: true`) — the P26 use case stays
+# available but is now loud. The `allow_failure` matrix key is only metadata;
+# `continue-on-error` on `build` is what actually tolerates a macOS cell.
+# `sign` keeps diagnostics + one bounded retry because run #14 (2026-11-19)
+# died there with exit 1 and the job logs need auth to inspect.
 
 on:
   push:
@@ -71,6 +78,11 @@ on:
         required: false
         default: false
         type: boolean
+      allow_retag:
+        description: 'Explicit override: release an existing tag pointing to a different commit (stage tags are immutable by default)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -85,8 +97,72 @@ env:
   RUSTFLAGS: "--remap-path-prefix ${{ github.workspace }}=."
 
 jobs:
+  preflight:
+    name: Guard tag immutability
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Resolve release tag
+        id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          TAG_INPUT: ${{ inputs.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            tag="$TAG_INPUT"
+          else
+            tag="$REF_NAME"
+          fi
+          [ -n "$tag" ] || { echo "::error::Empty release tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # [BF-S3-P05] A stage tag must never silently move to another commit.
+      # Compare the *peeled* SHA for annotated tags (and the direct SHA for
+      # lightweight ones) against the commit the workflow is about to build.
+      - name: Reject retag of an existing tag
+        env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+          OVERRIDE: ${{ inputs.allow_retag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.resolve.outputs.tag }}"
+          refs=$(git ls-remote "https://github.com/${REPO}.git" \
+            "refs/tags/${tag}" "refs/tags/${tag}^{}" || true)
+          direct=$(printf '%s\n' "$refs" | grep -F "refs/tags/${tag}" \
+            | grep -v -F '^{}' | cut -f1 || true)
+          peeled=$(printf '%s\n' "$refs" | grep -F "refs/tags/${tag}^{}" \
+            | cut -f1 || true)
+          target=${peeled:-$direct}
+          if [ -z "$target" ]; then
+            echo "Tag ${tag} is new on origin — OK."
+            exit 0
+          fi
+          if [ "$target" = "$SHA" ]; then
+            echo "Tag ${tag} already points to ${SHA} — OK."
+            exit 0
+          fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$OVERRIDE" = "true" ]; then
+            echo "::warning::allow_retag=true: ${tag} moves from ${target} to ${SHA}."
+            exit 0
+          fi
+          echo "::error::Tag ${tag} is immutable: origin points to ${target}, requested target is ${SHA}. Publish a new tag (e.g. v3.0.4) or use workflow_dispatch with allow_retag=true."
+          exit 1
+
   build:
     name: Build (${{ matrix.os }}, ${{ matrix.target }})
+    # [BF-S3-P05] downstream jobs all wait for the immutability guard.
+    needs: preflight
+    # [BF-S3-P05] `matrix.allow_failure` alone is inert GitHub Actions
+    # metadata; this is what actually keeps a failing macOS cell from
+    # blocking Windows/Linux release assets (the run still notifies).
+    continue-on-error: ${{ matrix.allow_failure || false }}
     # [GITHUB-P06] unset -> matrix.os (GitHub-hosted); set -> self-hosted labels.
     runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON(format('["{0}"]', matrix.os)) }}
     # [GITHUB-P1] Dev tags (vX.Y.Z-dev.N, minted by prerelease.yml) must not
@@ -332,22 +408,40 @@ jobs:
 
       # [GITHUB-P06] shell: bash — the local Windows runner defaults to pwsh,
       # which cannot run this for-loop (cosign.exe resolves via PATHEXT).
+      # [BF-S3-P05] run #14 failed here in ~0s with exit 1 and no public log
+      # (API logs = 403 without a token): print the tool version + downloaded
+      # file list and retry once (transient keyless OIDC is the known cause),
+      # then fail loudly. Never `continue-on-error` here: missing cosign
+      # assets must not be mistaken for a complete release.
       - name: Sign each artifact
         shell: bash
         run: |
-          for dir in artifacts/*/; do
-            for file in "$dir"*; do
-              case "$file" in
-                *.sha256|*/hash.txt) continue ;;
-              esac
-              echo "Signing $file..."
-              cosign sign-blob \
-                --yes \
-                --output-signature "${file}.cosign" \
-                --output-certificate "${file}.cosign.pem" \
-                "$file"
+          set -uo pipefail
+          cosign version || true
+          echo "Downloaded artifacts:"
+          find artifacts -maxdepth 2 -type f -print | sort
+          sign_all() {
+            local failed=0
+            for dir in artifacts/*/; do
+              for file in "$dir"*; do
+                case "$file" in
+                  *.sha256|*/hash.txt|*.cosign|*.cosign.pem) continue ;;
+                esac
+                echo "Signing $file..."
+                cosign sign-blob \
+                  --yes \
+                  --output-signature "${file}.cosign" \
+                  --output-certificate "${file}.cosign.pem" \
+                  "$file" || failed=1
+              done
             done
-          done
+            return "$failed"
+          }
+          if ! sign_all; then
+            echo "::warning::cosign sign-blob failed — retrying once after 5s"
+            sleep 5
+            sign_all
+          fi
 
       - name: Upload signatures
         uses: actions/upload-artifact@v7
@@ -424,13 +518,14 @@ jobs:
     # prerelease.yml notify-skipped (GITHUB-P19, commit a6212b8). Without
     # this, the only signal of a failed v*-tag release is a red mark in the
     # Actions UI, which the maintainer does not see during active development.
-    if: ${{ always() && (needs.build.result == 'failure' || needs.aggregate-hashes.result == 'failure' || needs.provenance.result == 'failure' || needs.sign.result == 'failure' || needs.release.result == 'failure') }}
+    if: ${{ always() && (needs.preflight.result == 'failure' || needs.build.result == 'failure' || needs.aggregate-hashes.result == 'failure' || needs.provenance.result == 'failure' || needs.sign.result == 'failure' || needs.release.result == 'failure') }}
     # [GITHUB-P26] provenance added to needs: the if-expression above
     # references needs.provenance.result, which actionlint rejects unless
     # the job is declared here (pre-existing GITHUB-P25 lint failure).
     # provenance is skipped while vars.RUNS_ON is set — always() keeps this
     # job running regardless of that skip.
-    needs: [build, aggregate-hashes, provenance, sign, release]
+    # [BF-S3-P05] preflight too — a rejected retag must be loud as well.
+    needs: [preflight, build, aggregate-hashes, provenance, sign, release]
     permissions:
       # [GITHUB-P30] commit-comment API requires Contents: write — the old
       # contents: read + pull-requests: write pair returns HTTP 403 'Resource
@@ -454,8 +549,9 @@ jobs:
           set -euo pipefail
           body=$(cat <<EOF
           ⚠️ **Release pipeline failed**: tag \`${TAG}\` did NOT produce a
-          GitHub Release. The tag exists, but the Release workflow run
-          failed in one of: build / aggregate-hashes / sign / release.
+          complete GitHub Release. The run failed in one of: preflight (tag
+          immutability) / build / aggregate-hashes / provenance / sign /
+          release.
 
           - Release run: https://github.com/${REPO}/actions/runs/${RUN_ID}
           - Tag: \`${TAG}\` → commit \`${HEAD_SHA:0:7}\`

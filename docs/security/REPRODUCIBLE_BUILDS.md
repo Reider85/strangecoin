@@ -144,6 +144,12 @@ slsa-verifier verify-artifact \
 1. Workflow-run status + job conclusions + published asset inventory + `SHA256SUMS.txt` contents — **verified** via unauthenticated GitHub REST API (`gh` CLI not installed on this Windows host; REST API used instead).
 2. `cosign verify-blob` + `slsa-verifier verify-artifact` — **not verified locally + reason**: `cosign`, `slsa-verifier`, and `gh` are not installed on the Windows verification host. Pipeline-level cosign/SLSA jobs were green in the same run. Reproduce independently with the commands in §«Verifying a Release» above, substituting `v<VERSION>` = `v2.0.0-stage2` (certificate identity: `https://github.com/Reider85/strangecoin/.github/workflows/release.yml@refs/tags/v2.0.0-stage2`).
 
+### v3.0.0-stage3 (2026-11-19) — NOT a complete verified release (BF-S3-P05)
+
+- **Do not count as a verified release.** Latest run https://github.com/Reider85/strangecoin/actions/runs/44571036571 (#14, `44571036571`, head `23f4641`) ended in `failure`: 6 builds + `aggregate-hashes` + SLSA green, but `Sign artifacts` failed (step `Sign each artifact`, exit 1) and `Create Release` was skipped. The stable GitHub Release exists (published 2026-11-19T17:20:48Z) with **one** asset — `multiple.intoto.jsonl` (SLSA, uploaded by the generator); no binaries, `SHA256SUMS.txt`, or cosign signatures. There is no published SHA256 table for v3 — do not substitute v2 hashes.
+- **Diagnostics limitation:** job logs require an authenticated token (REST logs endpoint → HTTP 403; `gh` not installed); run artifacts expired (`retention-days: 5`, API → 0 assets), so the exact `cosign sign-blob` failure is **not verified locally + reason**. See `docs/stage3/STAGE3_SUMMARY.md` §7.1 and `docs/release-retag-v3.0.0-stage3.md` (tag moved 2026-11-19 → `23f4641`, original target `89dd756`).
+- **Invariant #22 evidence remains the green v2.0.0-stage2 run above** until a clean v3 re-run with all 26 assets is published. `release.yml` now has a tag-immutability preflight guard, real `continue-on-error` for `allow_failure` cells, and sign diagnostics/retry (BF-S3-P05).
+
 ## Building Locally (Reproducibility Check)
 
 To verify that a locally built binary matches the release:

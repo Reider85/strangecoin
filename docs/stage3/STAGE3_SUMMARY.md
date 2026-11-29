@@ -153,14 +153,32 @@
 
 ## 7. Release (S3-P15)
 
-- **Tag**: annotated `v3.0.0-stage3` — ставится на коммит `[S3-P15] release: stage3 dod verification + summary + tag v3.0.0-stage3` (этот коммит); message: Stage 3 complete, prompts S3-P01..S3-P15, DoD 11/11, gate Stage 4/5. Push коммита + тега подтверждается `git ls-remote --tags origin` (запись — follow-up коммит §7.1, прецедент S2-P24 `db116f9`).
+- **Tag**: annotated `v3.0.0-stage3` — изначально ставился на коммит `[S3-P15] release: stage3 dod verification + summary + tag v3.0.0-stage3`; message: Stage 3 complete, prompts S3-P01..S3-P15, DoD 11/11, gate Stage 4/5. **Фактический target на origin** — `23f4641f80b37bccf35b299ad513d3638c2cf67a` (tag object `a653a0d39ba6a9fed46fb0d2f31f5de741bccc0a`), ретаг 2026-11-19 из-за падения release-пайплайна; исходный target `89dd756`. Документ решения: `docs/release-retag-v3.0.0-stage3.md`; фактический proof — §7.1 (прецедент S2-P24 `db116f9`).
 - **Versions**: root `3.0.0`, `strangecoin-core` `3.0.0`, `strangecoin-storage` `0.1.0` (первый release — unchanged), `strangecoin-vm-wasm` `0.2.0`, `strangecoin-net` `0.1.0` (unchanged); `strangecoin-net` path-dep на core → `version = "3.0.0"` (прецедент S2-P24 deviation (c)); `Cargo.lock` + `fuzz/Cargo.lock` синхронизированы.
-- **Release pipeline** (`release.yml`, 6 matrix + cosign + SLSA L3): trigger'ится тегом; статус/run id — **§7.1 (follow-up после push)**; `gh`/`cosign`/`slsa-verifier` не установлены на Windows-хосте → verification через GitHub REST API unauthenticated (прецедент FBP11/S1.5-FBP11/S2-P24); до записи §7.1 — «не верифицировано локально + причина».
+- **Release pipeline** (`release.yml`, 6 matrix + cosign + SLSA L3): trigger'ится тегом; фактический run #14 (`44571036571`) — **failure** на `Sign artifacts`, подробности и оговорки — **§7.1**; `gh`/`cosign`/`slsa-verifier` не установлены на Windows-хосте → verification через GitHub REST API unauthenticated (прецедент FBP11/S1.5-FBP11/S2-P24).
 - **Platform builds rocksdb (3 ОС)**: cross-build CI-side; локально верифицируется только `x86_64-pc-windows-gnu` (§3 green) — «не верифицируемо локально + причина: хост один, CI matrix» (прецедент FBP08).
 
-### 7.1 Verification follow-up
+### 7.1 Verification follow-up (BF-S3-P05, REST-verified 2026-11-30)
 
-*(заполняется отдельным коммитом после push тега: tag object hash, ls-remote confirmation, release run id/conclusion, assets — прецедент S2-P24 `db116f9`.)*
+**Tag.** `git ls-remote --tags origin` → tag object `a653a0d39ba6a9fed46fb0d2f31f5de741bccc0a`, peeled commit `23f4641f80b37bccf35b299ad513d3638c2cf67a`. Локальный тег-объект `72015bc071e7c250250add89a602da8d01662373` устарел (peel `89dd756`) — `git fetch --tags` отказался его перезаписать (`would clobber existing tag`); на origin актуальная запись выше. Решение о ретаге и его последствия: `docs/release-retag-v3.0.0-stage3.md` (перетагирование 2026-11-19, исходный target `89dd756`, причины — macOS/objc2 + build-step condition).
+
+**Workflow run.** https://github.com/Reider85/strangecoin/actions/runs/44571036571 — run **#14**, id `44571036571`, event `push`, `head_branch=v3.0.0-stage3`, `head_sha=23f4641…`, created `2026-11-19T16:52:49Z`, updated `2026-11-19T17:20:59Z`, conclusion **`failure`** (REST `GET /actions/runs/44571036571`, unauthenticated). Последующие v3-прогоны отсутствуют: всего 14 run'ов `release.yml`, #14 — последний.
+
+| Job | Conclusion |
+|-----|------------|
+| 6 × `Build` (linux x86_64/aarch64, macOS x86_64/aarch64, windows x86_64/aarch64) | ✅ success |
+| `Aggregate checksums` | ✅ success |
+| `SLSA Provenance` (`detect-env` / `generator` / `upload-assets` / `final`) | ✅ success |
+| `Sign artifacts` → шаг `Sign each artifact` (job id `135743484845`) | ❌ **failure**, exit 1, ~0 c |
+| `Create Release` (`softprops/action-gh-release@v2`) | skipped (needs `sign`) |
+
+**GitHub Release.** https://github.com/Reider85/strangecoin/releases/tag/v3.0.0-stage3 — id `451675464`, `draft=false`, `prerelease=false` (stable), published `2026-11-19T17:20:48Z`, но **1 ассет** — `multiple.intoto.jsonl` (SLSA L3, загружено шагом `SLSA Provenance / upload-assets` до общего failure). Ожидавшиеся 6 бинарей, `SHA256SUMS.txt`, cosign `.cosign`/`.cosign.pem` **отсутствуют**, поскольку `Create Release` был пропущен.
+
+**Артефакты/логи.** `GET /actions/runs/44571036571/artifacts` → `0` (`retention-days: 5`, run от 19 ноября): ретроспективный перечень файлов через API недоступен. `GET /actions/jobs/135743484845/logs` → **HTTP 403** без токена; `gh`/`cosign`/`slsa-verifier` на Windows-хосте не установлены. Точная причина `Sign each artifact` — **не верифицировано + причина** (логи требуют авторизацию); задокументированный кандидат — transient keyless-OIDC отказ (`analytics/CI5.md` §0.4/§3). В run #14 `notify-failed` ещё не существовал (GITHUB-P25/P30 приземлились 20–21 ноября), поэтому коммит-комментария о падении не было — «silent failure» здесь подтверждено и REST-ом: единственный комментарий к `23f4641` — от dev-пайплайна (`v3.0.0-dev.5`).
+
+**Hardening (этот коммит).** `release.yml`: `preflight`-guard иммутабельности тега (пеплед-SHA тега на origin против целевого commit; явный `inputs.allow_retag=true` для P26-сценария), реальный `continue-on-error` для `allow_failure`-ячеек матрицы, диагностика + один bounded retry в `sign` (без `continue-on-error` — подписи остаются обязательными), `notify-failed` теперь реагирует и на `preflight`. Повторный прогон для получения полного набора ассетов — после починки sign (workflow_dispatch/new patch-тег), **вне локальной верификации**.
+
+**Итог по КГ BF-S3-P05:** §7.1 заполнен фактическими данными (run id, conclusion, jobs, дата, URL, список ассетов); зелёного v3-прогона с 6 бинарями + SHA256SUMS + cosign **нет** — помечено как «не верифицировано + причина» по правилу FBP (прецедент FBP08/FBP11/S2-P24). Cross-link ретага: `docs/release-retag-v3.0.0-stage3.md`, `Changelog.md` §3.0.4.
 
 ---
 
