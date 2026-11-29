@@ -57,6 +57,38 @@ confirmed by commits).
 
 ---
 
+## 3.0.5 — stage3 tag hygiene (BF-S3-P06)
+
+**Status**: Unreleased / post-`v3.0.0-stage3` process fix (BF-S3-P06)
+**Date**: 2026-11-30
+**Prompt**: `analytics/BUGFIXES-stage3.md` BF-S3-P06
+
+### Что сделано
+
+- **Решение B (pragmatic amnesty)**: тег `v3.0.0-stage3` остаётся на фактическом
+  target на origin — `23f4641` (tag object `a653a0d…`, ретаг 2026-11-19;
+  исходный target `89dd756`). Возврат тега на `89dd756` отклонён: GitHub
+  Release уже опубликован (id `451675464`), dev-теги указывают на `23f4641`,
+  а BF-S3-P05 зафиксировал иммутабельность stage-тегов (`preflight` в
+  `.github/workflows/release.yml`).
+- **`docs/stage3/TAG_RESOLUTION.md`**: полный список 37 коммитов между
+  `89dd756` и `23f4641` с хешами и категориями, амнистия гейта
+  `prompt-stage3.md` §8.3 #1 (UI-P01/UI-P02-A/B/C + AI-P02/AI-P03 попали
+  в target тега), расхождение с ожидавшимся в промпте wasmtime-bump'ом
+  (фактические bump'и датированы до `89dd756`).
+- **Документация согласована с фактическим target'ом**:
+  `docs/stage3/STAGE3_SUMMARY.md` §1/§7/§7.1, `AGENTS.md` (Active Stage,
+  Stage 4 Dependency Map gate #1, Common Gotchas, Important Files).
+
+### Ограничения
+
+- Тег не перемещался и не пушился; полный зелёный release-прогон с 6 бинарями
+  и cosign — вне локальной верификации (прецедент BF-S3-P05, §7.1).
+- Локальный тег-объект `72015bc…` остаётся устаревшим; авторитетный target —
+  запись на origin (`a653a0d…` → `23f4641`).
+
+---
+
 ## 3.0.4 — witness build cascade (BF-S3-P04)
 
 **Status**: Unreleased / post-`v3.0.0-stage3` bugfix (BF-S3-P04)

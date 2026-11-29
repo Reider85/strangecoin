@@ -1,7 +1,7 @@
 # Stage 3 DoD Verification (S3-P15)
 
 **Document**: `docs/stage3/STAGE3_SUMMARY.md`
-**Status**: Complete ✅ (annotated tag `v3.0.0-stage3` — ставится на этот коммит; release run — §7)
+**Status**: Complete ✅ (annotated tag `v3.0.0-stage3` — изначально ставился на этот коммит; фактический target на origin — `23f4641` после ретага 2026-11-19, решение B зафиксировано в `docs/stage3/TAG_RESOLUTION.md`; release run — §7)
 **Date**: 2026-11-16
 **Prompt**: S3-P15 — Definition of Done verification for Stage 3 (RocksDB storage + stateless + pruning + snapshot)
 **Prompt refs**: S3-P01..S3-P15 (`analytics/prompt-stage3.md`)
@@ -31,6 +31,14 @@
 **Итог: 11/11 ✅** (2 с documented deviations — #1 и #5; #6 локально, CI-side не верифицируем).
 
 Плюс: тег `v3.0.0-stage3` — **Gate Stage 4 (dev-experience + AI agents) / Stage 5+**; dependency «indexer/JSON-RPC требуют storage crate» закрыта.
+
+> **BF-S3-P06 (post-tag, вариант B):** фактический target тега на origin —
+> `23f4641f80b37bccf35b299ad513d3638c2cf67a` (ретаг 2026-11-19, исходный
+> `89dd756`), т.е. в тег попали Stage 4 extension-коммиты (UI-P01/P02,
+> AI-P02/P03). Гейт `prompt-stage3.md` §8.3 #1 амнистирован задним числом;
+> полный список 37 коммитов, обоснование и границы — `docs/stage3/TAG_RESOLUTION.md`.
+> Локальный тег-объект `72015bc…` устарел (peel `89dd756`), авторитетный —
+> origin (`a653a0d…`, peel `23f4641`), см. §7.1.
 
 ---
 
@@ -153,14 +161,14 @@
 
 ## 7. Release (S3-P15)
 
-- **Tag**: annotated `v3.0.0-stage3` — изначально ставился на коммит `[S3-P15] release: stage3 dod verification + summary + tag v3.0.0-stage3`; message: Stage 3 complete, prompts S3-P01..S3-P15, DoD 11/11, gate Stage 4/5. **Фактический target на origin** — `23f4641f80b37bccf35b299ad513d3638c2cf67a` (tag object `a653a0d39ba6a9fed46fb0d2f31f5de741bccc0a`), ретаг 2026-11-19 из-за падения release-пайплайна; исходный target `89dd756`. Документ решения: `docs/release-retag-v3.0.0-stage3.md`; фактический proof — §7.1 (прецедент S2-P24 `db116f9`).
+- **Tag**: annotated `v3.0.0-stage3` — изначально ставился на коммит `[S3-P15] release: stage3 dod verification + summary + tag v3.0.0-stage3`; message: Stage 3 complete, prompts S3-P01..S3-P15, DoD 11/11, gate Stage 4/5. **Фактический target на origin** — `23f4641f80b37bccf35b299ad513d3638c2cf67a` (tag object `a653a0d39ba6a9fed46fb0d2f31f5de741bccc0a`), ретаг 2026-11-19 из-за падения release-пайплайна; исходный target `89dd756`. Документ решения о ретаге: `docs/release-retag-v3.0.0-stage3.md`; итоговое решение по гигиене тега (вариант B — оставить `23f4641`, амнистировать утечку Stage 4-кода в target и гейт §8.3 #1) — `docs/stage3/TAG_RESOLUTION.md` (BF-S3-P06); фактический proof — §7.1 (прецедент S2-P24 `db116f9`).
 - **Versions**: root `3.0.0`, `strangecoin-core` `3.0.0`, `strangecoin-storage` `0.1.0` (первый release — unchanged), `strangecoin-vm-wasm` `0.2.0`, `strangecoin-net` `0.1.0` (unchanged); `strangecoin-net` path-dep на core → `version = "3.0.0"` (прецедент S2-P24 deviation (c)); `Cargo.lock` + `fuzz/Cargo.lock` синхронизированы.
 - **Release pipeline** (`release.yml`, 6 matrix + cosign + SLSA L3): trigger'ится тегом; фактический run #14 (`44571036571`) — **failure** на `Sign artifacts`, подробности и оговорки — **§7.1**; `gh`/`cosign`/`slsa-verifier` не установлены на Windows-хосте → verification через GitHub REST API unauthenticated (прецедент FBP11/S1.5-FBP11/S2-P24).
 - **Platform builds rocksdb (3 ОС)**: cross-build CI-side; локально верифицируется только `x86_64-pc-windows-gnu` (§3 green) — «не верифицируемо локально + причина: хост один, CI matrix» (прецедент FBP08).
 
 ### 7.1 Verification follow-up (BF-S3-P05, REST-verified 2026-11-30)
 
-**Tag.** `git ls-remote --tags origin` → tag object `a653a0d39ba6a9fed46fb0d2f31f5de741bccc0a`, peeled commit `23f4641f80b37bccf35b299ad513d3638c2cf67a`. Локальный тег-объект `72015bc071e7c250250add89a602da8d01662373` устарел (peel `89dd756`) — `git fetch --tags` отказался его перезаписать (`would clobber existing tag`); на origin актуальная запись выше. Решение о ретаге и его последствия: `docs/release-retag-v3.0.0-stage3.md` (перетагирование 2026-11-19, исходный target `89dd756`, причины — macOS/objc2 + build-step condition).
+**Tag.** `git ls-remote --tags origin` → tag object `a653a0d39ba6a9fed46fb0d2f31f5de741bccc0a`, peeled commit `23f4641f80b37bccf35b299ad513d3638c2cf67a`. Локальный тег-объект `72015bc071e7c250250add89a602da8d01662373` устарел (peel `89dd756`) — `git fetch --tags` отказался его перезаписать (`would clobber existing tag`); на origin актуальная запись выше. Для локальной сверки (без изменений на origin): `git tag -d v3.0.0-stage3` + `git fetch --force --tags origin refs/tags/v3.0.0-stage3:refs/tags/v3.0.0-stage3`. Решение о ретаге и его последствия: `docs/release-retag-v3.0.0-stage3.md` (перетагирование 2026-11-19, исходный target `89dd756`, причины — macOS/objc2 + build-step condition); финальная гигиена тега — `docs/stage3/TAG_RESOLUTION.md` (вариант B: оставить `23f4641`, амнистия гейта §8.3 #1 и список 37 попавших в тег коммитов).
 
 **Workflow run.** https://github.com/Reider85/strangecoin/actions/runs/44571036571 — run **#14**, id `44571036571`, event `push`, `head_branch=v3.0.0-stage3`, `head_sha=23f4641…`, created `2026-11-19T16:52:49Z`, updated `2026-11-19T17:20:59Z`, conclusion **`failure`** (REST `GET /actions/runs/44571036571`, unauthenticated). Последующие v3-прогоны отсутствуют: всего 14 run'ов `release.yml`, #14 — последний.
 
@@ -183,6 +191,7 @@
 ---
 
 **Related**: `docs/stage3/INVARIANTS_ENFORCED.md` · `docs/stage3/THREAT_MODEL_STAGE3.md` ·
-`docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md` · `docs/ADR/0024..0026` · `docs/ADR/0008` ·
+`docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md` · `docs/stage3/TAG_RESOLUTION.md` ·
+`docs/release-retag-v3.0.0-stage3.md` · `docs/ADR/0024..0026` · `docs/ADR/0008` ·
 `analytics/prompt-stage3.md` S3-P15 · `docs/security/THREAT_MODEL.md` v3.3 ·
 `docs/stage2/STAGE2_SUMMARY.md` · `docs/security/REPRODUCIBLE_BUILDS.md`
