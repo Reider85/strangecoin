@@ -327,6 +327,11 @@ jobs:
         # ^0.30 (no patched 0.30.x exists); mirrors the deny.toml ignore.
         # libz-sys 0544 is NOT ignored: fixed for real by the 1.1.31 ->
         # 1.1.33 lock update in the same commit.
+        # [NIGHTLY-AUDIT-2026-12-01] curve25519-dalek 0620 (AVX-512 scalar-mult
+        # bug): baseline-ignored, mirrors deny.toml. Only the AVX-512 backend
+        # is affected (nightly + avx512ifma/avx512vl runtime); release/CI
+        # builds compile on stable and never select it. Patched >=5.1.0 needs
+        # an ed25519-dalek -> 3.x migration (SCIP-gated) — deferred.
         shell: bash
         run: >
           cargo audit
@@ -342,6 +347,7 @@ jobs:
           --ignore RUSTSEC-2026-0391
           --ignore RUSTSEC-2026-0398
           --ignore RUSTSEC-2026-0403
+          --ignore RUSTSEC-2026-0620
 
       # `security-events: write` comes from the workflow-level permissions;
       # hashFiles guard skips the step when no report was produced, and
