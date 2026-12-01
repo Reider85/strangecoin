@@ -1176,6 +1176,8 @@ pub async fn run_async() {
             // locally until the operator sets the vault address).
             acp: Default::default(),
             ui: Default::default(),
+            // S4-core-P01: `[rpc]` absent in the migrated config → listener off.
+            rpc: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
             allow_grant_blocks: false,
@@ -1333,6 +1335,31 @@ pub async fn run_async() {
         });
     }
 
+    // S4-core-P01 (JSON-RPC): opt-in HTTP + WS surface over the node facade.
+    // Graceful shutdown reuses the same AtomicBool as every other node task —
+    // `axum::serve(...).with_graceful_shutdown` polls it at 100 ms, so no new
+    // cancellation dependency is introduced.
+    #[cfg(feature = "rpc")]
+    if config.rpc.enabled {
+        let rpc_config = config.rpc.server_config();
+        let rpc_server = strangecoin_api::JsonRpcServer::new(
+            rpc_config,
+            Arc::clone(&node.blockchain) as Arc<dyn strangecoin_api::ChainBackend>,
+        );
+        let rpc_shutdown = Arc::clone(&shutdown);
+        tokio::spawn(async move {
+            if let Err(err) = rpc_server.serve(rpc_shutdown).await {
+                error!(target: "rpc", %err, "JSON-RPC server exited");
+            }
+        });
+        info!(
+            target: "rpc",
+            http_port = config.rpc.http_port,
+            ws_port = config.rpc.ws_port,
+            "JSON-RPC listener enabled (opt-in)"
+        );
+    }
+
     // Spawn sync task on the tokio runtime (ADR-0007: polling loop migrated to async)
     let shutdown_sync = Arc::clone(&shutdown);
     let shutdown_sync_node = Arc::clone(&shutdown);
@@ -1390,34 +1417,46 @@ pub async fn run_async() {
     // Store sync task handle in node for graceful shutdown
     *node.sync_task_handle.lock().unwrap() = Some(sync_task_handle);
 
+    // S4-core-P01: `--headless` forces the headless loop even when the `gui`
+    // feature is compiled in (KG: `cargo run --release -- --headless`). The
+    // flag is accepted on all builds; without the feature the node is always
+    // headless.
+    let headless_requested = args.iter().any(|arg| arg == "--headless");
     #[cfg(feature = "gui")]
-    let app = gui::GuiApp {
-        node: Node {
-            blockchain: Arc::clone(&node.blockchain),
-            peers: Arc::clone(&node.peers),
-            address: node.address.clone(),
-            sync_rx,
-            rate_limiter: node.rate_limiter.clone(),
-            shutdown: Arc::clone(&shutdown),
-            accept_task: Arc::new(Mutex::new(None)),
-            sync_task_handle: Arc::new(Mutex::new(None)),
-            event_bus: Arc::clone(&node.event_bus),
-            network_id: config.network_id,
-            inbox: node.inbox.clone(),
-            peer_manager: Arc::clone(&node.peer_manager),
-            gossip_state: Arc::clone(&node.gossip_state),
-            reconciliation_state: Arc::clone(&node.reconciliation_state),
-            // GUI twin never runs `start_server` — no ACP side.
-            acp_escrow_contract: None,
-        },
-        data_dir: config.data_dir.clone(),
-        ui: config.ui.clone(),
-        mining_tx,
+    let (app, headless_state) = if headless_requested {
+        // Keep both channel halves alive locally so the mining worker does
+        // not see a disconnected receiver while RPC serves requests.
+        (None, Some((mining_tx, sync_rx)))
+    } else {
+        (
+            Some(gui::GuiApp {
+                node: Node {
+                    blockchain: Arc::clone(&node.blockchain),
+                    peers: Arc::clone(&node.peers),
+                    address: node.address.clone(),
+                    sync_rx,
+                    rate_limiter: node.rate_limiter.clone(),
+                    shutdown: Arc::clone(&shutdown),
+                    accept_task: Arc::new(Mutex::new(None)),
+                    sync_task_handle: Arc::new(Mutex::new(None)),
+                    event_bus: Arc::clone(&node.event_bus),
+                    network_id: config.network_id,
+                    inbox: node.inbox.clone(),
+                    peer_manager: Arc::clone(&node.peer_manager),
+                    gossip_state: Arc::clone(&node.gossip_state),
+                    reconciliation_state: Arc::clone(&node.reconciliation_state),
+                    // GUI twin never runs `start_server` — no ACP side.
+                    acp_escrow_contract: None,
+                },
+                data_dir: config.data_dir.clone(),
+                ui: config.ui.clone(),
+                mining_tx,
+            }),
+            None,
+        )
     };
-    // Headless: keep the mining sender alive (the mining worker idles on recv) and
-    // retain the sync receiver so adoption events can be drained below.
     #[cfg(not(feature = "gui"))]
-    let (_headless_mining_tx, mut sync_rx) = (mining_tx, sync_rx);
+    let headless_state = Some((mining_tx, sync_rx));
 
     // Graceful shutdown — async primary handler (ADR-0007).
     // The AtomicBool is the single shutdown signal shared with the async tasks
@@ -1465,19 +1504,35 @@ pub async fn run_async() {
     // GUI event loop (eframe) is blocking and runs on tokio's blocking pool
     // inside gui::run (ADR-0007) rather than occupying a runtime worker.
     #[cfg(feature = "gui")]
-    gui::run(app).await;
-    // Headless mode: no GUI event loop; keep the node running until the shared
-    // shutdown flag flips (ctrlc / tokio signal handlers above), draining the
-    // UI sync channel so adoption events do not accumulate unbounded.
-    #[cfg(not(feature = "gui"))]
-    {
-        info!("Headless mode (gui feature off): running until shutdown signal");
-        while !shutdown.load(Ordering::Relaxed) {
-            while sync_rx.try_recv().is_ok() {}
-            tokio::time::sleep(SYNC_TICK).await;
-        }
-        info!("Headless mode: shutdown signal received, exiting");
+    if let Some((_headless_mining_tx, mut sync_rx)) = headless_state {
+        run_headless_loop(&shutdown, &mut sync_rx, headless_requested).await;
+    } else if let Some(app) = app {
+        gui::run(app).await;
     }
+    #[cfg(not(feature = "gui"))]
+    if let Some((_headless_mining_tx, mut sync_rx)) = headless_state {
+        run_headless_loop(&shutdown, &mut sync_rx, headless_requested).await;
+    }
+}
+
+/// Headless runtime loop: no GUI event loop; keep the node running until the
+/// shared shutdown flag flips (ctrlc / tokio signal handlers above), draining
+/// the UI sync channel so adoption events do not accumulate unbounded.
+async fn run_headless_loop(
+    shutdown: &Arc<AtomicBool>,
+    sync_rx: &mut tokio::sync::mpsc::UnboundedReceiver<ChainSnapshot>,
+    from_flag: bool,
+) {
+    info!(
+        target: "node",
+        from_flag,
+        "Headless mode: running until shutdown signal"
+    );
+    while !shutdown.load(Ordering::Relaxed) {
+        while sync_rx.try_recv().is_ok() {}
+        tokio::time::sleep(SYNC_TICK).await;
+    }
+    info!("Headless mode: shutdown signal received, exiting");
 }
 
 pub mod test_support {

@@ -2,6 +2,8 @@
 
 use thiserror::Error;
 
+use crate::backend::BackendError;
+
 /// Result type for agent API operations
 pub type AgentResult<T> = Result<T, AgentError>;
 
@@ -124,6 +126,70 @@ impl AgentError {
         AgentError::BlockchainOperation(detail.to_string())
     }
 }
+
+/// Typed error for the `eth_*`/`sc_*` JSON-RPC surface (S4-core-P01).
+///
+/// Codes follow JSON-RPC 2.0 (`-32600..-32603`) plus a documented
+/// Strangecoin range (`-32040..-32049`). Honest stubs use explicit codes
+/// instead of fabricating data (honesty rule, prompt-stage4.md §0).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RpcError {
+    #[error("invalid params: {0}")]
+    InvalidParams(String),
+    #[error("method not found: {0}")]
+    MethodNotFound(String),
+    #[error("signing not supported by the node: {0}")]
+    SigningNotSupported(String),
+    #[error("invalid transaction: {0}")]
+    InvalidTransaction(String),
+    #[error("transaction rejected: {0}")]
+    TransactionRejected(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    #[error("rate limit exceeded")]
+    RateLimited,
+    #[error("too many connections")]
+    TooManyConnections,
+    #[error("subscription error: {0}")]
+    Subscription(String),
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
+impl RpcError {
+    /// JSON-RPC 2.0 error code for this variant.
+    pub fn code(&self) -> i32 {
+        match self {
+            RpcError::InvalidParams(_) => -32602,
+            RpcError::MethodNotFound(_) => -32601,
+            RpcError::SigningNotSupported(_) => -32040,
+            RpcError::InvalidTransaction(_) => -32041,
+            RpcError::TransactionRejected(_) => -32042,
+            RpcError::NotFound(_) => -32043,
+            RpcError::Unsupported(_) => -32044,
+            RpcError::RateLimited => -32045,
+            RpcError::TooManyConnections => -32046,
+            RpcError::Subscription(_) => -32047,
+            RpcError::Internal(_) => -32603,
+        }
+    }
+}
+
+impl From<BackendError> for RpcError {
+    fn from(err: BackendError) -> Self {
+        match err {
+            BackendError::NotFound(what) => RpcError::NotFound(what),
+            BackendError::Rejected(why) => RpcError::TransactionRejected(why),
+            BackendError::Unsupported(what) => RpcError::Unsupported(what),
+            BackendError::Internal(why) => RpcError::Internal(why),
+        }
+    }
+}
+
+/// Result alias for RPC method handlers.
+pub type RpcResult<T> = Result<T, RpcError>;
 
 #[cfg(test)]
 mod tests {

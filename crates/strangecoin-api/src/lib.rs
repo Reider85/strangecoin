@@ -30,19 +30,40 @@
 //! }
 //! ```
 
+//! S4-core-P01 adds `eth_*`/`sc_*` over the same JSON-RPC 2.0 shape: a
+//! pure translation layer over [`backend::ChainBackend`], HTTP + WebSocket
+//! transports, deterministic token-bucket limits and typed honest errors.
+
 pub mod auth;
 pub mod backend;
 pub mod context;
 pub mod error;
+pub mod eth;
 pub mod methods;
+pub mod rate_limit;
+pub mod sc;
 pub mod server;
 pub mod session;
+pub mod ws;
+
+/// Re-export for consumers testing the axum router in-process.
+pub use axum;
+
+/// Upper bound on a raw signed transaction submitted via
+/// `eth_sendRawTransaction` (fail-closed before any allocation/VM work).
+pub const MAX_RAW_TX_BYTES: usize = 64 * 1024;
 
 pub use auth::{AgentAuth, SessionToken};
-pub use backend::{AgentBackend, MockBackend, SimOutcome, TxConfirmation, TxRecord};
+pub use backend::{
+    AgentBackend, ChainBackend, ChainEvent, ConfirmedTx, MockBackend, MockChainBackend, SimOutcome,
+    TxConfirmation, TxRecord,
+};
 pub use context::{derive_session_subkey, subkey_address, ApiContext, ChallengeStore};
-pub use error::{AgentError, AgentResult};
-pub use server::{AgentApiServer, ServerConfig, ServerState};
+pub use error::{AgentError, AgentResult, RpcError, RpcResult};
+pub use rate_limit::{TokenBucketConfig, TokenBucketRateLimiter};
+pub use server::{
+    AgentApiServer, JsonRpcServer, RpcServerConfig, RpcState, ServerConfig, ServerState,
+};
 pub use session::{AgentSession, AgentSessionManager};
 
 // Re-export commonly used types

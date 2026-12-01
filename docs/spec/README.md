@@ -26,6 +26,7 @@ ARCHITECT.md §19 invariant/threat numbering:
 | `mcp_server.md` | AI-P02 | [ADR-0029](../ADR/0029-mcp-server.md) | MCP tools/resources/transports; threat V-43 (MCP tool poisoning), output determinism #23 |
 | `acp_messages.md` | AI-P03 | [ADR-0030](../ADR/0030-acp-agent-communication-protocol.md) | ACP wire messages + escrow; invariants #24/#25; threats V-44 (ACP spam), V-45 (escrow fraud) |
 | `ui_professional.md` | UI-P01..UI-P05 | [ADR-0031](../ADR/0031-professional-ui-replacement.md) | design system + screens; threat V-47 (UI accessibility); WCAG AA gate |
+| `rpc_api.md` | S4-core-P01 | (transport choice fixed in commit; no architecture ADR) | JSON-RPC `eth_*`/`sc_*` surface; invariants #23/#27 candidate; public-port threats |
 
 All four specs are cross-linked to each other and to
 [ARCHITECT.md §19](../../analytics/ARCHITECT.md) (AI Agent orientation) and

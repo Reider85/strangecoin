@@ -502,6 +502,315 @@ pub async fn handle_batch_json_rpc(
     Json(responses)
 }
 
+// ─────────────────────────── S4-core-P01 ───────────────────────────
+// JSON-RPC 2.0 HTTP + WS surface for `eth_*`/`sc_*`. Kept separate from
+// `AgentApiServer` above: the agent_* live wiring is AI-P06 and must not
+// inherit any hardcoded method data from the old registry.
+
+use axum::{body::Bytes, extract::ConnectInfo};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{Mutex, Semaphore};
+
+use crate::backend::ChainBackend;
+use crate::error::{RpcError, RpcResult};
+use crate::rate_limit::{TokenBucketConfig, TokenBucketRateLimiter};
+
+/// Configuration for the public JSON-RPC surface.
+#[derive(Debug, Clone)]
+pub struct RpcServerConfig {
+    /// HTTP POST endpoint address (default 8545).
+    pub http_addr: SocketAddr,
+    /// WebSocket subscription endpoint address (default 8546).
+    pub ws_addr: SocketAddr,
+    /// Concurrent connections across both transports (0 = unlimited).
+    pub max_connections: usize,
+    /// Sustained request budget per client IP, in requests/minute.
+    pub requests_per_minute: u32,
+    /// Per-request timeout; rejection is a typed `-32603` error.
+    pub request_timeout_ms: u64,
+    /// Maximum JSON-RPC batch length (bounded memory).
+    pub max_batch_size: usize,
+}
+
+impl Default for RpcServerConfig {
+    fn default() -> Self {
+        RpcServerConfig {
+            http_addr: "127.0.0.1:8545".parse().unwrap(),
+            ws_addr: "127.0.0.1:8546".parse().unwrap(),
+            max_connections: 100,
+            requests_per_minute: 600,
+            request_timeout_ms: 5_000,
+            max_batch_size: 64,
+        }
+    }
+}
+
+/// Shared state of the `eth_*`/`sc_*` server.
+#[derive(Clone)]
+pub struct RpcState {
+    /// Node data plane (read bridge + signed-tx relay).
+    pub backend: Arc<dyn ChainBackend>,
+    /// Per-client token buckets (deterministic algorithm, injected clock edge).
+    pub limiter: Arc<Mutex<TokenBucketRateLimiter>>,
+    /// Connection budget shared by HTTP and WS.
+    pub connections: Arc<Semaphore>,
+    /// Server limits.
+    pub config: Arc<RpcServerConfig>,
+}
+
+impl RpcState {
+    /// Fail-closed rate-limit check for the WS handshake path, where the
+    /// handler is synchronous (no `.await` available while parsing a frame).
+    pub fn consume_ws(&self, key: &str) -> bool {
+        match self.limiter.try_lock() {
+            Ok(mut limiter) => limiter.try_consume(key),
+            Err(_) => false,
+        }
+    }
+
+    /// Build state from config and backend.
+    pub fn new(config: RpcServerConfig, backend: Arc<dyn ChainBackend>) -> Self {
+        let rpm = config.requests_per_minute.max(1);
+        let bucket_config = TokenBucketConfig {
+            // Burst = 10 seconds of sustained traffic; never zero.
+            capacity: (rpm / 6).max(1),
+            refill_per_sec: (rpm / 60).max(1),
+            max_keys: 10_000,
+        };
+        let permits = if config.max_connections == 0 {
+            usize::MAX
+        } else {
+            config.max_connections
+        };
+        RpcState {
+            backend,
+            limiter: Arc::new(Mutex::new(TokenBucketRateLimiter::new(bucket_config))),
+            connections: Arc::new(Semaphore::new(permits)),
+            config: Arc::new(config),
+        }
+    }
+}
+
+/// JSON-RPC 2.0 server: HTTP POST (`/rpc`, `/`) and WS (`/ws`).
+pub struct JsonRpcServer {
+    state: RpcState,
+}
+
+impl JsonRpcServer {
+    /// Create a server over the given chain backend.
+    pub fn new(config: RpcServerConfig, backend: Arc<dyn ChainBackend>) -> Self {
+        JsonRpcServer {
+            state: RpcState::new(config, backend),
+        }
+    }
+
+    /// Shared state (for in-process tests and wiring).
+    pub fn state(&self) -> &RpcState {
+        &self.state
+    }
+
+    /// HTTP router (usable with `tower::ServiceExt::oneshot`).
+    pub fn http_router(&self) -> Router {
+        Router::new()
+            .route("/rpc", post(handle_rpc))
+            .route("/", post(handle_rpc))
+            .route("/health", get(handle_rpc_health))
+            .with_state(self.state.clone())
+    }
+
+    /// WebSocket router.
+    pub fn ws_router(&self) -> Router {
+        Router::new()
+            .route("/ws", get(crate::ws::ws_handler))
+            .with_state(self.state.clone())
+    }
+
+    /// Serve both transports until the shared shutdown flag is set.
+    pub async fn serve(self, shutdown: Arc<AtomicBool>) -> RpcResult<()> {
+        let http_listener = TcpListener::bind(self.state.config.http_addr)
+            .await
+            .map_err(|e| {
+                RpcError::Internal(format!(
+                    "cannot bind HTTP {}: {e}",
+                    self.state.config.http_addr
+                ))
+            })?;
+        let ws_listener = TcpListener::bind(self.state.config.ws_addr)
+            .await
+            .map_err(|e| {
+                RpcError::Internal(format!("cannot bind WS {}: {e}", self.state.config.ws_addr))
+            })?;
+
+        info!(
+            target: "rpc",
+            http = %self.state.config.http_addr,
+            ws = %self.state.config.ws_addr,
+            "JSON-RPC server listening"
+        );
+
+        let ws_shutdown = Arc::clone(&shutdown);
+        let ws_router = self.ws_router();
+        let ws_task = tokio::spawn(async move {
+            if let Err(err) = axum::serve(
+                ws_listener,
+                ws_router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(wait_shutdown(ws_shutdown))
+            .await
+            {
+                error!(target: "rpc", %err, "WebSocket server exited");
+            }
+        });
+
+        let result = axum::serve(
+            http_listener,
+            self.http_router()
+                .into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(wait_shutdown(shutdown))
+        .await
+        .map_err(|e| RpcError::Internal(format!("HTTP server error: {e}")));
+
+        ws_task.abort();
+        result
+    }
+}
+
+/// Poll the node's shutdown flag — no cancellation token dependency needed.
+async fn wait_shutdown(flag: Arc<AtomicBool>) {
+    while !flag.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Deterministic health response: no wall-clock field (invariant #23).
+async fn handle_rpc_health(State(state): State<RpcState>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "status": "healthy",
+        "version": env!("CARGO_PKG_VERSION"),
+        "chainId": state.backend.chain_id(),
+    }))
+}
+
+/// POST body: one JSON-RPC object or a bounded batch array.
+pub async fn handle_rpc(
+    State(state): State<RpcState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> Json<serde_json::Value> {
+    let parsed = serde_json::from_slice::<serde_json::Value>(&body);
+    let value = match parsed {
+        Ok(value) => value,
+        Err(err) => {
+            return Json(rpc_error(
+                serde_json::Value::Null,
+                RpcError::InvalidParams(format!("malformed JSON: {err}")),
+            ))
+        }
+    };
+
+    match value {
+        serde_json::Value::Array(requests) => {
+            if requests.len() > state.config.max_batch_size {
+                return Json(rpc_error(
+                    serde_json::Value::Null,
+                    RpcError::InvalidParams(format!(
+                        "batch exceeds {} entries",
+                        state.config.max_batch_size
+                    )),
+                ));
+            }
+            let mut responses = Vec::with_capacity(requests.len());
+            for request in requests {
+                responses.push(execute_one(&state, request, &peer).await);
+            }
+            Json(serde_json::Value::Array(responses))
+        }
+        single => Json(execute_one(&state, single, &peer).await),
+    }
+}
+
+/// Execute a single request with rate limiting, timeout and typed errors.
+async fn execute_one(
+    state: &RpcState,
+    request: serde_json::Value,
+    peer: &SocketAddr,
+) -> serde_json::Value {
+    let object = match request.as_object() {
+        Some(object) => object,
+        None => {
+            return rpc_error(
+                serde_json::Value::Null,
+                RpcError::InvalidParams("request must be an object".into()),
+            )
+        }
+    };
+    let id = object.get("id").cloned().unwrap_or(serde_json::Value::Null);
+    if object.get("jsonrpc").and_then(serde_json::Value::as_str) != Some("2.0") {
+        return rpc_error(
+            id,
+            RpcError::InvalidParams("jsonrpc must be \"2.0\"".into()),
+        );
+    }
+    let method = match object.get("method").and_then(serde_json::Value::as_str) {
+        Some(method) => method.to_string(),
+        None => return rpc_error(id, RpcError::InvalidParams("missing method".into())),
+    };
+    let params = object.get("params").cloned();
+
+    let key = peer.ip().to_string();
+    let allowed = state.limiter.lock().await.try_consume(&key);
+    if !allowed {
+        return rpc_error(id.clone(), RpcError::RateLimited);
+    }
+
+    let _permit = match state.connections.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => return rpc_error(id.clone(), RpcError::TooManyConnections),
+    };
+
+    let backend = Arc::clone(&state.backend);
+    let timeout = Duration::from_millis(state.config.request_timeout_ms);
+    let outcome = tokio::time::timeout(timeout, async move {
+        if method.starts_with("eth_") {
+            crate::eth::dispatch(&method, params.as_ref(), backend.as_ref())
+        } else if method.starts_with("sc_") {
+            crate::sc::dispatch(&method, params.as_ref(), backend.as_ref())
+        } else {
+            Err(RpcError::MethodNotFound(method))
+        }
+    })
+    .await;
+
+    match outcome {
+        Ok(Ok(result)) => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": result,
+        }),
+        Ok(Err(err)) => rpc_error(id, err),
+        Err(_) => rpc_error(
+            id,
+            RpcError::Internal(format!(
+                "request timed out after {} ms",
+                state.config.request_timeout_ms
+            )),
+        ),
+    }
+}
+
+/// Build an error response with exactly one of `result`/`error` present.
+pub fn rpc_error(id: serde_json::Value, error: RpcError) -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": error.code(),
+            "message": error.to_string(),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

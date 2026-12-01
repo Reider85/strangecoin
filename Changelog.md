@@ -19,6 +19,11 @@ confirmed by commits).
 - **ACP** (AI-P03): 4 signed wire messages (`0x0E..=0x11`), escrow calldata
   codec + `EscrowVault` WAT example, replay protection, `NoopEscrowVault`
   production stub until escrow settlement lands.
+- **JSON-RPC server** (S4-core-P01): production `eth_*`/`sc_*` surface wired
+  into the node — HTTP `/rpc` + WS `/ws` on axum, `ChainBackend` over
+  `BlockchainFacade`, EventBus-driven subscriptions, opt-in `[rpc]` config and
+  a literal `--headless` flag; `docs/spec/rpc_api.md`. Honest stubs: tip-only
+  receipts/logs, historical calls typed as unsupported, no node-side signing.
 - **Agent JSON-RPC surface** (AI-P04): `crates/strangecoin-api/` with 12
   `agent_*` methods, session/challenge auth and permission matrix. Honesty
   note: `agent_getActivity` and several other methods currently return
@@ -47,8 +52,9 @@ confirmed by commits).
 
 - **AI-P05**: Rust/TS/Python agent SDK, agent devnet/faucet, 3-agent e2e,
   BIP-32 HD derivation (pin still unresolved in AGENTS.md).
-- **Stage 4 core**: `eth_*` JSON-RPC, HD wallet, `cargo-strangecoin` SDK,
-  devnet, explorer, faucet, indexer (S4-core-P07), metrics.
+- **Stage 4 core**: HD wallet, `cargo-strangecoin` SDK, devnet, explorer,
+  faucet, indexer (S4-core-P07), metrics (`eth_*` JSON-RPC closed by
+  S4-core-P01).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
   Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
   session registries remain explicitly unavailable in the UI.

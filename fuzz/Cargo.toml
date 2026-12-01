@@ -139,4 +139,17 @@ test = false
 doc = false
 bench = false
 
+# S4-core-P01: JSON-RPC request decoder target (no node/RocksDB needed).
+[dependencies.strangecoin-api]
+path = "../crates/strangecoin-api"
+
+# S4-core-P01: JSON-RPC 2.0 decoder — arbitrary bytes must produce typed
+# errors or deterministic values, never a panic.
+[[bin]]
+name = "jsonrpc_decode"
+path = "fuzz_targets/jsonrpc_decode.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

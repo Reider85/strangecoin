@@ -72,6 +72,8 @@ impl SessionToken {
 /// Agent authentication manager
 #[derive(Clone)]
 pub struct AgentAuth {
+    // Reserved for the real ECDSA verification in AI-P06 (honest stub today).
+    #[allow(dead_code)]
     secp: Secp256k1<secp256k1::All>,
 }
 
@@ -155,6 +157,12 @@ impl AgentAuth {
     }
 }
 
+impl Default for AgentAuth {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Authentication middleware for HTTP requests
 #[derive(Clone)]
 pub struct AuthMiddleware {
@@ -221,6 +229,12 @@ impl AuthMiddleware {
             // For now, we'll just allow everything
             Ok(())
         }
+    }
+}
+
+impl Default for AuthMiddleware {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

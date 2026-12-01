@@ -71,6 +71,11 @@ pub fn print_help() {
         "  shadow replay          Replay a blocks file against a local chain \
          (Stage 6 prep); needs --blocks-file"
     );
+    let _ = writeln!(
+        out,
+        "  --headless             Force the headless loop even with the `gui` \
+         feature; RPC needs [rpc] enabled=true in config.toml"
+    );
     let _ = writeln!(out, "  --help, -h             Print this help and exit");
 }
 

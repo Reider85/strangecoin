@@ -123,7 +123,8 @@ jobs:
       matrix:
         # S1.5-P16: canonical decode + four VM targets; S2-P21: + four
         # network targets; AI-P02: + MCP determinism (#23); AI-P03: + ACP
-        # handler (#24/#25) — 11 targets total (moved out of ci.yml in P2).
+        # handler (#24/#25); S4-core-P01: + JSON-RPC decoder — 12 targets
+        # total (moved out of ci.yml in P2).
         target:
           - canonical_decode
           - host_functions
@@ -136,6 +137,7 @@ jobs:
           - erlay_reconciliation
           - mcp_determinism
           - acp_handler
+          - jsonrpc_decode
     steps:
       - uses: actions/checkout@v7
 

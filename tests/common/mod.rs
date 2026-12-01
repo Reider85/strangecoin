@@ -3,6 +3,8 @@
 #[allow(unused_imports)]
 pub use strangecoin::test_support::*;
 
+pub mod rpc_helpers;
+
 // S1.5-P17 VM integration helpers: compiled into every test binary that
 // declares `mod common;`, but only the `vm_*` binaries reach them — the
 // allow mirrors the existing walk_state/craft_child pattern (BUG-S1-012).

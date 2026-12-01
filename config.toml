@@ -67,3 +67,14 @@ path = "./data/leveldb"
 enabled = true
 retention_blocks = 5000
 sweep_every_blocks = 100
+
+# S4-core-P01: JSON-RPC 2.0 (eth_* + sc_*) over HTTP and WebSocket.
+# Opt-in — set enabled = true to bind loopback 8545/8546. Public exposure
+# requires an operator-controlled reverse proxy (no bind key by design).
+[rpc]
+enabled = false
+http_port = 8545
+ws_port = 8546
+max_connections = 100
+request_timeout_ms = 5000
+requests_per_minute = 600

@@ -1,10 +1,14 @@
 //! Agent_* JSON-RPC methods implementation
+//!
+//! AI-P04 stub registry: several fields/request members are intentionally
+//! unread placeholders for the live wiring in AI-P06 (they document the
+//! intended data flow). New S4-core-P01 code lives in `eth`/`sc`/`server`.
+#![allow(dead_code)]
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 use uuid::Uuid;
 
 use crate::session::SessionPermission;
@@ -31,7 +35,7 @@ impl MethodRegistry {
     pub async fn register_all_methods(
         &mut self,
         session_manager: &Arc<crate::session::AgentSessionManager>,
-        auth: &Arc<crate::auth::AuthMiddleware>,
+        _auth: &Arc<crate::auth::AuthMiddleware>,
     ) -> AgentResult<()> {
         // Register core session methods
         self.register_method(
@@ -185,6 +189,12 @@ impl MethodRegistry {
     }
 }
 
+impl Default for MethodRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Trait for agent methods
 #[async_trait::async_trait]
 pub trait AgentMethod: Send + Sync {
@@ -205,11 +215,11 @@ impl SessionMethod {
 
 #[async_trait::async_trait]
 impl AgentMethod for SessionMethod {
-    async fn execute(&self, session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
+    async fn execute(&self, session: &AgentSession, _params: Option<Value>) -> AgentResult<Value> {
         // Return session information
         Ok(serde_json::json!({
             "session_id": session.session_id,
-            "agent_id": hex::encode(&session.agent_id.0),
+            "agent_id": hex::encode(session.agent_id.0),
             "created_at": session.created_at,
             "expires_at": session.expires_at,
             "permissions": session.permissions,
@@ -230,14 +240,14 @@ impl SessionInfoMethod {
 
 #[async_trait::async_trait]
 impl AgentMethod for SessionInfoMethod {
-    async fn execute(&self, session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
+    async fn execute(&self, session: &AgentSession, _params: Option<Value>) -> AgentResult<Value> {
         // Extended session information
         let now = chrono::Utc::now();
         let time_to_expiry = session.expires_at.signed_duration_since(now);
 
         Ok(serde_json::json!({
             "session_id": session.session_id,
-            "agent_id": hex::encode(&session.agent_id.0),
+            "agent_id": hex::encode(session.agent_id.0),
             "created_at": session.created_at,
             "expires_at": session.expires_at,
             "time_to_expiry": time_to_expiry.num_seconds(),
@@ -261,7 +271,7 @@ impl CloseSessionMethod {
 
 #[async_trait::async_trait]
 impl AgentMethod for CloseSessionMethod {
-    async fn execute(&self, session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
+    async fn execute(&self, session: &AgentSession, _params: Option<Value>) -> AgentResult<Value> {
         // Close the session
         self.session_manager
             .close_session(&session.session_id)
@@ -306,7 +316,7 @@ impl AgentMethod for SignAndSubmitBatchMethod {
         let batch_id = Uuid::new_v4().to_string();
         let mut results = Vec::new();
 
-        for (index, tx) in batch.transactions.iter().enumerate() {
+        for (index, _tx) in batch.transactions.iter().enumerate() {
             // In a real implementation, this would:
             // 1. Validate the transaction
             // 2. Sign it with the agent's key
@@ -344,7 +354,7 @@ impl GetBatchStatusMethod {
 
 #[async_trait::async_trait]
 impl AgentMethod for GetBatchStatusMethod {
-    async fn execute(&self, session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
+    async fn execute(&self, _session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
         let params = params.ok_or_else(|| AgentError::invalid_parameters("Missing parameters"))?;
 
         let req: BatchStatusRequest = serde_json::from_value(params)
@@ -376,7 +386,7 @@ impl GetBatchReceiptsMethod {
 
 #[async_trait::async_trait]
 impl AgentMethod for GetBatchReceiptsMethod {
-    async fn execute(&self, session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
+    async fn execute(&self, _session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
         let params = params.ok_or_else(|| AgentError::invalid_parameters("Missing parameters"))?;
 
         let req: BatchReceiptsRequest = serde_json::from_value(params)
@@ -420,10 +430,10 @@ impl GetActivityMethod {
 
 #[async_trait::async_trait]
 impl AgentMethod for GetActivityMethod {
-    async fn execute(&self, session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
+    async fn execute(&self, _session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
         let params = params.unwrap_or(Value::Null);
 
-        let req: ActivityRequest = serde_json::from_value(params).unwrap_or_default();
+        let _req: ActivityRequest = serde_json::from_value(params).unwrap_or_default();
 
         // In a real implementation, this would query the blockchain for agent activity
         // For now, return mock activity data
@@ -478,7 +488,7 @@ impl AgentMethod for GetBalanceMethod {
         // In a real implementation, this would query the blockchain for balance
         // For now, return mock balance
         Ok(serde_json::json!({
-            "address": req.address.unwrap_or_else(|| hex::encode(&session.agent_id.0)),
+            "address": req.address.unwrap_or_else(|| hex::encode(session.agent_id.0)),
             "balance": "1000000000",
             "pending": "50000000",
             "currency": "STR"
@@ -506,7 +516,7 @@ impl AgentMethod for GetNonceMethod {
         // In a real implementation, this would query the blockchain for nonce
         // For now, return mock nonce
         Ok(serde_json::json!({
-            "address": req.address.unwrap_or_else(|| hex::encode(&session.agent_id.0)),
+            "address": req.address.unwrap_or_else(|| hex::encode(session.agent_id.0)),
             "nonce": 42
         }))
     }
@@ -540,7 +550,7 @@ impl AgentMethod for SponsorTransactionMethod {
         Ok(serde_json::json!({
             "sponsorship_id": "spon_001",
             "txid": "0x1234567890abcdef",
-            "sponsor": hex::encode(&session.agent_id.0),
+            "sponsor": hex::encode(session.agent_id.0),
             "beneficiary": req.beneficiary,
             "amount": req.amount,
             "fee": "10000",
@@ -562,10 +572,10 @@ impl GetSponsorshipsMethod {
 
 #[async_trait::async_trait]
 impl AgentMethod for GetSponsorshipsMethod {
-    async fn execute(&self, session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
+    async fn execute(&self, _session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
         let params = params.unwrap_or(Value::Null);
 
-        let req: SponsorshipListRequest = serde_json::from_value(params).unwrap_or_default();
+        let _req: SponsorshipListRequest = serde_json::from_value(params).unwrap_or_default();
 
         // In a real implementation, this would query for active sponsorships
         // For now, return mock sponsorships
@@ -600,7 +610,7 @@ impl RevokeSponsorshipMethod {
 
 #[async_trait::async_trait]
 impl AgentMethod for RevokeSponsorshipMethod {
-    async fn execute(&self, session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
+    async fn execute(&self, _session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
         let params = params.ok_or_else(|| AgentError::invalid_parameters("Missing parameters"))?;
 
         let req: RevokeSponsorshipRequest = serde_json::from_value(params)
@@ -672,6 +682,8 @@ struct RevokeSponsorshipRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn test_method_registry() {

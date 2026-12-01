@@ -155,6 +155,12 @@ impl InMemorySessionStore {
     }
 }
 
+impl Default for InMemorySessionStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[async_trait::async_trait]
 impl AgentSessionStore for InMemorySessionStore {
     async fn store_session(&self, session: AgentSession) -> AgentResult<()> {
@@ -213,6 +219,8 @@ impl AgentSessionStore for InMemorySessionStore {
 /// Session manager for agent operations
 pub struct AgentSessionManager {
     store: Arc<dyn AgentSessionStore>,
+    // Reserved for real session authentication in AI-P06.
+    #[allow(dead_code)]
     auth: AgentAuth,
     default_session_ttl: Duration,
     max_sessions_per_agent: usize,
@@ -292,8 +300,6 @@ impl AgentSessionManager {
         let sessions = self.store.list_sessions(agent_id).await?;
         Ok(sessions)
     }
-
-    /// Close a session
 
     /// Close a session
     pub async fn close_session(&self, session_id: &str) -> AgentResult<()> {

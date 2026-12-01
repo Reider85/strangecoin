@@ -1,0 +1,213 @@
+# Strangecoin JSON-RPC 2.0 API (`eth_*` + `sc_*`)
+**Status:** Implemented (2026-12-01, `[S4-core-P01]` — deviations in §11)
+**Implementation prompt:** `analytics/prompt-stage4.md` §S4-core-P01
+**Authoritative sources:** `analytics/ARCHITECT.md` §17, `analytics/ROADMAP.md` Этап 4
+**Related specs:** [agent_integration.md](agent_integration.md), [mcp_server.md](mcp_server.md), [acp_messages.md](acp_messages.md)
+**Spec index:** [README.md](README.md)
+**Invariants enforced:** #23 (deterministic tool/RPC outputs), #10 (network id / chain id replay protection), #27 candidate (RPC write fail-closed)
+**Threat vectors:** public JSON-RPC port (Stage 4 V-48 candidate), WS floods, rate-limit evasion
+**Wire version:** JSON-RPC 2.0
+**Spec version:** 1.0
+
+---
+
+## 1. Overview
+
+`crates/strangecoin-api` exposes a production JSON-RPC 2.0 endpoint wired into
+the node. It is a **read bridge over `BlockchainFacade` plus a relay for
+already-signed transactions**: no consensus decision and no key material live
+in the API layer. The node keeps all P2P/consensus behavior; the API only
+translates JSON into facade calls and back.
+
+Architecture (strangler pattern, same split as `McpBackend`):
+
+```
+HTTP/WS transport (crates/strangecoin-api)
+  → eth::dispatch / sc::dispatch (pure translation, no I/O)
+    → ChainBackend trait
+      → impl ChainBackend for BlockchainFacade (src/blockchain/rpc_backend.rs)
+        → RocksDB indices (S3-P09), mempool, read_only VM path, EventBus
+```
+
+The 12 `agent_*` methods from AI-P04 remain a separate registry (their live
+wiring is **AI-P06**) and are deliberately not served by this endpoint.
+
+## 2. Transport and framing
+
+| Property | Value |
+|----------|-------|
+| Transport | **axum `=0.8.9` + hand-rolled JSON-RPC 2.0 dispatch** (`jsonrpsee` rejected: absent from workspace/lockfile; existing codec reuse) |
+| HTTP | `POST /rpc` and `POST /` on `127.0.0.1:8545` (loopback only) |
+| Health | `GET /health` — `{status, version, chainId}`, no timestamp |
+| WebSocket | `/ws` on `127.0.0.1:8546`, `eth_subscribe`/`eth_unsubscribe` |
+| Batch | JSON array, max 64 entries; order preserved; one rate-limit token per item |
+| Version check | `jsonrpc` must equal `"2.0"`, else `-32602` |
+| Shutdown | `axum::serve(...).with_graceful_shutdown` polling the node `AtomicBool` at 100 ms |
+
+Requests without `params` are accepted as empty arrays. Responses always
+carry exactly one of `result` or `error`.
+
+## 3. Methods
+
+### 3.1 `eth_*` reads
+
+| Method | Parameters | Result / source |
+|--------|-----------|-----------------|
+| `eth_chainId` | — | `0x`-quantity of `chain_id()` (invariant #10) |
+| `eth_blockNumber` | — | `0x`-quantity of `chain_info().tip_height` (never `chain_len()`) |
+| `eth_gasPrice` | — | `0x0` — fixed until Stage 5 fee market (honest note) |
+| `eth_getBalance` | `[address, tag]` | tip balance; historical tags → `-32044` (no archive) |
+| `eth_getTransactionCount` | `[address, tag]` | confirmed nonce; mempool pending offsets are not included |
+| `eth_getBlockByNumber` | `[tag, fullTx]` | block object; `null` if absent |
+| `eth_getBlockByHash` | `[hash, fullTx]` | O(1) hash→height index (S3-P09); `null` if absent |
+| `eth_getTransactionByHash` | `[txHash]` | O(1) txid index (S3-P09), then mempool; `null` if absent |
+| `eth_getTransactionReceipt` | `[txHash]` | **tip-only** receipt (ADR-0024 has no receipts CF); `null` otherwise |
+| `eth_getLogs` | `[filter]` | **tip-only** logs filtered by address/topics/fromBlock/toBlock |
+| `eth_call` | `[callObject, tag]` | `read_only::read_only_call` (shared with MCP and wallet); historical tags → `-32044` |
+| `eth_getCode` | `[address]` | deployed WASM code as `0x`-hex (extension for explorer) |
+| `eth_getStorageAt` | `[address, slot]` | 32-byte slot word, zero-left-padded for short values; `null` if absent |
+
+### 3.2 `eth_*` writes
+
+| Method | Behavior |
+|--------|----------|
+| `eth_sendRawTransaction` | Hex **canonical signed bytes** (`serialize_transaction_signed`), ≤64 KiB → `deserialize_transaction_signed` → `apply_tx` (signature, nonce, chain id, balance, RBF validated fail-closed). Returns the `0x` txid. Invalids are typed errors, never silent drops. |
+| `eth_sendTransaction` | Always `-32040 SigningNotSupported`: the node has no wallet keys; sign offline (SDK/CLI) and use `eth_sendRawTransaction`. |
+
+There is no RLP / EIP-2718 envelope: Strangecoin's canonical codec is the raw
+transaction format (same bytes the MCP `submit_tx` tool accepts).
+
+### 3.3 `sc_*`
+
+| Method | Result |
+|--------|--------|
+| `sc_getTip` | `{height, hash, chainId, stateRoot, transactionsRoot}` or `null` |
+| `sc_getValidatorSet` | `{active:false, reason:"PoS is not active (Stage 7)", validators:[]}` — honest PoW answer, never fabricated |
+| `sc_getMempool` | transactions sorted by `(sender, nonce, txid)`; merges persisted CF and in-memory pool (write-behind) |
+| `sc_getWitness` | `[height \| "latest"]` → `{height, formatVersion:1, witness:"0x…"}` via `build_witness_for_block` |
+
+### 3.4 `eth_subscribe` / `eth_unsubscribe` (WS)
+
+Subscriptions: `newHeads` (`BlockApplied`), `logs` (tip receipts),
+`pendingTransactions` (`TxAccepted`). Event source is the node `EventBus` via
+`subscribe_async(64)` — **no polling and no blocking of consensus**.
+Subscription ids are a per-connection counter (`0x1`, `0x2`, …), deterministic.
+Notifications use `eth_subscription` params `{subscription, result}`.
+A full outbound queue drops notifications (bounded backpressure) instead of
+stalling the node; no placeholder data is synthesized.
+
+## 4. Errors
+
+| Code | Name | Meaning |
+|------|------|---------|
+| `-32601` | MethodNotFound | Unknown method (or an explicit honest stub) |
+| `-32602` | InvalidParams | Bad JSON-RPC version, params, hex, hash length, batch size |
+| `-32603` | Internal | Backend failure or request timeout |
+| `-32040` | SigningNotSupported | `eth_sendTransaction` — node has no keys |
+| `-32041` | InvalidTransaction | Decode/size failure of signed bytes |
+| `-32042` | TransactionRejected | Mempool rejection (duplicate, nonce, chain id, balance, RBF) |
+| `-32043` | NotFound | Missing witness/account |
+| `-32044` | Unsupported | Historical state/log query requiring an indexer (S4-core-P07) |
+| `-32045` | RateLimited | Token bucket exhausted |
+| `-32046` | TooManyConnections | Connection budget exhausted |
+| `-32047` | Subscription | Subscription error (WS path) |
+
+## 5. Limits and rate control
+
+- Token bucket per client IP: burst `requests_per_minute / 6` (min 1) tokens,
+  refill `requests_per_minute / 60` tokens/s, `max_keys = 10_000` (new keys
+  fail closed when full). Time is injected in the pure path (`try_consume_at`);
+  the wall clock is read only at the production edge.
+- `max_connections`: a shared `tokio::sync::Semaphore` covers HTTP requests
+  and WS sockets; an exhausted semaphore yields `-32046`.
+- `max_batch_size = 64`; `request_timeout_ms` default 5000.
+- `MAX_RAW_TX_BYTES = 65536` checked **before** decoding.
+
+## 6. Determinism (invariant #23)
+
+- No `SystemTime::now()` / `Instant::now()` / RNG in read paths. `/health` has
+  no timestamp; outputs depend only on chain state and request bytes.
+- Mempool, mempool CF iteration and log lists are sorted before emission;
+  JSON object keys are `BTreeMap`-ordered by serde_json (no preserve_order).
+- Repeating an `eth_*` read against unchanged state yields byte-identical JSON.
+- Subscription ids are sequential per connection; event payloads carry only
+  chain heights/hashes/logs.
+
+## 7. Configuration `[rpc]`
+
+```toml
+[rpc]
+enabled = false          # opt-in: no public port unless asked
+http_port = 8545
+ws_port = 8546
+max_connections = 100
+request_timeout_ms = 5000
+requests_per_minute = 600
+```
+
+`Config::validate` rejects zero/duplicate ports, zero limits and zero timeout
+at load time. Loopback binding is deliberate; public exposure requires an
+operator-controlled reverse proxy. `--headless` forces the headless loop even
+when the `gui` feature is compiled in, so `cargo run --release -- --headless`
+plus `[rpc] enabled = true` yields a pure headless RPC node.
+
+## 8. Crate structure
+
+```
+crates/strangecoin-api/src/
+├── server.rs      JsonRpcServer, RpcState, HTTP/batch handlers, graceful shutdown
+├── eth.rs         eth_* dispatch + canonical JSON result builders
+├── sc.rs          sc_* dispatch
+├── ws.rs          eth_subscribe/unsubscribe + EventBus → notifications
+├── rate_limit.rs  deterministic token bucket (injected clock)
+├── backend.rs     ChainBackend trait + MockChainBackend (ChainBackend side)
+├── error.rs       RpcError (typed codes)
+└── lib.rs         module wiring, MAX_RAW_TX_BYTES
+src/blockchain/rpc_backend.rs   impl ChainBackend for BlockchainFacade
+```
+
+## 9. Test plan
+
+| File | Coverage |
+|------|----------|
+| `tests/rpc_eth_read.rs` | golden read responses, tip-only receipts/logs, determinism, batch, real-facade tip |
+| `tests/rpc_send_raw.rs` | valid signed tx relay, malformed/oversize, `SigningNotSupported`, real-facade nonce/chain-id/replay |
+| `tests/rpc_subscribe.rs` | live WS handshake against real listener; EventBus → `newHeads`/`pendingTransactions`; unsubscribe |
+| `tests/rpc_rate_limit.rs` | per-IP bucket, connection budget, malformed payload |
+| `fuzz/fuzz_targets/jsonrpc_decode.rs` | decoder + dispatch never panic; two states agree byte-for-byte |
+
+Coverage-guided fuzz runs live in `.github/workflows/nightly.yml` (12 targets,
+1800 s each). This Windows host cannot run cargo-fuzz; locally only the
+stub-harness type-check/zeroed-input run is available, and CI results are
+**not locally verifiable** (FBP10 honesty rule).
+
+## 10. Anti-goals
+
+- No key storage, signing or `eth_sendTransaction` implementation in the node.
+- No indexed historical logs/receipts — S4-core-P07 indexer will provide them.
+- No fee market (`eth_gasPrice` fixed at 0 until Stage 5).
+- No PoS validator set (Stage 7).
+- No RLP/EIP-2718 raw transactions.
+- No change to consensus rules, block format or storage schema.
+
+## 11. Implementation notes / deviations (FBP)
+
+1. **Transport:** `axum` + hand-rolled dispatch chosen over `jsonrpsee`; all
+   transport/serialization deps pinned exactly (`=`) with versions taken from
+   the existing `Cargo.lock` (no upgrades).
+2. **Rate limit:** Stage 2 token-bucket algorithm re-implemented inside the API
+   crate (with injected clock) instead of depending on `strangecoin-net` — the
+   API layer must not pull Noise/DNSSEC/gossip into its dependency graph.
+3. **Receipts/logs:** tip-only by ADR-0024; older transactions honestly return
+   `null`/empty rather than fabricated EVM-shaped data.
+4. **Historical `eth_call`/balance:** typed `-32044` instead of an unreliable
+   answer.
+5. **`eth_getBlockBy*`:** fields Strangecoin doesn't persist (`difficulty`,
+   `totalDifficulty`, `logsBloom`, `miner`) are `null`; `gasLimit` uses the
+   real `BLOCK_GAS_LIMIT`, `gasUsed` is available only for the tip.
+6. **Wiring:** `src/main.rs` is a 4-line wrapper around `run_async()` in
+   `src/lib.rs`; the RPC task, config and `--headless` flag are wired there.
+7. **`requests_per_minute`, `eth_getCode`, `eth_getStorageAt`** are additive
+   config/method surface (needed for bounded limits and explorer support).
+8. **Loopback only:** no config key for a public bind address; an operator
+   reverse proxy is the intended exposure path.

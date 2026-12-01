@@ -22,6 +22,7 @@ deterministic value is a pass.**
 | `erlay_reconciliation` | two random tx sets (varying overlap) → `create_sketch` / `decode_difference` + `ReconciliationState::reconcile_at` + corrupted sketches (S2-P21, ADR-0021) | no panic; decode = exact sorted symmetric difference of short-ID sets; state-level delta = local-exclusive TxIds; ≥50% bandwidth reduction verified as math whenever overlap qualifies; failures are typed (fallback signal) |
 | `mcp_determinism` | the MCP protocol layer over identical mock chain state: fuzz bytes pick the dispatch arm (initialize / tools / resources / malformed method) and N=3 `McpServer`s process the same request (AI-P02, ADR-0029, invariant #23) | no panic; every response is a *valid* signed envelope; the three byte-strings are identical — a divergence is a determinism bug |
 | `acp_handler` | the ACP inbound pipeline (`AcpHandler::handle`) over three lanes — raw fuzz bytes at the decoder, fuzz-built *signed* envelopes (kind/counterparty/nonce/txid/signatures carved from the input), and signed-then-tampered wire bytes (AI-P03, ADR-0030, invariants #24/#25) | no panic; classification (`ok:<kind>` / `err:<reject>`) identical across two fresh handler states; redelivery on the same handler follows ADR-0030 §6.2 write-ahead: a post-auth frame (accepted or body-rejected) classifies as `Replay`, a pre-auth rejection (decode/signature/party) repeats its exact class with the nonce window untouched |
+| `jsonrpc_decode` | JSON-RPC 2.0 request decoder + `eth_*`/`sc_*` dispatch over two independent mock backends (S4-core-P01, invariant #23) | no panic; deserialization failures / typed RPC errors are passes; any successfully decoded request produces byte-identical serialized output on both states |
 
 ### Differential methodology
 
@@ -171,8 +172,8 @@ zeroed `Unstructured` buffer:
 **Not verified from this host:** the 10-minute coverage-guided soak per
 target (no cargo-fuzz — reasons above) and the CI matrix run (GitHub
 infrastructure this machine cannot observe); «CI extended» is verified by
-the workflow diff — the fuzz matrix now lives in `nightly.yml` (11 targets
-since AI-P03, uniform 1800 s each), per the precedent in the CI section.
+the workflow diff — the fuzz matrix now lives in `nightly.yml` (12 targets
+since S4-core-P01, uniform 1800 s each), per the precedent in the CI section.
 
 ## Relationship to THREAT_MODEL.md
 

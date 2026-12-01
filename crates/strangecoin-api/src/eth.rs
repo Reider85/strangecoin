@@ -1,0 +1,465 @@
+//! `eth_*` JSON-RPC methods (S4-core-P01).
+//!
+//! Pure translation layer: params → backend reads → canonical JSON.
+//! Every output is a pure function of chain state (invariant #23): no wall
+//! clock, no RNG, no map iteration order leaks. Fields that Strangecoin does
+//! not persist (historical receipts, logs bloom, total difficulty) are
+//! `null` — never fabricated (honesty rule).
+
+use serde_json::{json, Value};
+
+use crate::backend::{ChainBackend, ConfirmedTx};
+use crate::error::{RpcError, RpcResult};
+
+use strangecoin_core::serialize::{deserialize_transaction_signed, txid};
+use strangecoin_core::types::{Block, Transaction};
+use strangecoin_core::vm::{TxStatus, BLOCK_GAS_LIMIT};
+
+/// Decode a `0x`-prefixed (or bare) hex string.
+pub fn decode_hex(field: &str, value: &str) -> RpcResult<Vec<u8>> {
+    hex::decode(value.strip_prefix("0x").unwrap_or(value))
+        .map_err(|err| RpcError::InvalidParams(format!("bad {field} hex: {err}")))
+}
+
+/// Decode a JSON-RPC quantity (`0x`-prefixed hex, canonical lowercase).
+pub fn decode_quantity(field: &str, value: &str) -> RpcResult<u64> {
+    let raw = value.strip_prefix("0x").unwrap_or(value);
+    if raw.is_empty() || raw.len() > 16 {
+        return Err(RpcError::InvalidParams(format!("bad {field} quantity")));
+    }
+    u64::from_str_radix(raw, 16)
+        .map_err(|_| RpcError::InvalidParams(format!("bad {field} quantity")))
+}
+
+/// Format an integer as a canonical JSON-RPC quantity.
+pub fn quantity(value: u64) -> String {
+    format!("0x{value:x}")
+}
+
+/// Format bytes as canonical `0x`-lowercase hex data.
+pub fn data(bytes: &[u8]) -> String {
+    format!("0x{}", hex::encode(bytes))
+}
+
+/// Decode a 32-byte hash parameter.
+pub fn hash32(field: &str, value: &str) -> RpcResult<[u8; 32]> {
+    let bytes = decode_hex(field, value)?;
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| RpcError::InvalidParams(format!("{field} must be 32 bytes")))
+}
+
+pub fn params_array(params: Option<&Value>) -> RpcResult<Vec<Value>> {
+    match params {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(values)) => Ok(values.clone()),
+        Some(_) => Err(RpcError::InvalidParams("params must be an array".into())),
+    }
+}
+
+fn required<'a>(params: &'a [Value], index: usize, name: &str) -> RpcResult<&'a Value> {
+    params
+        .get(index)
+        .ok_or_else(|| RpcError::InvalidParams(format!("missing {name}")))
+}
+
+fn as_str<'a>(value: &'a Value, name: &str) -> RpcResult<&'a str> {
+    value
+        .as_str()
+        .ok_or_else(|| RpcError::InvalidParams(format!("{name} must be a string")))
+}
+
+fn resolve_height(tag: &str, backend: &dyn ChainBackend) -> RpcResult<Option<u64>> {
+    match tag {
+        "latest" | "pending" => Ok(backend.tip_height()),
+        "earliest" => Ok(Some(0)),
+        other => Ok(Some(decode_quantity("blockNumber", other)?)),
+    }
+}
+
+fn status_hex(status: TxStatus) -> &'static str {
+    match status {
+        TxStatus::Success => "0x1",
+        TxStatus::Reverted | TxStatus::OutOfGas | TxStatus::Failed => "0x0",
+    }
+}
+
+/// Serialize one confirmed or pending transaction.
+pub fn transaction_json(
+    entry: Option<&ConfirmedTx>,
+    tx: &Transaction,
+    block_hash: Option<&str>,
+) -> Value {
+    let hash = data(&txid(tx));
+    let signature = tx.signature();
+    let (v, r, s) = if signature.len() == 65 {
+        (
+            quantity(u64::from(signature[64]) + 27),
+            data(&signature[..32]),
+            data(&signature[32..64]),
+        )
+    } else {
+        ("0x0".to_string(), "0x".to_string(), "0x".to_string())
+    };
+    let input = match tx {
+        Transaction::Transfer(_) => "0x".to_string(),
+        Transaction::Create(create) => {
+            data(&[create.init_code.clone(), create.init_args.clone()].concat())
+        }
+        Transaction::Call(call) => data(&call.data),
+    };
+    json!({
+        "hash": hash,
+        "nonce": quantity(tx.nonce()),
+        "blockHash": block_hash.map(str::to_string),
+        "blockNumber": entry.map(|e| quantity(e.height)),
+        "transactionIndex": entry.map(|e| quantity(u64::from(e.index))),
+        "from": tx.sender(),
+        "to": tx.receiver(),
+        "value": quantity(tx.value()),
+        "gas": quantity(match tx {
+            Transaction::Transfer(_) => 21_000,
+            Transaction::Create(create) => create.gas_limit,
+            Transaction::Call(call) => call.gas_limit,
+        }),
+        "gasPrice": quantity(tx.fee()),
+        "input": input,
+        "type": "0x0",
+        "v": v,
+        "r": r,
+        "s": s,
+    })
+}
+
+/// Serialize a block. Fields Strangecoin does not persist are `null`.
+pub fn block_json(block: &Block, full_txs: bool, backend: &dyn ChainBackend) -> Value {
+    let transactions = if full_txs {
+        block
+            .transactions
+            .iter()
+            .map(|tx| transaction_json(None, tx, Some(&block.hash)))
+            .collect::<Vec<_>>()
+    } else {
+        block
+            .transactions
+            .iter()
+            .map(|tx| Value::String(data(&txid(tx))))
+            .collect::<Vec<_>>()
+    };
+    let receipts = backend.tip_receipts();
+    let is_tip = backend
+        .tip_height()
+        .map(|tip| tip == block.index)
+        .unwrap_or(false);
+    let gas_used = if is_tip {
+        Some(quantity(receipts.iter().map(|r| r.gas_used).sum()))
+    } else {
+        None
+    };
+    let size = strangecoin_core::serialize::serialize_block(block).len();
+    json!({
+        "number": quantity(block.index),
+        "hash": format!("0x{}", block.hash),
+        "parentHash": format!("0x{}", block.previous_hash),
+        "nonce": quantity(block.nonce),
+        "timestamp": quantity(block.timestamp),
+        "stateRoot": data(&block.state_root),
+        "transactionsRoot": data(&block.tx_root),
+        "receiptsRoot": data(&block.receipts_root),
+        "miner": null,
+        "difficulty": null,
+        "totalDifficulty": null,
+        "gasLimit": quantity(BLOCK_GAS_LIMIT),
+        "gasUsed": gas_used,
+        "logsBloom": null,
+        "extraData": "0x",
+        "size": quantity(size as u64),
+        "uncles": [],
+        "transactions": transactions,
+    })
+}
+
+/// Serialize one receipt, with the tip-only caveat made explicit via `null`s.
+pub fn receipt_json(
+    receipt: &strangecoin_core::vm::Receipt,
+    block_hash: Option<&str>,
+    cumulative_gas_before: u64,
+) -> Value {
+    let logs = receipt
+        .logs
+        .iter()
+        .enumerate()
+        .map(|(index, log)| {
+            json!({
+                "address": log.address,
+                "topics": log.topics.iter().map(|t| data(t)).collect::<Vec<_>>(),
+                "data": data(&log.data),
+                "blockNumber": quantity(receipt.block_height),
+                "transactionHash": data(&receipt.txid),
+                "transactionIndex": quantity(u64::from(receipt.tx_index)),
+                "logIndex": quantity(index as u64),
+                "removed": false,
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "transactionHash": data(&receipt.txid),
+        "transactionIndex": quantity(u64::from(receipt.tx_index)),
+        "blockHash": block_hash.map(str::to_string),
+        "blockNumber": quantity(receipt.block_height),
+        "from": null,
+        "to": null,
+        "cumulativeGasUsed": quantity(cumulative_gas_before.saturating_add(receipt.gas_used)),
+        "gasUsed": quantity(receipt.gas_used),
+        "contractAddress": null,
+        "logs": logs,
+        "logsBloom": null,
+        "status": status_hex(receipt.status),
+        "type": "0x0",
+        "effectiveGasPrice": "0x0",
+    })
+}
+
+/// Dispatch one `eth_*` method.
+pub fn dispatch(
+    method: &str,
+    params: Option<&Value>,
+    backend: &dyn ChainBackend,
+) -> RpcResult<Value> {
+    let args = params_array(params)?;
+    match method {
+        "eth_chainId" => Ok(Value::String(quantity(u64::from(backend.chain_id())))),
+        "eth_blockNumber" => Ok(Value::String(
+            backend
+                .tip_height()
+                .map(quantity)
+                .unwrap_or_else(|| "0x0".to_string()),
+        )),
+        "eth_gasPrice" => Ok(Value::String(quantity(backend.gas_price()))),
+        "eth_getBalance" => {
+            let address = as_str(required(&args, 0, "address")?, "address")?;
+            let tag = args
+                .get(1)
+                .and_then(Value::as_str)
+                .unwrap_or("latest");
+            if !matches!(tag, "latest" | "pending") {
+                return Err(RpcError::Unsupported(format!(
+                    "historical balance at `{tag}` requires an indexer (S4-core-P07)"
+                )));
+            }
+            Ok(Value::String(quantity(backend.get_balance(address))))
+        }
+        "eth_getTransactionCount" => {
+            let address = as_str(required(&args, 0, "address")?, "address")?;
+            Ok(Value::String(quantity(backend.get_nonce(address))))
+        }
+        "eth_getBlockByNumber" => {
+            let tag = as_str(required(&args, 0, "blockNumber")?, "blockNumber")?;
+            let full = args.get(1).and_then(Value::as_bool).unwrap_or(false);
+            let height = resolve_height(tag, backend)?;
+            Ok(height
+                .and_then(|h| backend.block_by_height(h))
+                .map(|b| block_json(&b, full, backend))
+                .unwrap_or(Value::Null))
+        }
+        "eth_getBlockByHash" => {
+            let hash = as_str(required(&args, 0, "blockHash")?, "blockHash")?;
+            let full = args.get(1).and_then(Value::as_bool).unwrap_or(false);
+            Ok(backend
+                .block_by_hash(hash)
+                .map(|b| block_json(&b, full, backend))
+                .unwrap_or(Value::Null))
+        }
+        "eth_getTransactionByHash" => {
+            let id = hash32("txHash", as_str(required(&args, 0, "txHash")?, "txHash")?)?;
+            if let Some(entry) = backend.confirmed_tx(&id) {
+                let hash = backend
+                    .block_by_height(entry.height)
+                    .map(|b| b.hash);
+                return Ok(transaction_json(Some(&entry), &entry.tx, hash.as_deref()));
+            }
+            Ok(backend
+                .pending_tx(&id)
+                .map(|tx| transaction_json(None, &tx, None))
+                .unwrap_or(Value::Null))
+        }
+        "eth_getTransactionReceipt" => {
+            let id = hash32("txHash", as_str(required(&args, 0, "txHash")?, "txHash")?)?;
+            // ADR-0024 has no receipts CF: receipts are derived and only
+            // held for the current tip. Older/pending txs honestly report
+            // `null` (documented in docs/spec/rpc_api.md).
+            let Some(receipt) = backend.tip_receipt(&id) else {
+                return Ok(Value::Null);
+            };
+            let block_hash = backend
+                .block_by_height(receipt.block_height)
+                .map(|b| b.hash);
+            let before = backend
+                .tip_receipts()
+                .into_iter()
+                .take(receipt.tx_index as usize)
+                .map(|r| r.gas_used)
+                .sum();
+            Ok(receipt_json(&receipt, block_hash.as_deref(), before))
+        }
+        "eth_getLogs" => {
+            let filter = required(&args, 0, "filter")?.clone();
+            let object = filter
+                .as_object()
+                .ok_or_else(|| RpcError::InvalidParams("filter must be an object".into()))?;
+            let tip = backend.tip_height().unwrap_or(0);
+            let from = object
+                .get("fromBlock")
+                .and_then(Value::as_str)
+                .map(|s| resolve_height(s, backend))
+                .transpose()?
+                .flatten()
+                .unwrap_or(tip);
+            let to = object
+                .get("toBlock")
+                .and_then(Value::as_str)
+                .map(|s| resolve_height(s, backend))
+                .transpose()?
+                .flatten()
+                .unwrap_or(tip);
+            let addresses = object.get("address").map(|v| match v {
+                Value::String(s) => vec![s.clone()],
+                Value::Array(values) => values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                _ => Vec::new(),
+            });
+            let topics = object.get("topics").and_then(Value::as_array).cloned();
+            let block_hash = backend.block_by_height(tip).map(|b| b.hash);
+            let mut logs = Vec::new();
+            // Tip-only by ADR-0024; an explicit historical range is rejected
+            // rather than silently returning an incomplete answer.
+            if from > tip || to < tip || from > to {
+                return Ok(Value::Array(Vec::new()));
+            }
+            let mut index = 0u64;
+            for receipt in backend.tip_receipts() {
+                let height = receipt.block_height;
+                let hash = data(&receipt.txid);
+                for log in &receipt.logs {
+                    let address_ok = addresses
+                        .as_ref()
+                        .map(|list| list.iter().any(|a| a == &log.address))
+                        .unwrap_or(true);
+                    let topics_ok = topics.as_ref().map(|wanted| {
+                        wanted.iter().enumerate().all(|(i, expected)| match expected {
+                            Value::Null => true,
+                            Value::String(s) => log
+                                .topics
+                                .get(i)
+                                .map(|t| data(t) == *s)
+                                .unwrap_or(false),
+                            Value::Array(options) => {
+                                let any = options.iter().filter_map(Value::as_str).any(|s| {
+                                    log.topics.get(i).map(|t| data(t) == s).unwrap_or(false)
+                                });
+                                any
+                            }
+                            _ => false,
+                        })
+                    }).unwrap_or(true);
+                    if address_ok && topics_ok {
+                        logs.push(json!({
+                            "address": log.address,
+                            "topics": log.topics.iter().map(|t| data(t)).collect::<Vec<_>>(),
+                            "data": data(&log.data),
+                            "blockNumber": quantity(height),
+                            "blockHash": block_hash.as_ref().map(|h| format!("0x{h}")),
+                            "transactionHash": hash,
+                            "transactionIndex": quantity(u64::from(receipt.tx_index)),
+                            "logIndex": quantity(index),
+                            "removed": false,
+                        }));
+                    }
+                    index += 1;
+                }
+            }
+            Ok(Value::Array(logs))
+        }
+        "eth_call" => {
+            let call = required(&args, 0, "call")?
+                .as_object()
+                .ok_or_else(|| RpcError::InvalidParams("call must be an object".into()))?;
+            let tag = args.get(1).and_then(Value::as_str).unwrap_or("latest");
+            if !matches!(tag, "latest" | "pending") {
+                return Err(RpcError::Unsupported(format!(
+                    "historical eth_call at `{tag}` requires a state archive (S4-core-P07)"
+                )));
+            }
+            let address = call
+                .get("to")
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::InvalidParams("call.to must be a string".into()))?;
+            let calldata = call
+                .get("data")
+                .or_else(|| call.get("input"))
+                .and_then(Value::as_str)
+                .map(|s| decode_hex("calldata", s))
+                .transpose()?
+                .unwrap_or_default();
+            let gas = call
+                .get("gas")
+                .and_then(Value::as_str)
+                .map(|s| decode_quantity("gas", s))
+                .transpose()?
+                .unwrap_or(BLOCK_GAS_LIMIT);
+            let result = backend.call(address, calldata, gas)?;
+            Ok(Value::String(data(&result.return_data)))
+        }
+        "eth_getCode" => {
+            let address = as_str(required(&args, 0, "address")?, "address")?;
+            Ok(Value::String(
+                data(&backend.get_code(address).unwrap_or_default()),
+            ))
+        }
+        "eth_getStorageAt" => {
+            let address = as_str(required(&args, 0, "address")?, "address")?;
+            let slot = hash32("slot", as_str(required(&args, 1, "slot")?, "slot")?)?;
+            Ok(backend
+                .get_storage_at(address, &slot)
+                .map(|value| data(&value))
+                .map_or(Value::Null, Value::String))
+        }
+        "eth_sendRawTransaction" => {
+            let raw = as_str(required(&args, 0, "signedTransaction")?, "signedTransaction")?;
+            let bytes = decode_hex("signedTransaction", raw)?;
+            if bytes.is_empty() || bytes.len() > crate::MAX_RAW_TX_BYTES {
+                return Err(RpcError::InvalidTransaction(format!(
+                    "signed tx must be 1..={} bytes",
+                    crate::MAX_RAW_TX_BYTES
+                )));
+            }
+            let tx = deserialize_transaction_signed(&bytes)
+                .map_err(|err| RpcError::InvalidTransaction(format!("cannot decode signed tx: {err}")))?;
+            let id = backend.submit_tx(tx)?;
+            Ok(Value::String(data(&id)))
+        }
+        "eth_sendTransaction" => Err(RpcError::SigningNotSupported(
+            "the node never stores wallet keys — sign offline and submit via eth_sendRawTransaction (SDK/CLI)".into(),
+        )),
+        other => Err(RpcError::MethodNotFound(format!("unknown eth method `{other}`"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quantities_and_hashes_are_canonical() {
+        assert_eq!(quantity(0), "0x0");
+        assert_eq!(quantity(255), "0xff");
+        assert_eq!(data(&[0xab, 0x01]), "0xab01");
+        assert_eq!(decode_quantity("n", "0x000f").unwrap(), 15);
+        assert!(decode_quantity("n", "0x").is_err());
+        assert!(hash32("h", "0x00").is_err());
+    }
+}

@@ -228,7 +228,7 @@ impl WalletBackend for InProcessWalletBackend {
             // chain. Offer the two generic entry points so Read/Write remain
             // usable, with an honest empty ABI viewer body.
             contracts.push(ContractRecord {
-                name: format!("Contract {}", &address.chars().take(10).collect::<String>()),
+                name: format!("Contract {}", address.chars().take(10).collect::<String>()),
                 address,
                 abi: String::new(),
                 methods: vec![
@@ -536,7 +536,7 @@ impl InProcessTxDetailBackend {
 
     fn witness_proof(&self, witness: &StateWitness) -> WitnessProof {
         let mut proofs: Vec<_> = witness.proofs.iter().collect();
-        proofs.sort_by(|(left, _), (right, _)| left.cmp(right));
+        proofs.sort_by_key(|(address, _)| *address);
         let account_proofs = proofs
             .iter()
             .map(|(address, proof)| {
@@ -547,7 +547,7 @@ impl InProcessTxDetailBackend {
                     proof
                         .proof
                         .iter()
-                        .map(|node| hex::encode(node))
+                        .map(hex::encode)
                         .collect::<Vec<_>>()
                         .join("")
                 )

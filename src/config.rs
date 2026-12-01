@@ -81,6 +81,81 @@ impl McpConfig {
     }
 }
 
+/// `[rpc]` table of `config.toml` (S4-core-P01, `docs/spec/rpc_api.md`).
+///
+/// Opt-in (`enabled = false`): a public JSON-RPC port must never be opened
+/// by an unsuspecting node. Loopback-only binding is deliberate — exposing
+/// it to a network requires an operator-supplied reverse proxy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RpcConfig {
+    /// Master switch for the HTTP + WS listeners.
+    #[serde(default)]
+    pub enabled: bool,
+    /// HTTP JSON-RPC port (default 8545).
+    #[serde(default = "default_rpc_http_port")]
+    pub http_port: u16,
+    /// WebSocket subscription port (default 8546).
+    #[serde(default = "default_rpc_ws_port")]
+    pub ws_port: u16,
+    /// Concurrent connections across both transports.
+    #[serde(default = "default_rpc_max_connections")]
+    pub max_connections: usize,
+    /// Per-request timeout in milliseconds.
+    #[serde(default = "default_rpc_request_timeout_ms")]
+    pub request_timeout_ms: u64,
+    /// Sustained token-bucket budget per client IP (requests/minute).
+    #[serde(default = "default_rpc_requests_per_minute")]
+    pub requests_per_minute: u32,
+}
+
+fn default_rpc_http_port() -> u16 {
+    8545
+}
+
+fn default_rpc_ws_port() -> u16 {
+    8546
+}
+
+fn default_rpc_max_connections() -> usize {
+    100
+}
+
+fn default_rpc_request_timeout_ms() -> u64 {
+    5_000
+}
+
+fn default_rpc_requests_per_minute() -> u32 {
+    600
+}
+
+impl Default for RpcConfig {
+    fn default() -> Self {
+        RpcConfig {
+            enabled: false,
+            http_port: default_rpc_http_port(),
+            ws_port: default_rpc_ws_port(),
+            max_connections: default_rpc_max_connections(),
+            request_timeout_ms: default_rpc_request_timeout_ms(),
+            requests_per_minute: default_rpc_requests_per_minute(),
+        }
+    }
+}
+
+impl RpcConfig {
+    /// Map onto the API crate's transport config (loopback only).
+    #[cfg(feature = "rpc")]
+    pub fn server_config(&self) -> strangecoin_api::RpcServerConfig {
+        strangecoin_api::RpcServerConfig {
+            http_addr: SocketAddr::from(([127, 0, 0, 1], self.http_port)),
+            ws_addr: SocketAddr::from(([127, 0, 0, 1], self.ws_port)),
+            max_connections: self.max_connections,
+            requests_per_minute: self.requests_per_minute,
+            request_timeout_ms: self.request_timeout_ms,
+            max_batch_size: 64,
+        }
+    }
+}
+
 /// ACP (Agent Communication Protocol) operator surface — AI-P03, ADR-0030
 /// `[acp]` table.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -169,6 +244,10 @@ pub struct Config {
     pub acp: AcpConfig,
     #[serde(default)]
     pub ui: UiConfig,
+    /// JSON-RPC HTTP + WS surface (S4-core-P01). Table — stays last
+    /// (TOML `ValueAfterTable` rule above).
+    #[serde(default)]
+    pub rpc: RpcConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -714,6 +793,27 @@ impl Config {
                 self.mcp.http_listen
             )));
         }
+        // S4-core-P01: `[rpc]` sanity — fail at config load, not at bind.
+        if self.rpc.http_port == 0 || self.rpc.ws_port == 0 {
+            return Err(StrangecoinError::ConfigError(
+                "rpc.http_port and rpc.ws_port must be non-zero".into(),
+            ));
+        }
+        if self.rpc.http_port == self.rpc.ws_port {
+            return Err(StrangecoinError::ConfigError(
+                "rpc.http_port and rpc.ws_port must differ".into(),
+            ));
+        }
+        if self.rpc.max_connections == 0 || self.rpc.request_timeout_ms == 0 {
+            return Err(StrangecoinError::ConfigError(
+                "rpc.max_connections and rpc.request_timeout_ms must be non-zero".into(),
+            ));
+        }
+        if self.rpc.requests_per_minute == 0 {
+            return Err(StrangecoinError::ConfigError(
+                "rpc.requests_per_minute must be non-zero".into(),
+            ));
+        }
         // AI-P03 (ADR-0030): a configured `[acp] escrow_contract` must be a
         // valid bech32 address on *this* network — a typo'd contract would
         // make every ACP escrow check fail the #24 `Type` comparison
@@ -854,6 +954,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             acp: AcpConfig::default(),
             ui: UiConfig::default(),
+            rpc: RpcConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
             allow_grant_blocks: false,
@@ -1568,6 +1669,61 @@ locale = "ru"
         assert!(cfg.validate().is_err());
         cfg.ui.theme = "dark".into();
         cfg.ui.locale = "fr".into();
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn rpc_config_defaults_and_table_parse() {
+        let cfg = Config::default();
+        assert!(!cfg.rpc.enabled, "RPC is opt-in");
+        assert_eq!(cfg.rpc.http_port, 8545);
+        assert_eq!(cfg.rpc.ws_port, 8546);
+        assert_eq!(cfg.rpc.max_connections, 100);
+        assert_eq!(cfg.rpc.request_timeout_ms, 5_000);
+
+        let with_rpc = r#"
+network_id = 3
+log_level = "info"
+data_dir = "./data"
+[network]
+listen_addr = "127.0.0.1:9333"
+seeds = []
+max_peers = 8
+[storage]
+path = "./data/rocksdb"
+[rpc]
+enabled = true
+http_port = 18545
+ws_port = 18546
+max_connections = 12
+request_timeout_ms = 1500
+requests_per_minute = 120
+"#;
+        let cfg: Config = toml::from_str(with_rpc).expect("[rpc] must parse");
+        assert!(cfg.rpc.enabled);
+        assert_eq!(cfg.rpc.http_port, 18545);
+        assert_eq!(cfg.rpc.ws_port, 18546);
+        assert_eq!(cfg.rpc.max_connections, 12);
+        assert_eq!(cfg.rpc.request_timeout_ms, 1500);
+        cfg.validate().expect("valid rpc settings must validate");
+    }
+
+    #[test]
+    fn rpc_config_rejects_invalid_ports_limits_and_timeout() {
+        let mut cfg = Config::default();
+        cfg.rpc.http_port = 0;
+        assert!(cfg.validate().is_err());
+        cfg.rpc.http_port = 8545;
+        cfg.rpc.ws_port = 8545;
+        assert!(cfg.validate().is_err());
+        cfg.rpc.ws_port = 8546;
+        cfg.rpc.max_connections = 0;
+        assert!(cfg.validate().is_err());
+        cfg.rpc.max_connections = 100;
+        cfg.rpc.request_timeout_ms = 0;
+        assert!(cfg.validate().is_err());
+        cfg.rpc.request_timeout_ms = 5_000;
+        cfg.rpc.requests_per_minute = 0;
         assert!(cfg.validate().is_err());
     }
 }

@@ -6,8 +6,16 @@
 //! shell, the trait impl lives in the root crate against
 //! [`strangecoin::BlockchainFacade`] (gate 3 of prompt-stage3.md §8.3 —
 //! business logic stays out of this crate; no consensus rules touched).
+//!
+//! S4-core-P01 adds [`ChainBackend`]: the read/write data plane behind the
+//! `eth_*`/`sc_*` surface. It is deliberately separate from [`AgentBackend`]
+//! (whose live wiring is AI-P06) so the JSON-RPC server never depends on
+//! agent sessions or hardcoded activity fixtures.
 
-use strangecoin_core::types::Transaction;
+use strangecoin_core::state::witness::StateWitness;
+use strangecoin_core::types::{AccountState, Block, Transaction};
+use strangecoin_core::vm::{ExecutionResult, Log, Receipt};
+use tokio::sync::{broadcast, mpsc};
 
 /// Backend failure — mapped onto [`crate::error::AgentError`] at the
 /// method layer.
@@ -219,5 +227,257 @@ impl AgentBackend for MockBackend {
 
     fn txs_involving(&self, _address: &str, _max_blocks: u64) -> Vec<TxRecord> {
         self.activity.clone()
+    }
+}
+
+/// Confirmed transaction plus its O(1) S3-P09 location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedTx {
+    /// Canonical transaction.
+    pub tx: Transaction,
+    /// Height of the containing block.
+    pub height: u64,
+    /// Index inside the block.
+    pub index: u32,
+}
+
+/// Live event delivered by the node's EventBus to WS subscriptions.
+/// Deterministic: carries only chain-derived heights/hashes/logs — never
+/// wall-clock timestamps or RNG.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainEvent {
+    /// A block was applied (`NodeEvent::BlockApplied`).
+    NewHead { height: u64, hash: String },
+    /// Logs of a block that is still the tip (receipts are tip-only, ADR-0024).
+    Logs {
+        height: u64,
+        txid: [u8; 32],
+        logs: Vec<Log>,
+    },
+    /// A transaction entered the mempool (`NodeEvent::TxAccepted`).
+    PendingTransaction { txid: [u8; 32] },
+}
+
+/// Data plane for the `eth_*`/`sc_*` JSON-RPC surface.
+///
+/// Every read is a pure function of chain state (invariant #23); writes only
+/// relay already-signed transactions into the mempool — no consensus decisions
+/// happen here. Implemented for `BlockchainFacade` in the root crate.
+pub trait ChainBackend: Send + Sync {
+    /// Chain id used for replay protection (`eth_chainId`).
+    fn chain_id(&self) -> u32;
+    /// Current tip height. `None` only for a genesis-less chain.
+    fn tip_height(&self) -> Option<u64>;
+    /// Block by canonical height (S3-P09 Blocks CF point-get).
+    fn block_by_height(&self, height: u64) -> Option<Block>;
+    /// Block by hash (S3-P09 hash→height index).
+    fn block_by_hash(&self, hash_hex: &str) -> Option<Block>;
+    /// Confirmed account balance at the tip.
+    fn get_balance(&self, address: &str) -> u64;
+    /// Confirmed account nonce at the tip.
+    fn get_nonce(&self, address: &str) -> u64;
+    /// Full account state (EOA or contract).
+    fn get_account(&self, address: &str) -> Option<AccountState>;
+    /// Deployed WASM code of a contract, if any.
+    fn get_code(&self, address: &str) -> Option<Vec<u8>>;
+    /// One contract storage slot.
+    fn get_storage_at(&self, address: &str, slot: &[u8; 32]) -> Option<[u8; 32]>;
+    /// Confirmed transaction + location by txid.
+    fn confirmed_tx(&self, txid: &[u8; 32]) -> Option<ConfirmedTx>;
+    /// Mempool transaction by txid.
+    fn pending_tx(&self, txid: &[u8; 32]) -> Option<Transaction>;
+    /// Receipt of a transaction in the current tip (tip-only by ADR-0024).
+    fn tip_receipt(&self, txid: &[u8; 32]) -> Option<Receipt>;
+    /// All receipts of the current tip (empty right after a restart).
+    fn tip_receipts(&self) -> Vec<Receipt>;
+    /// Mempool entries in a deterministic order.
+    fn mempool_entries(&self) -> Vec<Transaction>;
+    /// Validate + queue a signed transaction; returns its txid.
+    fn submit_tx(&self, tx: Transaction) -> Result<[u8; 32], BackendError>;
+    /// Read-only VM call at tip state (`eth_call`).
+    fn call(
+        &self,
+        address: &str,
+        calldata: Vec<u8>,
+        gas_limit: u64,
+    ) -> Result<ExecutionResult, BackendError>;
+    /// Canonical state witness of a block (`sc_getWitness`).
+    fn witness(&self, height: u64) -> Result<StateWitness, BackendError>;
+    /// Subscribe to node events for `eth_subscribe`.
+    fn subscribe_events(&self) -> mpsc::Receiver<ChainEvent>;
+    /// Fixed gas price (Stage 5 fee market is not active).
+    fn gas_price(&self) -> u64;
+}
+
+/// Deterministic in-memory [`ChainBackend`] for protocol tests and fuzzing.
+/// Not for production: no validation, no real VM, no RocksDB.
+pub struct MockChainBackend {
+    pub chain: Vec<Block>,
+    pub accounts: std::collections::HashMap<String, AccountState>,
+    pub confirmed: Vec<ConfirmedTx>,
+    pub receipts: Vec<Receipt>,
+    pub mempool: Vec<Transaction>,
+    pub codes: std::collections::HashMap<String, Vec<u8>>,
+    pub storage: std::collections::HashMap<(String, [u8; 32]), [u8; 32]>,
+    pub witnesses: std::collections::HashMap<u64, StateWitness>,
+    pub submitted: std::sync::Mutex<Vec<[u8; 32]>>,
+    /// Gas price returned by `eth_gasPrice` (fixed until Stage 5).
+    pub price: u64,
+    event_tx: broadcast::Sender<ChainEvent>,
+}
+
+impl Default for MockChainBackend {
+    fn default() -> Self {
+        let (event_tx, _) = broadcast::channel(64);
+        MockChainBackend {
+            chain: Vec::new(),
+            accounts: std::collections::HashMap::new(),
+            confirmed: Vec::new(),
+            receipts: Vec::new(),
+            mempool: Vec::new(),
+            codes: std::collections::HashMap::new(),
+            storage: std::collections::HashMap::new(),
+            witnesses: std::collections::HashMap::new(),
+            submitted: std::sync::Mutex::new(Vec::new()),
+            price: 0,
+            event_tx,
+        }
+    }
+}
+
+impl MockChainBackend {
+    /// Emit a deterministic chain event to all current subscriptions.
+    pub fn emit(&self, event: ChainEvent) {
+        let _ = self.event_tx.send(event);
+    }
+}
+
+impl ChainBackend for MockChainBackend {
+    fn chain_id(&self) -> u32 {
+        1337
+    }
+
+    fn tip_height(&self) -> Option<u64> {
+        self.chain.iter().map(|b| b.index).max()
+    }
+
+    fn block_by_height(&self, height: u64) -> Option<Block> {
+        self.chain.iter().find(|b| b.index == height).cloned()
+    }
+
+    fn block_by_hash(&self, hash_hex: &str) -> Option<Block> {
+        self.chain
+            .iter()
+            .find(|b| {
+                b.hash
+                    .eq_ignore_ascii_case(hash_hex.trim_start_matches("0x"))
+            })
+            .cloned()
+    }
+
+    fn get_balance(&self, address: &str) -> u64 {
+        self.accounts.get(address).map(|a| a.balance()).unwrap_or(0)
+    }
+
+    fn get_nonce(&self, address: &str) -> u64 {
+        self.accounts.get(address).map(|a| a.nonce()).unwrap_or(0)
+    }
+
+    fn get_account(&self, address: &str) -> Option<AccountState> {
+        self.accounts.get(address).cloned()
+    }
+
+    fn get_code(&self, address: &str) -> Option<Vec<u8>> {
+        self.codes.get(address).cloned()
+    }
+
+    fn get_storage_at(&self, address: &str, slot: &[u8; 32]) -> Option<[u8; 32]> {
+        self.storage.get(&(address.to_string(), *slot)).copied()
+    }
+
+    fn confirmed_tx(&self, txid: &[u8; 32]) -> Option<ConfirmedTx> {
+        self.confirmed
+            .iter()
+            .find(|entry| strangecoin_core::serialize::txid(&entry.tx) == *txid)
+            .cloned()
+    }
+
+    fn pending_tx(&self, txid: &[u8; 32]) -> Option<Transaction> {
+        self.mempool
+            .iter()
+            .find(|tx| strangecoin_core::serialize::txid(tx) == *txid)
+            .cloned()
+    }
+
+    fn tip_receipt(&self, txid: &[u8; 32]) -> Option<Receipt> {
+        self.receipts.iter().find(|r| r.txid == *txid).cloned()
+    }
+
+    fn tip_receipts(&self) -> Vec<Receipt> {
+        self.receipts.clone()
+    }
+
+    fn mempool_entries(&self) -> Vec<Transaction> {
+        let mut entries = self.mempool.clone();
+        entries.sort_by_key(|tx| {
+            (
+                tx.sender().to_string(),
+                tx.nonce(),
+                hex::encode(strangecoin_core::serialize::txid(tx)),
+            )
+        });
+        entries
+    }
+
+    fn submit_tx(&self, tx: Transaction) -> Result<[u8; 32], BackendError> {
+        let id = strangecoin_core::serialize::txid(&tx);
+        self.submitted
+            .lock()
+            .map_err(|_| BackendError::Internal("poisoned submitted lock".into()))?
+            .push(id);
+        Ok(id)
+    }
+
+    fn call(
+        &self,
+        address: &str,
+        _calldata: Vec<u8>,
+        _gas_limit: u64,
+    ) -> Result<ExecutionResult, BackendError> {
+        if !self.accounts.contains_key(address) {
+            return Err(BackendError::NotFound(format!("no account `{address}`")));
+        }
+        Ok(ExecutionResult {
+            gas_used: 0,
+            logs: Vec::new(),
+            status: strangecoin_core::vm::TxStatus::Success,
+            return_data: Vec::new(),
+            storage_overlay: Default::default(),
+            value_transfers: Vec::new(),
+        })
+    }
+
+    fn witness(&self, height: u64) -> Result<StateWitness, BackendError> {
+        self.witnesses
+            .get(&height)
+            .cloned()
+            .ok_or_else(|| BackendError::NotFound(format!("no witness at height {height}")))
+    }
+
+    fn subscribe_events(&self) -> mpsc::Receiver<ChainEvent> {
+        let (tx, rx) = mpsc::channel(64);
+        let mut source = self.event_tx.subscribe();
+        tokio::spawn(async move {
+            while let Ok(event) = source.recv().await {
+                if tx.send(event).await.is_err() {
+                    break;
+                }
+            }
+        });
+        rx
+    }
+
+    fn gas_price(&self) -> u64 {
+        self.price
     }
 }
