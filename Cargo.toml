@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/strangecoin-core", "crates/strangecoin-vm-wasm", "crates/strangecoin-net", "crates/strangecoin-storage", "crates/strangecoin-mcp", "crates/strangecoin-api", "crates/strangecoin-ui"]
+members = [".", "crates/strangecoin-core", "crates/strangecoin-vm-wasm", "crates/strangecoin-net", "crates/strangecoin-storage", "crates/strangecoin-mcp", "crates/strangecoin-api", "crates/strangecoin-ui", "crates/strangecoin-wallet"]
 resolver = "2"
 
 [package]
@@ -26,6 +26,8 @@ strangecoin-ui = { path = "crates/strangecoin-ui", version = "0.1.0", optional =
 # S4-core-P01: JSON-RPC 2.0 server (eth_* + sc_*, HTTP+WS) over the node
 # facade. Default-on so the node can serve RPC in the headless mode.
 strangecoin-api = { path = "crates/strangecoin-api", version = "0.1.0", optional = true }
+# S4-core-P02: HD wallet layer (BIP-39/44 + SLIP-44 draft coin_type 1234').
+strangecoin-wallet = { path = "crates/strangecoin-wallet", version = "0.1.0" }
 ctrlc = "3.4"
 uuid = { version = "1.17.0", features = ["v4"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -103,6 +105,8 @@ ui = ["dep:strangecoin-ui"]
 # S4-core-P01 (JSON-RPC): the API crate owns the transport (axum); the node
 # only spawns the server task and supplies the facade-backed ChainBackend.
 rpc = ["dep:strangecoin-api"]
+# S4-core-P02: feature-gated Ledger transport (HID); default-off.
+ledger = ["strangecoin-wallet/ledger"]
 
 # BF-S3-P01: explicit one-shot LevelDB -> RocksDB converter (the runtime
 # auto-migration was removed from the node open path). Requires the opt-in

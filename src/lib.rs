@@ -1103,6 +1103,28 @@ pub async fn run_async() {
     } else {
         tracing_builder.init();
     }
+    // S4-core-P02: wallet commands are offline-first and never open RocksDB.
+    if args.len() > 1 {
+        let is_wallet = args[1] == "wallet"
+            || args[1] == "--balance"
+            || args[1] == "--mine-once"
+            || args[1] == "--change-password"
+            || (args[1] == "--send" && args.iter().any(|arg| arg == "--sign"));
+        if is_wallet {
+            let wallet_args = if args[1] == "wallet" {
+                &args[2..]
+            } else {
+                &args[1..]
+            };
+            match crate::cli::wallet::run(wallet_args) {
+                Ok(()) => return,
+                Err(err) => {
+                    eprintln!("wallet failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
     if args.len() > 1 && args[1] == "--print-genesis-hash" {
         crate::cli::print_genesis_hash();
         return;
@@ -1135,9 +1157,16 @@ pub async fn run_async() {
         .expect("Не удалось получить директорию исполняемого файла");
     let config_toml_path = exe_dir.join("config.toml");
     let config_json_path = exe_dir.join("config.json");
+    let config_override = args
+        .iter()
+        .position(|arg| arg == "--config")
+        .and_then(|index| args.get(index + 1))
+        .map(PathBuf::from);
 
     // Migration: config.json -> config.toml
-    let config = if config_toml_path.exists() {
+    let config = if let Some(path) = config_override {
+        crate::config::Config::load(&path).expect("Ошибка загрузки config.toml (--config)")
+    } else if config_toml_path.exists() {
         crate::config::Config::load(&config_toml_path).expect("Ошибка загрузки config.toml")
     } else if config_json_path.exists() {
         info!("Migrating config.json to config.toml");

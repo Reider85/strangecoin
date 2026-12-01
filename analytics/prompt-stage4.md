@@ -247,12 +247,12 @@ Precondition: тег v3.0.0-stage3 verified
 - `crates/strangecoin-wallet/` (или `src/wallet/hd.rs`), CLI-команды, `docs/SLIP44-registration.md`, ADR-0028 Amendment A
 
 **КГ:**
-- [ ] Golden-векторы BIP-39/44 совпадают с reference (Trezor vectors)
-- [ ] Derivation path `m/44'/1234'/...` и agent-path задокументированы в ADR-0028 аменде
-- [ ] Мнемоника НИКОГДА не попадает в config/лог/tracing (тест + code review)
-- [ ] Keystore round-trip: import → encrypt → restart → sign работает
-- [ ] CLI `--send --sign` produce валидную tx, принимаемую `eth_sendRawTransaction` (S4-core-P01) — e2e тест
-- [ ] Ledger — feature-gated, mock-транспорт green в CI
+- [x] Golden-векторы BIP-39/44 совпадают с reference (Trezor vectors)
+- [x] Derivation path `m/44'/1234'/...` и agent-path задокументированы в ADR-0028 аменде
+- [x] Мнемоника НИКОГДА не попадает в config/лог/tracing (тест + code review)
+- [x] Keystore round-trip: import → encrypt → restart → sign работает
+- [x] CLI `--send --sign` produce валидную tx, принимаемую `eth_sendRawTransaction` (S4-core-P01) — e2e тест
+- [x] Ledger — feature-gated, mock-транспорт green в CI
 - [ ] Коммит `[S4-core-P02] wallet: HD BIP-39/44 + SLIP-44 draft + CLI wallet commands + ledger feature`
 
 ---

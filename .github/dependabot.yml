@@ -61,6 +61,25 @@ updates:
       - dependency-name: "wasmi"
         update-types:
           - "version-update:semver-major"
+      # S4-core-P02: exact pins on the HD/ledger key-management path — bumps
+      # change derivation/APDU behaviour and require an ADR amendment (SCIP
+      # after mainnet freeze), not an automatic Dependabot merge.
+      - dependency-name: "bip32"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "bip39"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "ledger-transport"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "ledger-transport-hid"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
     groups:
       cargo-minor:
         update-types:

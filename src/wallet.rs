@@ -20,6 +20,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tracing::info;
 
+// [S4-core-P02] HD layer lives in `strangecoin-wallet`; the legacy EOA keystore
+// below stays in place until the full strangler move (S4-res-P04).
+pub use strangecoin_wallet as hd;
+
 #[derive(Serialize, Deserialize)]
 pub struct Keystore {
     pub public_key: String,

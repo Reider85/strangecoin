@@ -1,12 +1,14 @@
 # Strangecoin AI Agent Integration Spec
 
-**Status:** Proposed (2026-11-04)
-**Implementation prompt:** `analytics/prompt-stage3.md` §9 `AI-P01`
+**Status:** Implemented v1.1 (2026-12-01, `[S4-core-P02]`) — HD layer live in
+`crates/strangecoin-wallet/`; agent keystore split and live `agent_*` data remain
+Stage 4 follow-ups. HD paths/pins are fixed in ADR-0028 Amendment A.
+**Implementation prompts:** `analytics/prompt-stage3.md` §9 `AI-P01`, `analytics/prompt-stage4.md` `S4-core-P02`
 **Authoritative ADR:** [ADR-0028](../ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md)
 **Related ADRs:** [ADR-0029](../ADR/0029-mcp-server.md) (MCP), [ADR-0030](../ADR/0030-acp-agent-communication-protocol.md) (ACP), [ADR-0031](../ADR/0031-professional-ui-replacement.md) (Professional UI)
 **Invariants enforced:** #26 (Agent key isolation)
 **Threat vectors mitigated:** V-46 (Agent key theft via MCP stdio pipe)
-**Spec version:** 1.0
+**Spec version:** 1.1
 
 ---
 
@@ -70,8 +72,15 @@ Path: m / 44' / 1234' / <agent_id>' / <change> / <index>
   - agent_id = u32 (the agent's master account index, assigned by the
     agent runtime's key management)
   - change = 0 (external) / 1 (internal — used for session keys)
-  - index = u32 (sub-agent index or session index)
+   - index = u32 (sub-agent index or session index)
 ```
+
+Implemented by `strangecoin_wallet::DerivationPath` with exact pins
+`bip32 =0.5.3` / `bip39 =2.2.2`. String agent ids are mapped to a hardened u31
+via `SHA256(agent_id)[0..4] & 0x7fff_ffff`; session ids are mapped to a
+non-hardened u31 via `SHA256(agent_id || "/session/" || session_id)[0..4] &
+0x7fff_ffff`. Watch-only derivation from an xpub accepts only non-hardened
+suffixes. Canonical CLI/SDK spelling: `m/44'/1234'/account'/change/index`.
 
 **Examples:**
 
@@ -84,7 +93,8 @@ Path: m / 44' / 1234' / <agent_id>' / <change> / <index>
 
 ### 2.4. SLIP-44 registration
 
-Stage 4 deliverable (`AI-P05`): open a PR to
+Stage 4 ops deliverable (draft `docs/SLIP44-registration.md`, tracked by
+`AI-P05`; **not submitted**): open a PR to
 [satoshilabs/slips#slip-44](https://github.com/satoshilabs/slips) to register
 `coin_type = 1234` as "Strangecoin". If accepted, the ADR-0028 is amended
 with the registration link. If rejected, the placeholder is documented with

@@ -48,7 +48,7 @@ Strangecoin is engineered so that autonomous economic agents are first-class par
 
 - **MCP (Model Context Protocol) server** — the node exposes itself as an [MCP](https://modelcontextprotocol.io) server over stdio + HTTP+SSE, serving chain state as tools (`get_block`, `get_balance`, `get_nonce`, `submit_tx`, `call_contract`, `estimate_fee`, `subscribe_events`) and resources (`chain://tip`, `chain://block/{h}`, `chain://tx/{txid}`, `chain://contract/{addr}`). Any MCP-capable LLM (Claude, GPT, Gemini, open-weight via `mcp-cli`) reads on-chain state and submits transactions without a custom plugin.
 - **ACP (Agent Communication Protocol)** — a wire message family (`ACP_NEGOTIATE`, `ACP_TASK`, `ACP_SETTLE`, `ACP_REVOKE`) rides on top of the existing Noise-authenticated P2P layer so agents can negotiate tasks, quote and pay for services, and settle micropayments peer-to-peer — without a centralized marketplace.
-- **Agent identity = wallet identity** — secp256k1 EOA (same curve as MetaMask/Ledger), HD derivation, key isolation, batched and sponsored txs via WASM contracts.
+- **Agent identity = wallet identity** — secp256k1 EOA (same curve as MetaMask/Ledger), HD derivation (`m/44'/1234'/...`, BIP-39 en + community Russian wordlist), key isolation, batched and sponsored txs via WASM contracts. `cargo run -- wallet new|import|export-xpub|derive` and `--send --sign` sign offline; the Ledger HID path is feature-gated (`--features ledger`), tested with a mock transport in CI, and **not verified on physical hardware** (see ADR-0028 Amendment A).
 
 ### What Makes It Different
 

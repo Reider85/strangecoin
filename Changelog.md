@@ -6,8 +6,9 @@
 claimed; Stage 4 core DoD and AI-P05 are still open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-11-27
-**Prompts**: `AI-P01`..`AI-P04`, `UI-P01`..`UI-P05`
-(`analytics/prompt-stage3.md` §8..§10, `analytics/BACKLOG.md`).
+**Prompts**: `AI-P01`..`AI-P04`, `UI-P01`..`UI-P05`, `S4-core-P01`,
+`S4-core-P02` (`analytics/prompt-stage3.md` §8..§10,
+`analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
 
@@ -30,6 +31,14 @@ confirmed by commits).
   hard-coded data and are not yet wired into the node — the UI-P05 adapter
   therefore derives activity from local chain state and marks indexer-backed
   rows as stubs.
+- **HD wallet** (S4-core-P02): `crates/strangecoin-wallet/` — BIP-39 mnemonics
+  (12/24 words, English + vendored Trezor Russian wordlist), BIP-44
+  `m/44'/1234'/...` derivation with xpub watch-only support, AES-GCM/PBKDF2
+  keystore import/export-xpub/change-password, offline CLI signing, and a
+  feature-gated Ledger HID transport (CI mock only; no physical device
+  verified). Draft registration in `docs/SLIP44-registration.md`, pins in
+  ADR-0028 Amendment A; e2e proof via `tests/cli_wallet.rs`
+  (`--send --sign` → `eth_sendRawTransaction`).
 - **Professional UI** (UI-P01..UI-P05): `crates/strangecoin-ui/` — design
   tokens/themes, 14 components, i18n (en/ru/zh, 254 keys), deterministic WCAG
   AA gate, and 5 screens (Wallet, Dashboard, Tx Detail, Agent Activity,
@@ -50,11 +59,11 @@ confirmed by commits).
 
 ### Not in this change
 
-- **AI-P05**: Rust/TS/Python agent SDK, agent devnet/faucet, 3-agent e2e,
-  BIP-32 HD derivation (pin still unresolved in AGENTS.md).
-- **Stage 4 core**: HD wallet, `cargo-strangecoin` SDK, devnet, explorer,
-  faucet, indexer (S4-core-P07), metrics (`eth_*` JSON-RPC closed by
-  S4-core-P01).
+- **AI-P05**: Rust/TS/Python agent SDK, agent devnet/faucet, 3-agent e2e
+  (HD wallet keys and pins are provided by S4-core-P02; AI-P05 builds on them).
+- **Stage 4 core**: `cargo-strangecoin` SDK, devnet, explorer, faucet,
+  indexer (S4-core-P07), metrics (`eth_*` JSON-RPC closed by S4-core-P01,
+  HD wallet by S4-core-P02).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
   Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
   session registries remain explicitly unavailable in the UI.

@@ -136,6 +136,15 @@ jobs:
       - name: UI WCAG AA gate (UI-P02)
         run: cargo test -p strangecoin-ui --features a11y-audit
 
+      # S4-core-P02: real ledger-transport-hid is compiled here (libudev-dev
+      # needed on Linux); signing is exercised against the mock ApduTransport
+      # because no physical device is available. CI-run not locally verifiable.
+      - name: HD wallet + Ledger mock gate (S4-core-P02)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev
+          cargo test -p strangecoin-wallet --features ledger
+
       # Deviation 6: nextest skips doctests; `cargo test --all` used to run
       # them — keep them green without losing coverage.
       - name: Run doctests

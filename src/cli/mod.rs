@@ -12,6 +12,7 @@
 #[cfg(feature = "mcp")]
 pub mod mcp_stdio;
 pub mod snapshot;
+pub mod wallet;
 
 use crate::consensus;
 use std::io::Write;
@@ -75,6 +76,28 @@ pub fn print_help() {
         out,
         "  --headless             Force the headless loop even with the `gui` \
          feature; RPC needs [rpc] enabled=true in config.toml"
+    );
+    let _ = writeln!(
+        out,
+        "  wallet new|import|export-xpub|derive <path>  HD wallet (S4-core-P02; \
+         --data-dir, --language en|ru, --words 12|24)"
+    );
+    let _ = writeln!(
+        out,
+        "  --balance <addr>       Query a balance (needs --data-dir)"
+    );
+    let _ = writeln!(
+        out,
+        "  --send --sign          Sign a transfer offline and print 0x<raw tx> \
+         (--data-dir, --from, --to, --value, --nonce)"
+    );
+    let _ = writeln!(
+        out,
+        "  --mine-once            Mine one regtest block (needs --data-dir)"
+    );
+    let _ = writeln!(
+        out,
+        "  --config <path>        Override config.toml discovery"
     );
     let _ = writeln!(out, "  --help, -h             Print this help and exit");
 }
