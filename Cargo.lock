@@ -5395,6 +5395,7 @@ dependencies = [
  "strangecoin-core",
  "strangecoin-mcp",
  "strangecoin-net",
+ "strangecoin-sdk",
  "strangecoin-storage",
  "strangecoin-ui",
  "strangecoin-vm-wasm",
@@ -5434,6 +5435,22 @@ dependencies = [
  "tower-http",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "strangecoin-cli"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "hex",
+ "serde",
+ "strangecoin-api",
+ "strangecoin-core",
+ "strangecoin-sdk",
+ "strangecoin-wallet",
+ "tempfile",
+ "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -5491,6 +5508,28 @@ dependencies = [
  "strangecoin-core",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "strangecoin-sdk"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "futures-util",
+ "hex",
+ "secp256k1 0.29.1",
+ "serde",
+ "serde_json",
+ "strangecoin",
+ "strangecoin-api",
+ "strangecoin-core",
+ "strangecoin-vm-wasm",
+ "strangecoin-wallet",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
  "tracing",
 ]
 

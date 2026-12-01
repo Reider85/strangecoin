@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/strangecoin-core", "crates/strangecoin-vm-wasm", "crates/strangecoin-net", "crates/strangecoin-storage", "crates/strangecoin-mcp", "crates/strangecoin-api", "crates/strangecoin-ui", "crates/strangecoin-wallet"]
+members = [".", "crates/strangecoin-core", "crates/strangecoin-vm-wasm", "crates/strangecoin-net", "crates/strangecoin-storage", "crates/strangecoin-mcp", "crates/strangecoin-api", "crates/strangecoin-ui", "crates/strangecoin-wallet", "crates/strangecoin-sdk", "crates/strangecoin-cli"]
 resolver = "2"
 
 [package]
@@ -130,6 +130,8 @@ codegen-units = 1
 strip = true
 
 [dev-dependencies]
+# S4-core-P03: SDK e2e tests exercise the real node RPC surface via RpcClient.
+strangecoin-sdk = { path = "crates/strangecoin-sdk" }
 # BF-S3-P01: the read-only LevelDB reader is dev-only — used by the legacy
 # fixture seeder/tests and the `migrate-leveldb` example (examples see dev-deps).
 # Pinned exact per Stage 3 Pin Policy: =4.0.0 since S3-P08 (a caret bump can

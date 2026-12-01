@@ -1,0 +1,25 @@
+[package]
+name = "strangecoin-cli"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "cargo-strangecoin: contract scaffolding, in-process testing, deploy, verify and fuzz tooling"
+
+[dependencies]
+strangecoin-sdk = { path = "../strangecoin-sdk" }
+strangecoin-core = { path = "../strangecoin-core" }
+strangecoin-wallet = { path = "../strangecoin-wallet" }
+tokio = { version = "=1.50.0", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util"] }
+toml = "=1.1.8"
+serde = { version = "=1.0.229", features = ["derive"] }
+hex = "=0.4.3"
+blake3 = "=1.8.7"
+
+[dev-dependencies]
+strangecoin-api = { path = "../strangecoin-api" }
+tokio = { version = "=1.50.0", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
+tempfile = "=3.27.0"
+
+[[bin]]
+name = "cargo-strangecoin"
+path = "src/main.rs"

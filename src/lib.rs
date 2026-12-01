@@ -1667,6 +1667,18 @@ pub mod test_support {
     /// off-by-one recorded in the AI-P03 commit; deploys ride this craft
     /// path until it gets its own fix.)
     pub fn craft_block_with(blockchain: &BlockchainFacade, txs: Vec<crate::Transaction>) {
+        craft_block_at(
+            blockchain,
+            txs,
+            crate::blockchain::block_executor::now_secs(),
+        );
+    }
+
+    pub fn craft_block_at(
+        blockchain: &BlockchainFacade,
+        txs: Vec<crate::Transaction>,
+        timestamp: u64,
+    ) {
         blockchain.with_inner_mut(|inner| {
             let previous = inner.chain.last().expect("chain must not be empty").clone();
             let height = previous.index + 1;
@@ -1679,10 +1691,7 @@ pub mod test_support {
             transactions.extend(txs);
             let mut block = crate::Block {
                 index: height,
-                timestamp: std::cmp::max(
-                    crate::blockchain::block_executor::now_secs(),
-                    previous.timestamp + 1,
-                ),
+                timestamp: std::cmp::max(timestamp, previous.timestamp + 1),
                 transactions,
                 previous_hash: previous.hash.clone(),
                 hash: String::new(),

@@ -7,7 +7,7 @@ claimed; Stage 4 core DoD and AI-P05 are still open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-11-27
 **Prompts**: `AI-P01`..`AI-P04`, `UI-P01`..`UI-P05`, `S4-core-P01`,
-`S4-core-P02` (`analytics/prompt-stage3.md` §8..§10,
+`S4-core-P02`, `S4-core-P03` (`analytics/prompt-stage3.md` §8..§10,
 `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -39,6 +39,16 @@ confirmed by commits).
   verified). Draft registration in `docs/SLIP44-registration.md`, pins in
   ADR-0028 Amendment A; e2e proof via `tests/cli_wallet.rs`
   (`--send --sign` → `eth_sendRawTransaction`).
+- **Developer SDK** (S4-core-P03): `crates/strangecoin-sdk/` +
+  `crates/strangecoin-cli/` (`cargo strangecoin new|test|deploy|verify|fuzz`).
+  Async `RpcClient` covers every `eth_*`/`sc_*` read plus WS subscriptions;
+  `Wallet`/`InMemorySigner` sign locally over the P02 HD keystore;
+  `ContractFactory` deploys/calls/verifies via `eth_getCode` + blake3;
+  `contract_abi!` + `generate_rust_client` provide macro-driven ABI tooling;
+  `devnet_core` runs contracts in-process with an injected timestamp (no node,
+  deterministic). Honest limitations: WAT template instead of an unverified
+  Rust→wasm32 binary path, `fuzz` reports missing cargo-fuzz instead of faking
+  a run. `docs/spec/sdk.md` records all eight FBPs.
 - **Professional UI** (UI-P01..UI-P05): `crates/strangecoin-ui/` — design
   tokens/themes, 14 components, i18n (en/ru/zh, 254 keys), deterministic WCAG
   AA gate, and 5 screens (Wallet, Dashboard, Tx Detail, Agent Activity,
@@ -61,9 +71,9 @@ confirmed by commits).
 
 - **AI-P05**: Rust/TS/Python agent SDK, agent devnet/faucet, 3-agent e2e
   (HD wallet keys and pins are provided by S4-core-P02; AI-P05 builds on them).
-- **Stage 4 core**: `cargo-strangecoin` SDK, devnet, explorer, faucet,
+- **Stage 4 core**: devnet (S4-core-P04), explorer, faucet,
   indexer (S4-core-P07), metrics (`eth_*` JSON-RPC closed by S4-core-P01,
-  HD wallet by S4-core-P02).
+  HD wallet by S4-core-P02, SDK by S4-core-P03).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
   Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
   session registries remain explicitly unavailable in the UI.
