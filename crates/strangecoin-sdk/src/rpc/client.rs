@@ -202,6 +202,13 @@ impl RpcClient {
         self.call("sc_getWitness", json!([height])).await
     }
 
+    /// S4-core-P04: instant-mine `blocks` blocks on a local devnet.
+    /// Regular nodes answer `-32044` (honest `Unsupported`).
+    pub async fn sc_devnet_mine(&self, blocks: u64) -> Result<Value> {
+        self.call("sc_devnetMine", json!([format!("0x{blocks:x}")]))
+            .await
+    }
+
     pub async fn subscribe(&self, kind: &str) -> Result<RpcSubscription> {
         let url = format!("ws://{}/ws", self.ws_addr);
         let (socket, _) = connect_async(url)

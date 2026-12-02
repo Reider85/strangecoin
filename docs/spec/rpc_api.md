@@ -17,7 +17,11 @@
 the node. It is a **read bridge over `BlockchainFacade` plus a relay for
 already-signed transactions**: no consensus decision and no key material live
 in the API layer. The node keeps all P2P/consensus behavior; the API only
-translates JSON into facade calls and back.
+translates JSON into facade calls and back. The single exception is the
+devnet-only `sc_devnetMine` (S4-core-P04): a defaulted `ChainBackend` method
+that stays `Unsupported` on every ordinary backend and is overridden only by
+`sc devnet start` (regtest `chain_id = 3`, `devnet_enabled`); no consensus rule
+is changed.
 
 Architecture (strangler pattern, same split as `McpBackend`):
 
@@ -85,6 +89,7 @@ transaction format (same bytes the MCP `submit_tx` tool accepts).
 | `sc_getValidatorSet` | `{active:false, reason:"PoS is not active (Stage 7)", validators:[]}` — honest PoW answer, never fabricated |
 | `sc_getMempool` | transactions sorted by `(sender, nonce, txid)`; merges persisted CF and in-memory pool (write-behind) |
 | `sc_getWitness` | `[height \| "latest"]` → `{height, formatVersion:1, witness:"0x…"}` via `build_witness_for_block` |
+| `sc_devnetMine` | S4-core-P04, devnet only: `[hex count]` (default 1, 1..=10000) → `{from, to, count, hashes:[…]}` via injected-timestamp `craft_block_at`; `-32044` on any ordinary node |
 
 ### 3.4 `eth_subscribe` / `eth_unsubscribe` (WS)
 
@@ -107,7 +112,7 @@ stalling the node; no placeholder data is synthesized.
 | `-32041` | InvalidTransaction | Decode/size failure of signed bytes |
 | `-32042` | TransactionRejected | Mempool rejection (duplicate, nonce, chain id, balance, RBF) |
 | `-32043` | NotFound | Missing witness/account |
-| `-32044` | Unsupported | Historical state/log query requiring an indexer (S4-core-P07) |
+| `-32044` | Unsupported | Historical state/log query requiring an indexer (S4-core-P07), or `sc_devnetMine` on a non-devnet node |
 | `-32045` | RateLimited | Token bucket exhausted |
 | `-32046` | TooManyConnections | Connection budget exhausted |
 | `-32047` | Subscription | Subscription error (WS path) |
@@ -132,6 +137,9 @@ stalling the node; no placeholder data is synthesized.
 - Repeating an `eth_*` read against unchanged state yields byte-identical JSON.
 - Subscription ids are sequential per connection; event payloads carry only
   chain heights/hashes/logs.
+- Devnet mining (S4-core-P04) derives every timestamp from block height
+  (`height × 1s`) and crafts blocks without wall clock or RNG; the returned
+  block hashes are byte-identical across fresh devnets with the same input.
 
 ## 7. Configuration `[rpc]`
 
@@ -211,3 +219,8 @@ stub-harness type-check/zeroed-input run is available, and CI results are
    config/method surface (needed for bounded limits and explorer support).
 8. **Loopback only:** no config key for a public bind address; an operator
    reverse proxy is the intended exposure path.
+9. **Devnet write seam (S4-core-P04):** `ChainBackend::devnet_mine` is a
+   defaulted method returning `Unsupported`; only the standalone
+   `sc devnet start` process overrides it. The `sc_*` dispatch is unchanged
+   apart from one new arm, and all existing envelope limits (rate, connection,
+   timeout) apply. See `docs/spec/devnet.md` for the full FBP list.

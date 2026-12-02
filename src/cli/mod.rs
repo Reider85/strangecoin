@@ -9,6 +9,8 @@
 //! `sc` — тоже Stage 4 (сейчас `strangecoin shadow replay …` /
 //! `strangecoin snapshot export …`).
 
+#[cfg(feature = "rpc")]
+pub mod devnet;
 #[cfg(feature = "mcp")]
 pub mod mcp_stdio;
 pub mod snapshot;
@@ -60,6 +62,12 @@ pub fn print_help() {
     let _ = writeln!(
         out,
         "  --print-genesis-hash   Print the canonical genesis block hash and exit"
+    );
+    #[cfg(feature = "rpc")]
+    let _ = writeln!(
+        out,
+        "  devnet start|mine|fork Local regtest devnet (instant mining, DEV keys only); \
+         `devnet mine N` mines N blocks over RPC"
     );
     let _ = writeln!(
         out,

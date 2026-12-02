@@ -1,18 +1,28 @@
+//! S4-core-P03/P04: in-process devnet library (`cargo strangecoin test`,
+//! agent devnet in AI-P05). P04 moved the deterministic primitives into the
+//! node crate so the CLI and the SDK share one implementation; this module
+//! keeps the public `Devnet`/`DevnetRun` surface and adds 10-account
+//! pre-funding, instant mining and snapshot-fork support.
+
 use std::path::Path;
 
+pub use strangecoin::devnet_core::{
+    dev_account_address, dev_account_addresses, dev_account_secret, devnet_timestamp, mine_instant,
+    prefund_devnet, DEVNET_CHAIN_ID, DEVNET_MINE_MAX_BLOCKS, DEVNET_PREFUND_ACCOUNTS,
+    DEVNET_PREFUND_AMOUNT, DEVNET_TIMESTAMP_DELTA_SECS,
+};
 use strangecoin::test_support::craft_block_at;
 use strangecoin::BlockchainFacade;
 use strangecoin_core::abi::{AbiParam, AbiValue};
+use strangecoin_core::types::Block;
 use strangecoin_core::vm::TxStatus;
 use strangecoin_core::Transaction;
-use strangecoin_wallet::{DerivationPath, Language, Mnemonic, Signer};
+use strangecoin_wallet::{Language, Mnemonic, Signer};
 
 use crate::error::{Result, SdkError};
 use crate::wallet::InMemorySigner;
 
-pub const DEVNET_CHAIN_ID: u32 = 3;
-pub const DEVNET_ONLY_MNEMONIC: &str =
-    "test test test test test test test test test test test junk";
+pub const DEVNET_ONLY_MNEMONIC: &str = strangecoin::devnet_core::DEVNET_ONLY_MNEMONIC;
 pub const DEVNET_GAS_LIMIT: u64 = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,27 +37,43 @@ pub struct Devnet {
     _dir: tempfile::TempDir,
     facade: BlockchainFacade,
     signer: InMemorySigner,
-    timestamp: u64,
 }
 
 impl Devnet {
+    /// Fresh regtest devnet: 10 deterministic accounts × 1000 SC each.
     pub fn new() -> Result<Self> {
         let dir = tempfile::tempdir()?;
         let facade = BlockchainFacade::open_local(dir.path(), DEVNET_CHAIN_ID);
-        let mnemonic = Mnemonic::from_phrase(DEVNET_ONLY_MNEMONIC, Language::English)?;
-        let seed = mnemonic.to_seed("");
-        let path = DerivationPath::bip44(0, 0, 0)?;
-        let secret = strangecoin_wallet::derive_secret_key(&seed, &path)?;
-        let signer = InMemorySigner::new(secret, DEVNET_CHAIN_ID)?;
-        let granted = facade.grant_initial_balance_to_first_wallet(signer.address())?;
-        if !granted {
-            return Err(SdkError::Other("devnet grant was rejected".into()));
-        }
+        // Validate the hard-coded DEV mnemonic even though the shared helper
+        // derives the addresses (fail early on a corrupted phrase).
+        Mnemonic::from_phrase(DEVNET_ONLY_MNEMONIC, Language::English).map_err(SdkError::Wallet)?;
+        let signer = InMemorySigner::new(dev_account_secret(0)?, DEVNET_CHAIN_ID)?;
+        facade
+            .set_devnet_enabled(true)
+            .map_err(|err| SdkError::Other(err.to_string()))?;
+        prefund_devnet(&facade).map_err(|err| SdkError::Other(err.to_string()))?;
         Ok(Self {
             _dir: dir,
             facade,
             signer,
-            timestamp: 1,
+        })
+    }
+
+    /// Fork from a regtest snapshot (ADR-0026 commitment-verified import).
+    /// Honest naming: this is never a mainnet fork.
+    pub fn fork_from_snapshot(snapshot: &Path) -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        strangecoin::devnet_core::fork_from_snapshot(snapshot, dir.path())
+            .map_err(|err| SdkError::Other(err.to_string()))?;
+        let facade = BlockchainFacade::open_local(dir.path(), DEVNET_CHAIN_ID);
+        facade
+            .set_devnet_enabled(true)
+            .map_err(|err| SdkError::Other(err.to_string()))?;
+        let signer = InMemorySigner::new(dev_account_secret(0)?, DEVNET_CHAIN_ID)?;
+        Ok(Self {
+            _dir: dir,
+            facade,
+            signer,
         })
     }
 
@@ -71,10 +97,18 @@ impl Devnet {
         self.facade.tip().map(|block| block.index).unwrap_or(0)
     }
 
+    fn next_timestamp(&self) -> u64 {
+        devnet_timestamp(self.tip_height() + 1)
+    }
+
+    /// Instantly craft `blocks` empty blocks at height-derived timestamps.
+    pub fn mine(&mut self, blocks: u64) -> Result<Vec<Block>> {
+        mine_instant(&self.facade, blocks).map_err(|err| SdkError::Other(err.to_string()))
+    }
+
     pub fn advance(&mut self, blocks: u64) {
         for _ in 0..blocks {
-            craft_block_at(&self.facade, Vec::new(), self.timestamp);
-            self.timestamp += 1;
+            craft_block_at(&self.facade, Vec::new(), self.next_timestamp());
         }
     }
 
@@ -90,8 +124,7 @@ impl Devnet {
         );
         self.signer
             .sign_transaction(&mut tx, crate::contract::DEFAULT_DERIVATION_PATH)?;
-        craft_block_at(&self.facade, vec![tx], self.timestamp);
-        self.timestamp += 1;
+        craft_block_at(&self.facade, vec![tx], self.next_timestamp());
         Ok(strangecoin_core::address::derive_contract_address(
             self.signer.address(),
             nonce,

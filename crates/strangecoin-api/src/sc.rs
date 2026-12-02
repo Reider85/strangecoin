@@ -65,6 +65,37 @@ pub fn dispatch(
                 "witness": data(&serialize_state_witness(&witness)),
             }))
         }
+        "sc_devnetMine" => {
+            // S4-core-P04: devnet-only state mutation. Kept in the `sc_*`
+            // dispatch because it is a local-tooling escape hatch, never a
+            // consensus rule. Regular backends answer `-32044` (honest).
+            const DEVNET_MINE_MAX_BLOCKS: u64 = 10_000;
+            let count = match args.first() {
+                None => 1,
+                Some(value) => decode_quantity(
+                    "blocks",
+                    value.as_str().ok_or_else(|| {
+                        RpcError::InvalidParams("blocks must be a hex quantity".into())
+                    })?,
+                )?,
+            };
+            if count == 0 || count > DEVNET_MINE_MAX_BLOCKS {
+                return Err(RpcError::InvalidParams(format!(
+                    "blocks must be in 1..={DEVNET_MINE_MAX_BLOCKS}"
+                )));
+            }
+            let mined = backend.devnet_mine(count)?;
+            let hashes: Vec<String> = mined
+                .iter()
+                .map(|block| format!("0x{}", block.hash))
+                .collect();
+            Ok(json!({
+                "from": mined.first().map(|b| quantity(b.index)),
+                "to": mined.last().map(|b| quantity(b.index)),
+                "count": mined.len(),
+                "hashes": hashes,
+            }))
+        }
         other => Err(RpcError::MethodNotFound(format!(
             "unknown sc method `{other}`"
         ))),
@@ -82,5 +113,22 @@ mod tests {
         let result = dispatch("sc_getValidatorSet", None, &backend).unwrap();
         assert_eq!(result["active"], false);
         assert_eq!(result["validators"], json!([]));
+    }
+
+    #[test]
+    fn devnet_mine_is_unsupported_on_a_regular_backend() {
+        let backend = MockChainBackend::default();
+        let error = dispatch("sc_devnetMine", Some(&json!(["0x1"])), &backend).unwrap_err();
+        assert_eq!(error.code(), -32044);
+        assert!(error.to_string().contains("local devnet"));
+    }
+
+    #[test]
+    fn devnet_mine_rejects_zero_and_absurd_counts() {
+        let backend = MockChainBackend::default();
+        for count in ["0x0", "0x2711"] {
+            let error = dispatch("sc_devnetMine", Some(&json!([count])), &backend).unwrap_err();
+            assert_eq!(error.code(), -32602);
+        }
     }
 }

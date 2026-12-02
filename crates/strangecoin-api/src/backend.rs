@@ -307,6 +307,17 @@ pub trait ChainBackend: Send + Sync {
     fn subscribe_events(&self) -> mpsc::Receiver<ChainEvent>;
     /// Fixed gas price (Stage 5 fee market is not active).
     fn gas_price(&self) -> u64;
+
+    /// S4-core-P04 (devnet only): instantly craft `blocks` empty blocks.
+    ///
+    /// The default is an honest `Unsupported` — every regular node backend
+    /// stays a pure read bridge plus signed-tx relay. Only a local devnet
+    /// (regtest `chain_id = 3`, `devnet_enabled`) overrides this.
+    fn devnet_mine(&self, _blocks: u64) -> Result<Vec<Block>, BackendError> {
+        Err(BackendError::Unsupported(
+            "instant mining is only available on a local devnet (chain_id 3)".into(),
+        ))
+    }
 }
 
 /// Deterministic in-memory [`ChainBackend`] for protocol tests and fuzzing.

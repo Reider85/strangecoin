@@ -191,3 +191,68 @@ fn devnet_runs_wat_in_process_deterministically() {
     first.advance(3);
     assert_eq!(first.tip_height(), before + 3);
 }
+
+#[test]
+fn devnet_prefunds_ten_deterministic_accounts() {
+    let devnet = Devnet::new().unwrap();
+    // genesis (0) + one synthetic pre-fund block (1)
+    assert_eq!(devnet.tip_height(), 1);
+    let addresses = strangecoin_sdk::devnet_core::dev_account_addresses().unwrap();
+    assert_eq!(addresses.len(), 10);
+    for address in &addresses {
+        assert_eq!(
+            devnet.facade().get_balance(address),
+            strangecoin_sdk::devnet_core::DEVNET_PREFUND_AMOUNT
+        );
+    }
+    assert_eq!(devnet.facade().total_supply(), 10_000);
+}
+
+#[test]
+fn devnet_mine_100_is_byte_identical_and_height_based() {
+    let mut first = Devnet::new().unwrap();
+    let mut second = Devnet::new().unwrap();
+    let first_blocks = first.mine(100).unwrap();
+    let second_blocks = second.mine(100).unwrap();
+    assert_eq!(first_blocks.len(), 100);
+    assert_eq!(
+        first_blocks
+            .iter()
+            .map(|b| b.hash.clone())
+            .collect::<Vec<_>>(),
+        second_blocks
+            .iter()
+            .map(|b| b.hash.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(first.tip_height(), 101);
+    for (offset, block) in first_blocks.iter().enumerate() {
+        let height = offset as u64 + 2;
+        assert_eq!(block.index, height);
+        assert_eq!(block.timestamp, height);
+    }
+}
+
+#[test]
+fn devnet_fork_from_snapshot_restores_state_root() {
+    let mut devnet = Devnet::new().unwrap();
+    let blocks = devnet.mine(3).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("devnet.scsnap");
+    strangecoin::storage::export_snapshot(
+        devnet.facade().storage_engine().as_ref(),
+        &path,
+        strangecoin_sdk::devnet_core::DEVNET_CHAIN_ID,
+    )
+    .unwrap();
+
+    let forked = Devnet::fork_from_snapshot(&path).unwrap();
+    assert_eq!(forked.tip_height(), blocks.last().unwrap().index);
+    assert_eq!(
+        forked.facade().tip().unwrap().state_root,
+        devnet.facade().tip().unwrap().state_root
+    );
+    for address in strangecoin_sdk::devnet_core::dev_account_addresses().unwrap() {
+        assert_eq!(forked.facade().get_balance(&address), 1000);
+    }
+}

@@ -192,6 +192,18 @@ impl ChainBackend for BlockchainFacade {
         // Fixed until Stage 5 fee market (EIP-1559 analogue); invariant #20.
         0
     }
+
+    fn devnet_mine(&self, blocks: u64) -> Result<Vec<Block>, BackendError> {
+        crate::devnet_core::mine_instant(self, blocks).map_err(|err| match err {
+            crate::error::StrangecoinError::ConfigError(_)
+            | crate::error::StrangecoinError::GrantBlocksDisabled => {
+                // An ordinary node never opts in — report honestly instead of
+                // silently crafting blocks for a non-devnet chain.
+                BackendError::Unsupported(err.to_string())
+            }
+            _ => BackendError::Internal(err.to_string()),
+        })
+    }
 }
 
 fn decode_txid(hex: &str) -> Option<[u8; 32]> {

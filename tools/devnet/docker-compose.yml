@@ -1,0 +1,21 @@
+# S4-core-P04 / S4-res-P04: illustrative local devnet container.
+# NOT locally verified — no Docker daemon on the development host. Build
+# includes the full RocksDB C++ toolchain (cold build ~30-40 min).
+services:
+  devnet:
+    image: rust:1-bookworm
+    working_dir: /work
+    command: >-
+      cargo run --bin sc --
+      devnet start --data-dir /data/chain --rpc-port 8545 --ws-port 8546
+    volumes:
+      - ../..:/work:ro
+      - devnet-data:/data
+    ports:
+      - "127.0.0.1:8545:8545"
+      - "127.0.0.1:8546:8546"
+    stdin_open: true
+    tty: true
+
+volumes:
+  devnet-data:

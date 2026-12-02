@@ -85,10 +85,14 @@ ADR-0013 is not used.
 
 ## 6. `devnet_core` and CLI commands
 
-`Devnet::new()` opens a fresh tempdir RocksDB chain at `chain_id = 3`, derives
-a funded key from a hard-coded **DEVNET ONLY** mnemonic, and crafts blocks
-with an injected timestamp (`test_support::craft_block_at`). No node, no
-socket, no wall clock: two runs produce identical addresses, heights and gas.
+`Devnet::new()` opens a fresh tempdir RocksDB chain at `chain_id = 3` and
+pre-funds **10 deterministic accounts × 1000 SC** (`m/44'/1234'/<i>'/0/0`,
+i = 0..9) from a hard-coded **DEVNET ONLY** mnemonic. Blocks are crafted with
+an injected `timestamp = height × 1s` (`test_support::craft_block_at`). No
+node, no socket, no wall clock: two runs produce identical addresses, heights
+and gas. S4-core-P04 moved the shared primitives into `strangecoin::devnet_core`
+(root crate) so the CLI and SDK use one implementation; `Devnet::mine(n)` and
+`Devnet::fork_from_snapshot(path)` are the new public entry points.
 
 | Command | Behavior |
 |---------|----------|
@@ -98,8 +102,12 @@ socket, no wall clock: two runs produce identical addresses, heights and gas.
 | `verify <address>` | compares local code with `eth_getCode`; exit 0 match / 2 mismatch |
 | `fuzz <target>` | runs `cargo fuzz` when installed; exit 3 with an explicit message otherwise; `--soak` runs the deterministic ABI/host-boundary cases |
 
-`devnet_core` is extracted here rather than waiting for S4-core-P04 because the
-dependency map allows P03 with P01 alone; it is reusable by P04/AI-P05 (FBP-1).
+`devnet_core` was extracted in P03 (the dependency map allows P03 with P01
+alone) and P04 extended it in place rather than adding a separate crate — a
+new crate would cycle through `test_support::craft_block_at` (FBP-1 / P04 FBP 4).
+The full node CLI (`sc devnet start|mine|fork`) is documented in
+`docs/spec/devnet.md`; `RpcClient::sc_devnet_mine(blocks)` is the client-side
+counterpart of `sc_devnetMine`.
 
 ## 7. Templates
 

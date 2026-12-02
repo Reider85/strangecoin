@@ -717,11 +717,11 @@ demo-egui-wallet. Промпты — `analytics/prompt-stage3.md` §8 (extension
 - [ ] `crates/strangecoin-sdk/`.
 
 **Local devnet (anvil-аналог):**
-- [ ] Мгновенный старт: `sc devnet start`.
-- [ ] Pre-funded аккаунты (10 accounts with 1000 SC each).
-- [ ] Time-travel: `sc devnet mine 100` (майн 100 блоков мгновенно).
-- [ ] Fork mainnet: `sc devnet fork mainnet` (replicate mainnet state).
-- [ ] `tools/devnet/`.
+- [x] Мгновенный старт: `sc devnet start` (S4-core-P04, `docs/spec/devnet.md`).
+- [x] Pre-funded аккаунты (10 accounts with 1000 SC each — `tests/devnet_e2e.rs`).
+- [x] Time-travel: `sc devnet mine 100` (майн 100 блоков мгновенно, `timestamp = height × 1s`).
+- [ ] Fork mainnet: `sc devnet fork mainnet` — **не реализовано честно** (S4-core-P04 FBP 3): доступен только `sc devnet fork <regtest snapshot>` с commitment-verify; реального mainnet нет.
+- [x] `tools/devnet/` (runbook, curl-примеры, иллюстративный docker-compose — локально не верифицирован).
 
 **Block explorer (web-based):**
 - [ ] Web UI для просмотра блоков/транзакций/адресов/контрактов.
@@ -824,7 +824,7 @@ demo-egui-wallet. Промпты — `analytics/prompt-stage3.md` §8 (extension
 - [ ] JSON-RPC eth_* работает с MetaMask (test: send tx from MetaMask).
 - [ ] HD Wallet работает (test: BIP-39 mnemonic → derived addresses).
 - [ ] SDK работает (test: `cargo strangecoin new` → deploy → call).
-- [ ] Devnet работает (test: `sc devnet start` → mine 100 blocks in <1 sec).
+- [x] Devnet работает (S4-core-P04: `tests/devnet_e2e.rs` — `sc devnet start` → `sc_devnetMine(100)`, byte-identical повторный прогон; измерение "<1 sec" локально не подтверждено — 4 e2e-теста целиком 7.38s).
 - [ ] Explorer работает (test: browse block #1, see txs).
 - [ ] Faucet работает (test: request testnet tokens).
 - [ ] Indexer работает (test: GraphQL query returns contract events).

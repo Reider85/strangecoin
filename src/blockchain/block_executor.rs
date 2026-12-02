@@ -611,6 +611,110 @@ impl Blockchain {
         Ok(true)
     }
 
+    /// S4-core-P04: deterministic pre-funding for the local devnet.
+    ///
+    /// Allocates `amount` to every address in `addresses` with a single
+    /// synthetic grant block at height 1. Unlike [`Self::create_grant_block`]
+    /// the timestamp is injected (`height × fixed_delta`), so two fresh
+    /// devnets produce byte-identical blocks — required by the determinism KГ.
+    /// The existing `allow_grant_blocks` height-1 exemption covers the
+    /// unsigned transfers; no consensus rule is touched (regtest only).
+    pub(crate) fn create_devnet_prefund_block(
+        &mut self,
+        addresses: &[String],
+        amount: u64,
+        timestamp: u64,
+    ) -> Result<(), StrangecoinError> {
+        use strangecoin_core::consensus::CHAIN_ID_REGTEST;
+        use strangecoin_core::serialize::compute_tx_root;
+
+        if self.chain_id != CHAIN_ID_REGTEST {
+            return Err(StrangecoinError::ConfigError(
+                "devnet pre-funding is regtest-only (chain_id 3)".into(),
+            ));
+        }
+        if !self.allow_grant_blocks {
+            return Err(StrangecoinError::GrantBlocksDisabled);
+        }
+        if self.chain.len() != 1 || self.chain[0].index != 0 {
+            return Err(StrangecoinError::ConfigError(
+                "devnet pre-funding requires a genesis-only chain (no snapshot fork)".into(),
+            ));
+        }
+        if addresses.is_empty() || addresses.len() > 100 {
+            return Err(StrangecoinError::ConfigError(
+                "devnet pre-funding needs 1..=100 distinct addresses".into(),
+            ));
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        for address in addresses {
+            if !unique.insert(address.as_str()) {
+                return Err(StrangecoinError::ConfigError(format!(
+                    "duplicate devnet pre-fund address `{address}`"
+                )));
+            }
+        }
+        let total =
+            amount
+                .checked_mul(addresses.len() as u64)
+                .ok_or(StrangecoinError::ConfigError(
+                    "devnet pre-fund amount overflow".into(),
+                ))?;
+        let available = self
+            .balances
+            .get("initial_wallet_address")
+            .map(|a| a.balance())
+            .unwrap_or(0);
+        if available < total {
+            return Err(StrangecoinError::InsufficientBalance {
+                available,
+                required: total,
+            });
+        }
+
+        let previous = self.chain.last().expect("genesis-only chain").clone();
+        let height = previous.index + 1;
+        let mut transactions = vec![Transaction::coinbase("coinbase", "miner", 0, self.chain_id)];
+        for (index, address) in addresses.iter().enumerate() {
+            transactions.push(Transaction::transfer(
+                "initial_wallet_address",
+                address,
+                amount,
+                index as u64,
+                self.chain_id,
+            ));
+        }
+        let mut block = Block {
+            index: height,
+            timestamp,
+            transactions,
+            previous_hash: previous.hash.clone(),
+            hash: String::new(),
+            nonce: 0,
+            target: previous.target.clone(),
+            consensus_version: self.rules.expected_version(height),
+            state_root: [0u8; 32],
+            tx_root: [0u8; 32],
+            receipts_root: [0u8; 32],
+        };
+        block.tx_root = compute_tx_root(&block.transactions);
+        let parent_state = self.balances.to_state();
+        let post = apply_block(&parent_state, &block, self.chain_id).map_err(|err| {
+            StrangecoinError::InvalidBlock(format!("devnet pre-fund block does not apply: {err}"))
+        })?;
+        block.state_root = compute_state_root(&post.balances);
+        block.receipts_root = receipts_root(&post.receipts);
+        block.hash = self.calculate_hash(&block);
+        self.commit_block(&block)?;
+        info!(
+            height,
+            accounts = addresses.len(),
+            amount,
+            "devnet pre-fund block committed"
+        );
+        Ok(())
+    }
+
     pub(crate) fn commit_block(&mut self, block: &Block) -> Result<(), StrangecoinError> {
         let parent_state = self.balances.to_state();
         // S3-P07 `state_history`: snapshot the accounts this block will

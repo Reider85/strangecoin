@@ -18,6 +18,7 @@ pub mod blockchain;
 pub mod cli;
 pub mod config;
 pub mod consensus;
+pub mod devnet_core;
 pub mod economics;
 pub mod error;
 pub mod events;
@@ -1145,6 +1146,18 @@ pub async fn run_async() {
             Ok(code) => std::process::exit(code),
             Err(err) => {
                 eprintln!("shadow replay failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+    // S4-core-P04: local devnet — standalone RPC-only process, before the
+    // normal node/config path. No P2P, sync, PoW worker or GUI is started.
+    #[cfg(feature = "rpc")]
+    if args.len() > 2 && args[1] == "devnet" {
+        match crate::cli::devnet::run(&args[2..]).await {
+            Ok(()) => return,
+            Err(err) => {
+                eprintln!("devnet failed: {err}");
                 std::process::exit(1);
             }
         }

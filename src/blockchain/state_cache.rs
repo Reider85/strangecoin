@@ -501,6 +501,7 @@ pub(crate) fn open_blockchain(
         storage,
         allow_grant_blocks: false,
         allow_zero_state_root: false,
+        devnet_enabled: false,
         total_work: [0, 0, 0, 0],
         rules: ConsensusManager::new(),
         chain_id,

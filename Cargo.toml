@@ -108,6 +108,16 @@ rpc = ["dep:strangecoin-api"]
 # S4-core-P02: feature-gated Ledger transport (HID); default-off.
 ledger = ["strangecoin-wallet/ledger"]
 
+# S4-core-P04: literal `sc devnet …` CLI form from the Stage 4 spec. The
+# alias dispatches through the same `run_async()` as the main node binary.
+[[bin]]
+name = "strangecoin"
+path = "src/main.rs"
+
+[[bin]]
+name = "sc"
+path = "src/bin/sc.rs"
+
 # BF-S3-P01: explicit one-shot LevelDB -> RocksDB converter (the runtime
 # auto-migration was removed from the node open path). Requires the opt-in
 # `legacy-migrate` marker feature; the reader itself comes from dev-deps.

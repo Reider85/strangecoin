@@ -141,6 +141,7 @@ impl<'de> Deserialize<'de> for Blockchain {
             storage,
             allow_grant_blocks: false,
             allow_zero_state_root: false,
+            devnet_enabled: false,
             total_work,
             rules: ConsensusManager::new(),
             chain_id: strangecoin_core::consensus::CHAIN_ID_REGTEST,

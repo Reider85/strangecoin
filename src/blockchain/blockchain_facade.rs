@@ -43,6 +43,10 @@ pub struct Blockchain {
     pub(crate) storage: crate::storage::Storage,
     pub(crate) allow_grant_blocks: bool,
     pub(crate) allow_zero_state_root: bool,
+    /// S4-core-P04 (devnet): enables the regtest-only instant-mining RPC seam.
+    /// Never set by config or by the normal node path — only the devnet CLI
+    /// opts in, and it is checked again at every use site.
+    pub(crate) devnet_enabled: bool,
     pub(crate) total_work: strangecoin_core::consensus::U256,
     pub(crate) rules: ConsensusManager,
     /// Network this node validates (BUG-S1-004): propagated from
@@ -205,6 +209,7 @@ impl BlockchainFacade {
             storage,
             allow_grant_blocks: true,
             allow_zero_state_root: true,
+            devnet_enabled: false,
             total_work: strangecoin_core::consensus::U256::default(),
             rules: ConsensusManager::new(),
             chain_id,
@@ -802,6 +807,26 @@ impl BlockchainFacade {
         self.inner.write().expect(BLOCKCHAIN_LOCK).pruning = cfg;
     }
 
+    /// S4-core-P04: whether this facade is serving a local devnet. Set only
+    /// by `strangecoin devnet start`; fail-closed everywhere else.
+    pub fn devnet_enabled(&self) -> bool {
+        self.inner.read().expect(BLOCKCHAIN_LOCK).devnet_enabled
+    }
+
+    /// S4-core-P04: opt in to the devnet-only instant-mining seam. Refuses
+    /// any chain other than regtest (the DEV mnemonic is isolated to
+    /// `chain_id == 3` by the S4-core-P04 KГ).
+    pub fn set_devnet_enabled(&self, enabled: bool) -> Result<(), StrangecoinError> {
+        let mut guard = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        if enabled && guard.chain_id != crate::consensus::CHAIN_ID_REGTEST {
+            return Err(StrangecoinError::ConfigError(
+                "devnet mode is regtest-only (chain_id 3); refusing to enable".into(),
+            ));
+        }
+        guard.devnet_enabled = enabled;
+        Ok(())
+    }
+
     // -------------------------------------------------------------- operations
 
     pub fn mine_block(
@@ -831,6 +856,22 @@ impl BlockchainFacade {
             .write()
             .expect(BLOCKCHAIN_LOCK)
             .grant_initial_balance_to_first_wallet(wallet_address)
+    }
+
+    /// S4-core-P04: split the regtest genesis balance across the deterministic
+    /// DEV accounts in one synthetic grant block (height 1) with an injected
+    /// timestamp. No wall clock, no signatures, no consensus rule change —
+    /// the existing `allow_grant_blocks` height-1 escape hatch is reused.
+    pub fn devnet_prefund(
+        &self,
+        addresses: &[String],
+        amount: u64,
+        timestamp: u64,
+    ) -> Result<(), StrangecoinError> {
+        self.inner
+            .write()
+            .expect(BLOCKCHAIN_LOCK)
+            .create_devnet_prefund_block(addresses, amount, timestamp)
     }
 
     pub fn calculate_hash(&self, block: &Block) -> String {
