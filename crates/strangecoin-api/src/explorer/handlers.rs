@@ -1,0 +1,473 @@
+//! GET handlers. Every function is a pure projection of `ChainBackend`
+//! reads — no clock, no RNG, no write path.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, State};
+use axum::Json;
+use strangecoin_core::serialize::{serialize_block, txid};
+use strangecoin_core::types::{Account, Block, Transaction};
+use strangecoin_core::vm::TxStatus;
+
+use super::types::*;
+use super::{ApiError, ApiResult, ExplorerConfig, ExplorerState, HARD_MAX_LIMIT};
+
+type Params = HashMap<String, String>;
+
+fn parse_limit(params: &Params, config: &ExplorerConfig) -> ApiResult<usize> {
+    let raw = params.get("limit");
+    let limit = match raw {
+        None => config.max_limit,
+        Some(value) => value.parse::<usize>().map_err(|_| {
+            ApiError::bad_request(format!("limit must be a positive integer, got {value}"))
+        })?,
+    };
+    if limit == 0 {
+        return Err(ApiError::bad_request("limit must be positive"));
+    }
+    Ok(limit.min(config.max_limit).min(HARD_MAX_LIMIT))
+}
+
+fn parse_u64_param(params: &Params, name: &str) -> ApiResult<Option<u64>> {
+    match params.get(name) {
+        None => Ok(None),
+        Some(value) => value
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| ApiError::bad_request(format!("{name} must be a u64, got {value}"))),
+    }
+}
+
+fn decode_hash(value: &str) -> ApiResult<[u8; 32]> {
+    let bytes = hex::decode(value.strip_prefix("0x").unwrap_or(value))
+        .map_err(|err| ApiError::bad_request(format!("bad 32-byte hash: {err}")))?;
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| ApiError::bad_request("hash must be 32 bytes"))
+}
+
+fn hex_data(bytes: &[u8]) -> String {
+    format!("0x{}", hex::encode(bytes))
+}
+
+fn block_summary(block: &Block) -> BlockSummary {
+    BlockSummary {
+        height: block.index,
+        hash: format!("0x{}", block.hash),
+        parent_hash: format!("0x{}", block.previous_hash),
+        timestamp: block.timestamp,
+        tx_count: block.transactions.len(),
+        state_root: hex_data(&block.state_root),
+        transactions_root: hex_data(&block.tx_root),
+        size: serialize_block(block).len() as u64,
+    }
+}
+
+fn tx_kind(tx: &Transaction) -> &'static str {
+    match tx {
+        Transaction::Transfer(_) => "transfer",
+        Transaction::Create(_) => "create",
+        Transaction::Call(_) => "call",
+    }
+}
+
+fn tx_summary(tx: &Transaction, height: u64, index: u32) -> TxSummary {
+    TxSummary {
+        txid: hex_data(&txid(tx)),
+        height,
+        index,
+        kind: tx_kind(tx),
+        from: tx.sender().to_string(),
+        to: tx.receiver().map(str::to_string),
+        value: tx.value(),
+        nonce: tx.nonce(),
+    }
+}
+
+fn tx_input(tx: &Transaction) -> String {
+    match tx {
+        Transaction::Transfer(_) => "0x".into(),
+        Transaction::Create(create) => {
+            hex_data(&[create.init_code.clone(), create.init_args.clone()].concat())
+        }
+        Transaction::Call(call) => hex_data(&call.data),
+    }
+}
+
+fn tx_gas_limit(tx: &Transaction) -> u64 {
+    match tx {
+        Transaction::Transfer(_) => 21_000,
+        Transaction::Create(create) => create.gas_limit,
+        Transaction::Call(call) => call.gas_limit,
+    }
+}
+
+fn status_str(status: TxStatus) -> &'static str {
+    match status {
+        TxStatus::Success => "success",
+        TxStatus::Reverted => "reverted",
+        TxStatus::OutOfGas => "out_of_gas",
+        TxStatus::Failed => "failed",
+    }
+}
+
+/// `GET /api/v1/blocks?cursor=<height>&limit=<n>` — descending height pages.
+pub async fn blocks(
+    State(state): State<ExplorerState>,
+    Query(params): Query<Params>,
+) -> ApiResult<Json<Page<BlockSummary>>> {
+    let config = Arc::clone(&state.config);
+    let limit = parse_limit(&params, &config)?;
+    let tip = state.backend.tip_height().unwrap_or(0);
+    let mut height = parse_u64_param(&params, "cursor")?.unwrap_or(tip);
+    if height > tip {
+        return Err(ApiError::bad_request("cursor is above the chain tip"));
+    }
+    let mut items = Vec::with_capacity(limit);
+    let mut scanned = 0u64;
+    while items.len() < limit && scanned < config.scan_blocks {
+        if let Some(block) = state.backend.block_by_height(height) {
+            items.push(block_summary(&block));
+        }
+        if height == 0 {
+            break;
+        }
+        height -= 1;
+        scanned += 1;
+    }
+    let has_more = height > 0 && state.backend.block_by_height(height).is_some();
+    let truncated = scanned >= config.scan_blocks && height > 0;
+    Ok(Json(Page {
+        items,
+        next_cursor: has_more.then(|| height.to_string()),
+        limit,
+        truncated,
+    }))
+}
+
+/// `GET /api/v1/blocks/{height_or_hash}/txs?cursor=<index>&limit=<n>`.
+pub async fn block_transactions(
+    State(state): State<ExplorerState>,
+    Path(height_or_hash): Path<String>,
+    Query(params): Query<Params>,
+) -> ApiResult<Json<Page<TxSummary>>> {
+    let config = Arc::clone(&state.config);
+    let limit = parse_limit(&params, &config)?;
+    let block = if height_or_hash.chars().all(|c| c.is_ascii_digit()) {
+        let height = height_or_hash
+            .parse::<u64>()
+            .map_err(|_| ApiError::bad_request("invalid block height"))?;
+        state.backend.block_by_height(height)
+    } else if height_or_hash.len() == 64 || height_or_hash.starts_with("0x") {
+        state.backend.block_by_hash(&height_or_hash)
+    } else {
+        return Err(ApiError::bad_request(
+            "block selector must be a height or a 32-byte hash",
+        ));
+    };
+    let Some(block) = block else {
+        return Err(ApiError::not_found("block not found"));
+    };
+    let skip = parse_u64_param(&params, "cursor")?.unwrap_or(0) as usize;
+    let items = block
+        .transactions
+        .iter()
+        .enumerate()
+        .skip(skip)
+        .take(limit)
+        .map(|(index, tx)| tx_summary(tx, block.index, index as u32))
+        .collect::<Vec<_>>();
+    let remaining = block.transactions.len().saturating_sub(skip + items.len());
+    let next_cursor = (remaining > 0).then(|| (skip + items.len()).to_string());
+    Ok(Json(Page {
+        items,
+        next_cursor,
+        limit,
+        truncated: remaining > 0,
+    }))
+}
+
+/// `GET /api/v1/txs/{txid}` — O(1) confirmed tx lookup, then mempool.
+pub async fn transaction(
+    State(state): State<ExplorerState>,
+    Path(txid_hex): Path<String>,
+) -> ApiResult<Json<TxDetail>> {
+    let id = decode_hash(&txid_hex)?;
+    let tip = state.backend.tip_height().unwrap_or(0);
+    let (tx, height, index, block_hash) = if let Some(entry) = state.backend.confirmed_tx(&id) {
+        let hash = state
+            .backend
+            .block_by_height(entry.height)
+            .map(|block| format!("0x{}", block.hash));
+        (entry.tx, Some(entry.height), Some(entry.index), hash)
+    } else if let Some(pending) = state.backend.pending_tx(&id) {
+        (pending, None, None, None)
+    } else {
+        return Err(ApiError::not_found("transaction not found"));
+    };
+    let receipt = state
+        .backend
+        .tip_receipt(&id)
+        .filter(|_| height == Some(tip));
+    let receipt_available = receipt.is_some();
+    let receipt = receipt.map(|r| TipReceipt {
+        status: status_str(r.status),
+        gas_used: r.gas_used,
+        log_count: r.logs.len(),
+    });
+    Ok(Json(TxDetail {
+        txid: hex_data(&id),
+        height,
+        index,
+        block_hash,
+        kind: tx_kind(&tx),
+        from: tx.sender().to_string(),
+        to: tx.receiver().map(str::to_string),
+        value: tx.value(),
+        nonce: tx.nonce(),
+        input: tx_input(&tx),
+        gas_limit: tx_gas_limit(&tx),
+        receipt,
+        receipt_available,
+    }))
+}
+
+/// `GET /api/v1/addresses/{address}` — bounded height scan (no address index
+/// exists before S4-core-P07); the window and truncation are reported.
+pub async fn address(
+    State(state): State<ExplorerState>,
+    Path(address): Path<String>,
+) -> ApiResult<Json<AddressView>> {
+    if address.is_empty() || address.len() > 256 {
+        return Err(ApiError::bad_request("invalid address length"));
+    }
+    let config = Arc::clone(&state.config);
+    let account = state.backend.get_account(&address);
+    let account_type = match &account {
+        Some(Account::Eoa(_)) => "eoa",
+        Some(Account::Contract(_)) => "contract",
+        None => "unknown",
+    };
+    let mut txs = Vec::new();
+    let mut truncated = false;
+    let balance = state.backend.get_balance(&address);
+    let nonce = state.backend.get_nonce(&address);
+    if let Some(tip) = state.backend.tip_height() {
+        let floor = tip.saturating_sub(config.scan_blocks.saturating_sub(1));
+        let mut height = tip;
+        loop {
+            if let Some(block) = state.backend.block_by_height(height) {
+                for (index, tx) in block.transactions.iter().enumerate() {
+                    if tx.sender() == address || tx.receiver() == Some(address.as_str()) {
+                        if txs.len() >= config.max_limit {
+                            truncated = true;
+                            break;
+                        }
+                        txs.push(tx_summary(tx, height, index as u32));
+                    }
+                }
+            }
+            if truncated || height <= floor || height == 0 {
+                truncated |= height > floor && height > 0;
+                break;
+            }
+            height -= 1;
+        }
+    }
+    Ok(Json(AddressView {
+        address,
+        balance,
+        nonce,
+        account_type,
+        chain_id: u64::from(state.backend.chain_id()),
+        txs,
+        scan: ScanInfo {
+            max_blocks: config.scan_blocks,
+            truncated,
+        },
+        address_index_available: false,
+    }))
+}
+
+/// `GET /api/v1/contracts/{address}` — code/storage-root view. JSON ABI and
+/// source-verification status stay `null`/`false` until an indexer exists.
+pub async fn contract(
+    State(state): State<ExplorerState>,
+    Path(address): Path<String>,
+) -> ApiResult<Json<ContractView>> {
+    if address.is_empty() || address.len() > 256 {
+        return Err(ApiError::bad_request("invalid address length"));
+    }
+    let account = state.backend.get_account(&address);
+    let (code_hash, storage_root) = match &account {
+        Some(Account::Contract(contract)) => (
+            Some(hex_data(&contract.code_hash)),
+            Some(hex_data(&contract.storage_root)),
+        ),
+        _ => (None, None),
+    };
+    let code = state.backend.get_code(&address).unwrap_or_default();
+    if account.is_none() && code.is_empty() {
+        return Err(ApiError::not_found("contract not found"));
+    }
+    Ok(Json(ContractView {
+        address,
+        code_size: code.len(),
+        code_hash: code_hash
+            .or_else(|| (!code.is_empty()).then(|| hex_data(blake3::hash(&code).as_bytes()))),
+        storage_root,
+        abi: None,
+        abi_available: false,
+        source_verified: false,
+        verification_available: false,
+    }))
+}
+
+/// `GET /api/v1/events?contract=&topic=&from_block=&to_block=&cursor=&limit=`.
+/// ADR-0024 has no receipts CF, so only the current tip can be served; a
+/// historical range is answered with an empty, explicitly marked page.
+pub async fn events(
+    State(state): State<ExplorerState>,
+    Query(params): Query<Params>,
+) -> ApiResult<Json<EventsView>> {
+    let config = Arc::clone(&state.config);
+    let limit = parse_limit(&params, &config)?;
+    let tip = state.backend.tip_height().unwrap_or(0);
+    let from = parse_u64_param(&params, "from_block")?.unwrap_or(tip);
+    let to = parse_u64_param(&params, "to_block")?.unwrap_or(tip);
+    if from > tip || to < tip || from > to {
+        return Ok(Json(EventsView {
+            items: Vec::new(),
+            next_cursor: None,
+            limit,
+            historical_available: false,
+        }));
+    }
+    let contract = params.get("contract").map(String::as_str);
+    let topic = params
+        .get("topic")
+        .map(|value| decode_hash(value))
+        .transpose()?;
+    let mut matching = Vec::new();
+    let mut log_index = 0usize;
+    for receipt in state.backend.tip_receipts() {
+        if receipt.block_height < from || receipt.block_height > to {
+            log_index += receipt.logs.len();
+            continue;
+        }
+        for log in &receipt.logs {
+            let address_ok = contract
+                .map(|wanted| wanted == log.address.as_str())
+                .unwrap_or(true);
+            let topic_ok = topic
+                .map(|wanted| log.topics.contains(&wanted))
+                .unwrap_or(true);
+            if address_ok && topic_ok {
+                matching.push(EventView {
+                    address: log.address.clone(),
+                    topics: log.topics.iter().map(|topic| hex_data(topic)).collect(),
+                    data: hex_data(&log.data),
+                    block_number: receipt.block_height,
+                    tx_hash: hex_data(&receipt.txid),
+                    log_index,
+                });
+            }
+            log_index += 1;
+        }
+    }
+    let skip = parse_u64_param(&params, "cursor")?.unwrap_or(0) as usize;
+    let items = matching
+        .into_iter()
+        .skip(skip)
+        .take(limit)
+        .collect::<Vec<_>>();
+    let next_cursor = if items.len() == limit {
+        Some((skip + limit).to_string())
+    } else {
+        None
+    };
+    Ok(Json(EventsView {
+        items,
+        next_cursor,
+        limit,
+        historical_available: true,
+    }))
+}
+
+/// `GET /api/v1/search?q=…` — O(1) for txid/block-hash/height, bounded and
+/// explicitly non-exhaustive for addresses until S4-core-P07 lands.
+pub async fn search(
+    State(state): State<ExplorerState>,
+    Query(params): Query<Params>,
+) -> ApiResult<Json<SearchResponse>> {
+    let query = params
+        .get("q")
+        .or_else(|| params.get("query"))
+        .map(String::as_str)
+        .unwrap_or("")
+        .trim();
+    if query.is_empty() || query.len() > 256 {
+        return Err(ApiError::bad_request("q must be 1..=256 characters"));
+    }
+    let hex = query.strip_prefix("0x").unwrap_or(query);
+    let hit = if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        let id = decode_hash(query)?;
+        if state.backend.confirmed_tx(&id).is_some() {
+            Some(SearchHit {
+                kind: "tx",
+                id: hex_data(&id),
+                url: format!("/tx/{}", hex_data(&id)),
+                height: None,
+                scan_truncated: false,
+            })
+        } else if let Some(block) = state.backend.block_by_hash(query) {
+            Some(SearchHit {
+                kind: "block",
+                id: format!("0x{}", block.hash),
+                url: format!("/block/0x{}", block.hash),
+                height: Some(block.index),
+                scan_truncated: false,
+            })
+        } else {
+            None
+        }
+    } else if query.chars().all(|c| c.is_ascii_digit()) {
+        query
+            .parse::<u64>()
+            .ok()
+            .and_then(|height| state.backend.block_by_height(height))
+            .map(|block| SearchHit {
+                kind: "block",
+                id: block.index.to_string(),
+                url: format!("/block/{}", block.index),
+                height: Some(block.index),
+                scan_truncated: false,
+            })
+    } else if query.starts_with("sc1") || query.starts_with("tsc1") || query.starts_with("rsc1") {
+        Some(SearchHit {
+            kind: "address",
+            id: query.to_string(),
+            url: format!("/address/{query}"),
+            height: None,
+            scan_truncated: true,
+        })
+    } else {
+        None
+    };
+    Ok(Json(SearchResponse {
+        query: query.to_string(),
+        hit,
+    }))
+}
+
+/// `GET /health` — deliberately no wall-clock timestamp (invariant #23).
+pub async fn health(State(state): State<ExplorerState>) -> Json<HealthView> {
+    Json(HealthView {
+        status: "healthy",
+        version: env!("CARGO_PKG_VERSION"),
+        chain_id: u64::from(state.backend.chain_id()),
+        tip: state.backend.tip_height(),
+    })
+}

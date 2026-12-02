@@ -7,7 +7,7 @@ claimed; Stage 4 core DoD and AI-P05 are still open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-11-27
 **Prompts**: `AI-P01`..`AI-P04`, `UI-P01`..`UI-P05`, `S4-core-P01`,
-`S4-core-P02`, `S4-core-P03`, `S4-core-P04` (`analytics/prompt-stage3.md`
+`S4-core-P02`, `S4-core-P03`, `S4-core-P04`, `S4-core-P05` (`analytics/prompt-stage3.md`
 §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -55,7 +55,16 @@ confirmed by commits).
   height × 1s) and commitment-verified fork-from-snapshot (network_id 3 only).
   Shared `devnet_core` logic in the root crate + SDK wrapper; `sc` is a thin
   binary alias. Honest limits: no `--automine`, no mainnet/testnet fork, no
-  Docker verification. `docs/spec/devnet.md`, `tools/devnet/`.
+   Docker verification. `docs/spec/devnet.md`, `tools/devnet/`.
+- **Explorer backend** (S4-core-P05): opt-in read-only REST surface
+  (`crates/strangecoin-api/src/explorer/`, `[explorer]` loopback listener on
+  8547) with `/api/v1/{blocks,txs,addresses,contracts,events,search}` and
+  deterministic cursor pagination, rate limiting and CORS allowlist. Search
+  by txid/hash/height uses O(1) S3-P09 indices; without the S4-core-P07
+  indexer, address search is a bounded scan and events/receipts are tip-only —
+  all gaps are marked in responses, not fabricated. OpenAPI contract
+  `docs/spec/explorer_api.yaml`, FBPs in `explorer_api.md`, runbook in
+  `tools/explorer/backend/`.
 - **Professional UI** (UI-P01..UI-P05): `crates/strangecoin-ui/` — design
   tokens/themes, 14 components, i18n (en/ru/zh, 254 keys), deterministic WCAG
   AA gate, and 5 screens (Wallet, Dashboard, Tx Detail, Agent Activity,
@@ -78,9 +87,9 @@ confirmed by commits).
 
 - **AI-P05**: Rust/TS/Python agent SDK, agent devnet/faucet, 3-agent e2e
   (HD wallet keys and pins are provided by S4-core-P02; AI-P05 builds on them).
-- **Stage 4 core**: explorer, faucet, indexer (S4-core-P07), metrics
+- **Stage 4 core**: faucet, indexer (S4-core-P07), metrics
   (`eth_*` JSON-RPC by S4-core-P01, HD wallet by S4-core-P02, SDK by
-  S4-core-P03, local devnet by S4-core-P04).
+  S4-core-P03, local devnet by S4-core-P04, explorer by S4-core-P05).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
   Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
   session registries remain explicitly unavailable in the UI.

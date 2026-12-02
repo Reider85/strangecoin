@@ -156,6 +156,83 @@ impl RpcConfig {
     }
 }
 
+/// `[explorer]` table of `config.toml` (S4-core-P05,
+/// `docs/spec/explorer_api.yaml`). Opt-in and loopback-only: a read-only REST
+/// surface must never be opened by an unsuspecting node; reverse-proxy TLS and
+/// a public CORS allowlist are operator decisions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExplorerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// HTTP REST port (default 8547; distinct from RPC's 8545/8546).
+    #[serde(default = "default_explorer_http_port")]
+    pub http_port: u16,
+    /// Sustained per-IP request budget (requests/minute).
+    #[serde(default = "default_explorer_requests_per_minute")]
+    pub requests_per_minute: u32,
+    /// Page-size cap (1..=100).
+    #[serde(default = "default_explorer_max_limit")]
+    pub max_limit: usize,
+    /// Bounded height window for address scans until S4-core-P07 lands.
+    #[serde(default = "default_explorer_scan_blocks")]
+    pub scan_blocks: u64,
+    /// Explicit CORS allowlist; empty disables CORS headers entirely.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+    /// Cache lifetime for content-addressed (height/txid) responses.
+    #[serde(default = "default_explorer_cache_max_age_secs")]
+    pub cache_max_age_secs: u64,
+}
+
+fn default_explorer_http_port() -> u16 {
+    8547
+}
+
+fn default_explorer_requests_per_minute() -> u32 {
+    600
+}
+
+fn default_explorer_max_limit() -> usize {
+    20
+}
+
+fn default_explorer_scan_blocks() -> u64 {
+    1_000
+}
+
+fn default_explorer_cache_max_age_secs() -> u64 {
+    3_600
+}
+
+impl Default for ExplorerConfig {
+    fn default() -> Self {
+        ExplorerConfig {
+            enabled: false,
+            http_port: default_explorer_http_port(),
+            requests_per_minute: default_explorer_requests_per_minute(),
+            max_limit: default_explorer_max_limit(),
+            scan_blocks: default_explorer_scan_blocks(),
+            allowed_origins: Vec::new(),
+            cache_max_age_secs: default_explorer_cache_max_age_secs(),
+        }
+    }
+}
+
+impl ExplorerConfig {
+    /// Map onto the API crate's transport config (loopback only).
+    #[cfg(feature = "explorer")]
+    pub fn server_config(&self) -> strangecoin_api::explorer::ExplorerConfig {
+        strangecoin_api::explorer::ExplorerConfig {
+            listen_addr: SocketAddr::from(([127, 0, 0, 1], self.http_port)),
+            requests_per_minute: self.requests_per_minute,
+            max_limit: self.max_limit,
+            scan_blocks: self.scan_blocks,
+            allowed_origins: self.allowed_origins.clone(),
+            cache_max_age_secs: self.cache_max_age_secs,
+        }
+    }
+}
+
 /// ACP (Agent Communication Protocol) operator surface — AI-P03, ADR-0030
 /// `[acp]` table.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -248,6 +325,10 @@ pub struct Config {
     /// (TOML `ValueAfterTable` rule above).
     #[serde(default)]
     pub rpc: RpcConfig,
+    /// Read-only explorer REST surface (S4-core-P05). Table — stays last
+    /// (TOML `ValueAfterTable` rule above).
+    #[serde(default)]
+    pub explorer: ExplorerConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -814,6 +895,34 @@ impl Config {
                 "rpc.requests_per_minute must be non-zero".into(),
             ));
         }
+        // S4-core-P05: `[explorer]` sanity — fail at config load, not bind.
+        if self.explorer.http_port == 0 {
+            return Err(StrangecoinError::ConfigError(
+                "explorer.http_port must be non-zero".into(),
+            ));
+        }
+        if self.explorer.http_port == self.rpc.http_port
+            || self.explorer.http_port == self.rpc.ws_port
+        {
+            return Err(StrangecoinError::ConfigError(
+                "explorer.http_port must differ from rpc.http_port and rpc.ws_port".into(),
+            ));
+        }
+        if self.explorer.requests_per_minute == 0 {
+            return Err(StrangecoinError::ConfigError(
+                "explorer.requests_per_minute must be non-zero".into(),
+            ));
+        }
+        if self.explorer.max_limit == 0 || self.explorer.max_limit > 100 {
+            return Err(StrangecoinError::ConfigError(
+                "explorer.max_limit must be in 1..=100".into(),
+            ));
+        }
+        if self.explorer.scan_blocks == 0 {
+            return Err(StrangecoinError::ConfigError(
+                "explorer.scan_blocks must be non-zero".into(),
+            ));
+        }
         // AI-P03 (ADR-0030): a configured `[acp] escrow_contract` must be a
         // valid bech32 address on *this* network — a typo'd contract would
         // make every ACP escrow check fail the #24 `Type` comparison
@@ -955,6 +1064,7 @@ impl Default for Config {
             acp: AcpConfig::default(),
             ui: UiConfig::default(),
             rpc: RpcConfig::default(),
+            explorer: ExplorerConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
             allow_grant_blocks: false,
@@ -1724,6 +1834,66 @@ requests_per_minute = 120
         assert!(cfg.validate().is_err());
         cfg.rpc.request_timeout_ms = 5_000;
         cfg.rpc.requests_per_minute = 0;
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn explorer_config_defaults_parse_and_validate() {
+        let cfg = Config::default();
+        assert!(!cfg.explorer.enabled);
+        assert_eq!(cfg.explorer.http_port, 8547);
+        assert_eq!(cfg.explorer.max_limit, 20);
+        assert_eq!(cfg.explorer.scan_blocks, 1_000);
+        cfg.validate()
+            .expect("default explorer table must validate");
+
+        let with_explorer = r#"
+network_id = 3
+log_level = "info"
+data_dir = "./data"
+[network]
+listen_addr = "127.0.0.1:9333"
+seeds = []
+max_peers = 8
+[storage]
+path = "./data/rocksdb"
+[explorer]
+enabled = true
+http_port = 18547
+requests_per_minute = 120
+max_limit = 40
+scan_blocks = 500
+allowed_origins = ["http://localhost:5173"]
+cache_max_age_secs = 60
+"#;
+        let cfg: Config = toml::from_str(with_explorer).expect("[explorer] must parse");
+        assert!(cfg.explorer.enabled);
+        assert_eq!(cfg.explorer.http_port, 18547);
+        assert_eq!(cfg.explorer.requests_per_minute, 120);
+        assert_eq!(cfg.explorer.max_limit, 40);
+        assert_eq!(cfg.explorer.scan_blocks, 500);
+        assert_eq!(cfg.explorer.allowed_origins, ["http://localhost:5173"]);
+        assert_eq!(cfg.explorer.cache_max_age_secs, 60);
+        cfg.validate().expect("parsed explorer table must validate");
+    }
+
+    #[test]
+    fn explorer_config_rejects_invalid_ports_and_limits() {
+        let mut cfg = Config::default();
+        cfg.explorer.http_port = 0;
+        assert!(cfg.validate().is_err());
+        cfg.explorer.http_port = cfg.rpc.http_port;
+        assert!(cfg.validate().is_err());
+        cfg.explorer.http_port = 8547;
+        cfg.explorer.requests_per_minute = 0;
+        assert!(cfg.validate().is_err());
+        cfg.explorer.requests_per_minute = 600;
+        cfg.explorer.max_limit = 0;
+        assert!(cfg.validate().is_err());
+        cfg.explorer.max_limit = 101;
+        assert!(cfg.validate().is_err());
+        cfg.explorer.max_limit = 20;
+        cfg.explorer.scan_blocks = 0;
         assert!(cfg.validate().is_err());
     }
 }

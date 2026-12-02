@@ -1,0 +1,210 @@
+openapi: 3.0.3
+info:
+  title: Strangecoin Explorer REST API
+  version: 1.0.0
+  description: |
+    Read-only web backend (S4-core-P05). Every GET response is a pure
+    function of chain state (invariant #23). No write proxy exists: POST
+    and other mutating methods are answered with 405. Honest degradation
+    without S4-core-P07: address search scans a bounded height window and
+    event/receipt data is tip-only (ADR-0024); details in explorer_api.md.
+servers:
+  - url: http://127.0.0.1:8547
+    description: Opt-in loopback listener ([explorer] enabled = true)
+paths:
+  /api/v1/blocks:
+    get:
+      operationId: listBlocks
+      summary: Descending block pages, newest first
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: integer, format: uint64 }
+          description: Height to start from (defaults to tip)
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: Deterministic block page
+        "400":
+          description: Invalid cursor or limit
+        "429":
+          description: Per-IP rate budget exhausted
+  "/api/v1/blocks/{height_or_hash}/txs":
+    get:
+      operationId: listBlockTransactions
+      summary: Transactions of one block in index order
+      parameters:
+        - name: height_or_hash
+          in: path
+          required: true
+          schema: { type: string }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0 }
+          description: Transaction index to start from
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: Deterministic transaction page
+        "404":
+          description: Block not found
+  "/api/v1/txs/{txid}":
+    get:
+      operationId: getTransaction
+      summary: O(1) confirmed-tx lookup, then mempool
+      parameters:
+        - name: txid
+          in: path
+          required: true
+          schema: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" }
+      responses:
+        "200":
+          description: Transaction detail; receipt is null unless the tx is in the tip
+        "404":
+          description: Transaction not found
+  "/api/v1/addresses/{address}":
+    get:
+      operationId: getAddress
+      summary: Balance/nonce plus a bounded, explicitly truncated tx scan
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Address view with scan.max_blocks and scan.truncated
+        "400":
+          description: Invalid address length
+  "/api/v1/contracts/{address}":
+    get:
+      operationId: getContract
+      summary: Code size/hash and storage root; ABI and verification marked unavailable
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Contract view
+        "404":
+          description: No account or code at this address
+  /api/v1/events:
+    get:
+      operationId: listEvents
+      summary: Tip-only log filter by contract/topic/block range
+      parameters:
+        - name: contract
+          in: query
+          required: false
+          schema: { type: string }
+        - name: topic
+          in: query
+          required: false
+          schema: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" }
+        - name: from_block
+          in: query
+          required: false
+          schema: { type: integer, format: uint64 }
+        - name: to_block
+          in: query
+          required: false
+          schema: { type: integer, format: uint64 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: Event page; historical_available=false outside the tip
+  /api/v1/search:
+    get:
+      operationId: search
+      summary: Classify a txid, block hash, height or address
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        "200":
+          description: SearchResponse; hit=null for an unrecognized query
+        "400":
+          description: Empty or oversized query
+  /health:
+    get:
+      operationId: health
+      summary: Chain-derived liveness probe (no wall-clock field)
+      responses:
+        "200":
+          description: HealthView
+components:
+  schemas:
+    Page:
+      type: object
+      required: [items, next_cursor, limit, truncated]
+      properties:
+        items:
+          type: array
+          items: { type: object }
+        next_cursor:
+          type: string
+          nullable: true
+        limit: { type: integer }
+        truncated: { type: boolean }
+    TxSummary:
+      type: object
+      required: [txid, height, index, kind, from, to, value, nonce]
+      properties:
+        txid: { type: string }
+        height: { type: integer, format: uint64 }
+        index: { type: integer }
+        kind: { type: string, enum: [transfer, create, call] }
+        from: { type: string }
+        to: { type: string, nullable: true }
+        value: { type: integer, format: uint64 }
+        nonce: { type: integer, format: uint64 }
+    BlockSummary:
+      type: object
+      required: [height, hash, parent_hash, timestamp, tx_count, state_root, transactions_root, size]
+      properties:
+        height: { type: integer, format: uint64 }
+        hash: { type: string }
+        parent_hash: { type: string }
+        timestamp: { type: integer, format: uint64 }
+        tx_count: { type: integer }
+        state_root: { type: string }
+        transactions_root: { type: string }
+        size: { type: integer, format: uint64 }
+    SearchHit:
+      type: object
+      required: [kind, id, url, scan_truncated]
+      properties:
+        kind: { type: string, enum: [tx, block, address] }
+        id: { type: string }
+        url: { type: string }
+        height: { type: integer, nullable: true }
+        scan_truncated: { type: boolean }
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }

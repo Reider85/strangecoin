@@ -724,10 +724,10 @@ demo-egui-wallet. Промпты — `analytics/prompt-stage3.md` §8 (extension
 - [x] `tools/devnet/` (runbook, curl-примеры, иллюстративный docker-compose — локально не верифицирован).
 
 **Block explorer (web-based):**
-- [ ] Web UI для просмотра блоков/транзакций/адресов/контрактов.
-- [ ] Search by address/txid/block height.
-- [ ] Event logs viewer.
-- [ ] `tools/explorer/`.
+- [ ] Web UI для просмотра блоков/транзакций/адресов/контрактов (SPA — S4-ui-P01, ещё открыт).
+- [x] Search by address/txid/block height (backend S4-core-P05: O(1) для txid/hash/height, адрес — bounded scan без S4-core-P07).
+- [x] Event logs viewer (backend S4-core-P05: tip-only фильтр `eth_getLogs`, `historical_available=false`).
+- [x] `tools/explorer/backend/` (runbook + curl-примеры; код REST-слоя в `crates/strangecoin-api/src/explorer/`).
 
 **Testnet faucet:**
 - [ ] Web UI для запроса testnet tokens.

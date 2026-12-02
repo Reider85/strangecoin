@@ -105,6 +105,9 @@ ui = ["dep:strangecoin-ui"]
 # S4-core-P01 (JSON-RPC): the API crate owns the transport (axum); the node
 # only spawns the server task and supplies the facade-backed ChainBackend.
 rpc = ["dep:strangecoin-api"]
+# S4-core-P05: read-only explorer REST surface. Opt-in (not in `default`):
+# it needs the `rpc` backend seam and binds a second loopback listener.
+explorer = ["rpc", "strangecoin-api/explorer"]
 # S4-core-P02: feature-gated Ledger transport (HID); default-off.
 ledger = ["strangecoin-wallet/ledger"]
 

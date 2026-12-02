@@ -1,0 +1,149 @@
+//! Deterministic JSON shapes of the explorer REST surface.
+//!
+//! Structs (not ad-hoc maps) keep field order stable across runs, so two
+//! identical requests produce byte-identical responses (invariant #23).
+
+use serde::Serialize;
+use serde_json::Value;
+
+/// Deterministic cursor page. `next_cursor = null` means the end of the scan.
+#[derive(Debug, Clone, Serialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub next_cursor: Option<String>,
+    pub limit: usize,
+    /// True when a configured scan/limit bound stopped the page early.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BlockSummary {
+    pub height: u64,
+    pub hash: String,
+    pub parent_hash: String,
+    pub timestamp: u64,
+    pub tx_count: usize,
+    pub state_root: String,
+    pub transactions_root: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TxSummary {
+    pub txid: String,
+    pub height: u64,
+    pub index: u32,
+    /// `transfer` / `create` / `call`.
+    pub kind: &'static str,
+    pub from: String,
+    /// `null` for contract creation.
+    pub to: Option<String>,
+    pub value: u64,
+    pub nonce: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TipReceipt {
+    pub status: &'static str,
+    pub gas_used: u64,
+    pub log_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TxDetail {
+    pub txid: String,
+    /// `null` for a mempool transaction.
+    pub height: Option<u64>,
+    pub index: Option<u32>,
+    pub block_hash: Option<String>,
+    pub kind: &'static str,
+    pub from: String,
+    pub to: Option<String>,
+    pub value: u64,
+    pub nonce: u64,
+    pub input: String,
+    pub gas_limit: u64,
+    /// Tip-only by ADR-0024; `null` for historical/pending transactions.
+    pub receipt: Option<TipReceipt>,
+    /// Explicit honesty flag — never fabricate a historical receipt.
+    pub receipt_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanInfo {
+    pub max_blocks: u64,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AddressView {
+    pub address: String,
+    pub balance: u64,
+    pub nonce: u64,
+    /// `eoa` / `contract` / `unknown`.
+    pub account_type: &'static str,
+    pub chain_id: u64,
+    pub txs: Vec<TxSummary>,
+    /// Bounded scan: no address index exists until S4-core-P07.
+    pub scan: ScanInfo,
+    pub address_index_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContractView {
+    pub address: String,
+    pub code_size: usize,
+    pub code_hash: Option<String>,
+    pub storage_root: Option<String>,
+    /// JSON ABI (Stage 1.5) is tooling-side, not persisted on chain.
+    pub abi: Option<Value>,
+    pub abi_available: bool,
+    pub source_verified: bool,
+    pub verification_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EventView {
+    pub address: String,
+    pub topics: Vec<String>,
+    pub data: String,
+    pub block_number: u64,
+    pub tx_hash: String,
+    pub log_index: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EventsView {
+    pub items: Vec<EventView>,
+    pub next_cursor: Option<String>,
+    pub limit: usize,
+    /// False whenever the requested range is not the current tip.
+    pub historical_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchHit {
+    /// `tx` / `block` / `address`.
+    pub kind: &'static str,
+    pub id: String,
+    /// SPA deep link, e.g. `/tx/0x…`.
+    pub url: String,
+    /// Present for block hits.
+    pub height: Option<u64>,
+    /// Address hits scan a bounded window until S4-core-P07 lands.
+    pub scan_truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchResponse {
+    pub query: String,
+    pub hit: Option<SearchHit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HealthView {
+    pub status: &'static str,
+    pub version: &'static str,
+    pub chain_id: u64,
+    pub tip: Option<u64>,
+}

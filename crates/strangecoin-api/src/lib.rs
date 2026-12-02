@@ -39,6 +39,8 @@ pub mod backend;
 pub mod context;
 pub mod error;
 pub mod eth;
+#[cfg(feature = "explorer")]
+pub mod explorer;
 pub mod methods;
 pub mod rate_limit;
 pub mod sc;

@@ -28,6 +28,7 @@ ARCHITECT.md §19 invariant/threat numbering:
 | `ui_professional.md` | UI-P01..UI-P05 | [ADR-0031](../ADR/0031-professional-ui-replacement.md) | design system + screens; threat V-47 (UI accessibility); WCAG AA gate |
 | `rpc_api.md` | S4-core-P01 | (transport choice fixed in commit; no architecture ADR) | JSON-RPC `eth_*`/`sc_*` surface; invariants #23/#27 candidate; public-port threats |
 | `sdk.md` | S4-core-P03 | (no architecture ADR — see §10) | `cargo-strangecoin` SDK/tooling; invariants #23/#10; substituted-bytecode threats |
+| `explorer_api.yaml` / `explorer_api.md` | S4-core-P05 | (transport choice fixed in commit; no architecture ADR) | read-only REST `/api/v1/*`; invariants #23/#10; honest degradation without S4-core-P07 |
 
 All four specs are cross-linked to each other and to
 [ARCHITECT.md §19](../../analytics/ARCHITECT.md) (AI Agent orientation) and

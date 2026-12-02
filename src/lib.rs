@@ -1220,6 +1220,8 @@ pub async fn run_async() {
             ui: Default::default(),
             // S4-core-P01: `[rpc]` absent in the migrated config → listener off.
             rpc: Default::default(),
+            // S4-core-P05: `[explorer]` absent in the migrated config → off.
+            explorer: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
             allow_grant_blocks: false,
@@ -1400,6 +1402,32 @@ pub async fn run_async() {
             ws_port = config.rpc.ws_port,
             "JSON-RPC listener enabled (opt-in)"
         );
+    }
+
+    // S4-core-P05 (explorer): opt-in read-only REST surface over the same
+    // facade-backed ChainBackend. No write proxy — every route is GET.
+    #[cfg(feature = "explorer")]
+    if config.explorer.enabled {
+        let explorer_config = config.explorer.server_config();
+        if let Err(err) = explorer_config.validate() {
+            error!(target: "explorer", %err, "invalid explorer config; listener not started");
+        } else {
+            let explorer_server = strangecoin_api::explorer::ExplorerServer::new(
+                explorer_config,
+                Arc::clone(&node.blockchain) as Arc<dyn strangecoin_api::ChainBackend>,
+            );
+            let explorer_shutdown = Arc::clone(&shutdown);
+            tokio::spawn(async move {
+                if let Err(err) = explorer_server.serve(explorer_shutdown).await {
+                    error!(target: "explorer", %err, "explorer REST server exited");
+                }
+            });
+            info!(
+                target: "explorer",
+                http_port = config.explorer.http_port,
+                "explorer REST listener enabled (opt-in)"
+            );
+        }
     }
 
     // Spawn sync task on the tokio runtime (ADR-0007: polling loop migrated to async)

@@ -145,6 +145,11 @@ jobs:
           sudo apt-get install -y libudev-dev
           cargo test -p strangecoin-wallet --features ledger
 
+      # S4-core-P05: code ↔ OpenAPI document sync for the read-only explorer
+      # REST surface. CI-run is not locally verifiable from the dev host.
+      - name: Explorer OpenAPI sync gate (S4-core-P05)
+        run: cargo test -p strangecoin-api --features explorer --test explorer_openapi_sync
+
       # Deviation 6: nextest skips doctests; `cargo test --all` used to run
       # them — keep them green without losing coverage.
       - name: Run doctests
