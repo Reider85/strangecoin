@@ -1,0 +1,21 @@
+# S4-core-P06: standalone faucet config (SECRETS NEVER GO HERE).
+# Set STRANGECOIN_FAUCET_PASSWORD, STRANGECOIN_FAUCET_MNEMONIC,
+# STRANGECOIN_FAUCET_AGENT_MNEMONIC in the environment before starting.
+listen_addr = "127.0.0.1:8548"
+rpc_http = "127.0.0.1:8545"
+chain_id = 3
+state_path = "./data/faucet"
+keystore_path = "./data/faucet/hot.json"
+derivation_path = "m/44'/1234'/0'/0/0"
+amount_per_request = 1000
+min_balance = 10000
+requests_per_ip_per_day = 1
+requests_per_address_per_day = 1
+captcha_required = false
+captcha_verification_url = "http://127.0.0.1:8080/verify"
+captcha_secret_env = "STRANGECOIN_FAUCET_CAPTCHA_SECRET"
+password_env = "STRANGECOIN_FAUCET_PASSWORD"
+mnemonic_env = "STRANGECOIN_FAUCET_MNEMONIC"
+agent_mnemonic_env = "STRANGECOIN_FAUCET_AGENT_MNEMONIC"
+agent_keystore_dir = "./data/faucet/agents"
+allowed_origins = ["http://127.0.0.1:3000"]

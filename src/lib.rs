@@ -22,6 +22,8 @@ pub mod devnet_core;
 pub mod economics;
 pub mod error;
 pub mod events;
+#[cfg(feature = "faucet")]
+pub mod faucet;
 pub mod governance;
 #[cfg(feature = "gui")]
 pub mod gui;

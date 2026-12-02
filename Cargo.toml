@@ -10,6 +10,9 @@ license = "Apache-2.0"
 
 [dependencies]
 strangecoin-core = { path = "crates/strangecoin-core" }
+# S4-core-P06: testnet faucet ops service. axum is already resolved in the
+# workspace via strangecoin-api; exact pin per Stage 4 pin policy.
+axum = { version = "=0.8.9", features = ["json"], optional = true }
 strangecoin-vm-wasm = { path = "crates/strangecoin-vm-wasm", optional = true }
 # Stage 2 network crate (S2-P05); populated by S2-P06..S2-P20.
 strangecoin-net = { path = "crates/strangecoin-net", version = "0.1.0", optional = true }
@@ -82,7 +85,7 @@ tokio = { version = "1", features = [
 # BF-S3-P01: `legacy-migrate` is opt-in — the LevelDB reader lives in dev-deps
 # + the `migrate-leveldb` tooling example; the node never opens LevelDB at
 # runtime and fails closed on a legacy directory with a conversion command.
-default = ["net", "vm-wasm", "gui", "mcp", "ui", "rpc"]
+default = ["net", "vm-wasm", "gui", "mcp", "ui", "rpc", "faucet"]
 # `net` implies `strangecoin-net/acp` (AI-P03, ADR-0030): every production
 # node speaks ACP over its Noise connections; the net crate keeps `acp`
 # default-off so a bare `-p strangecoin-net` build compiles both feature
@@ -110,6 +113,9 @@ rpc = ["dep:strangecoin-api"]
 explorer = ["rpc", "strangecoin-api/explorer"]
 # S4-core-P02: feature-gated Ledger transport (HID); default-off.
 ledger = ["strangecoin-wallet/ledger"]
+# S4-core-P06: testnet faucet ops service (library + `faucet` binary). The
+# feature only gates compilation; no listener is started by the node itself.
+faucet = ["dep:axum"]
 
 # S4-core-P04: literal `sc devnet …` CLI form from the Stage 4 spec. The
 # alias dispatches through the same `run_async()` as the main node binary.
@@ -120,6 +126,13 @@ path = "src/main.rs"
 [[bin]]
 name = "sc"
 path = "src/bin/sc.rs"
+
+# S4-core-P06: standalone testnet faucet service (`faucet serve`, `faucet
+# fund-agent`). Thin entry point; implementation lives in src/faucet/.
+[[bin]]
+name = "faucet"
+path = "tools/faucet/main.rs"
+required-features = ["faucet"]
 
 # BF-S3-P01: explicit one-shot LevelDB -> RocksDB converter (the runtime
 # auto-migration was removed from the node open path). Requires the opt-in

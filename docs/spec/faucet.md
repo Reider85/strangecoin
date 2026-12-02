@@ -1,0 +1,135 @@
+# Strangecoin Testnet Faucet (`faucet`)
+
+**Status:** Implemented (2026-12-02, `[S4-core-P06]` — deviations in §6)
+**Implementation prompt:** `analytics/prompt-stage4.md` §S4-core-P06
+**Related specs:** `devnet.md` (regtest target), `rpc_api.md` (submit path), `sdk.md` (AI-P05 consumer)
+**Spec version:** 1.0
+**Invariants enforced:** #10 (chain_id replay), #23 (deterministic tool output)
+**Wire surface:** REST over loopback HTTP (`POST /fund`, `GET /status`) + CLI (`fund-agent`)
+
+## 1. Overview
+
+```
+faucet init-wallet ──► dedicated HD keystore (env mnemonic + env password)
+                            │
+faucet serve ───────────────┼──► POST /fund {address, captcha_token}
+                            │       chain check → address check → captcha
+                            │       → 1/IP/day + 1/address/day → balance floor
+                            │       → sign → eth_sendRawTransaction → txid
+                            └──► GET /status (balance, limits, flags)
+faucet fund-agent --count N ──► N agent HD keystores + JSONL {agent_id,address,txid}
+```
+
+The faucet is an **ops service**: it is never started by the node process,
+binds loopback only, and accepts testnet (chain_id 2) or regtest/devnet (3).
+Mainnet (1) and unknown chain ids fail closed at config load and again at
+every funded request (invariant #10).
+
+## 2. Commands
+
+| Command | Behavior |
+|---------|----------|
+| `init-wallet --config <path> [--mnemonic-env NAME]` | create the dedicated hot-wallet keystore; prints address/path on stderr |
+| `serve --config <path>` | axum listener with `POST /fund`, `GET /status`, Ctrl-C shutdown |
+| `fund-agent --config <path> --count N [--agents-dir D] [--amount N]` | fund N agent HD addresses, print one JSONL record per agent |
+| `--help` | usage |
+
+Manual `--key value` parsing with an explicit flag denylist (no clap), same
+house style as `sc devnet`. `count` is bounded to `1..=1000`.
+
+## 3. HTTP surface
+
+| Route | Request | Success | Error body |
+|-------|---------|---------|------------|
+| `POST /fund` | `{"address":"<bech32>","captcha_token":"<token>"}` | `200 {"txid","address","amount","chain_id"}` | `{"error","message","retry_after_sec"}` |
+| `GET /status` | — | `200 {"chain_id","node_chain_id","balance","min_balance","funds_available","requests_per_ip_per_day","requests_per_address_per_day","captcha_required","utc_day",...}` | same |
+
+Stable error codes for S4-ui-P03: `rate_limited` (429 + `Retry-After`),
+`captcha_failed` (400), `chain_mismatch` (400), `invalid_address` (400),
+`wallet_low` (503), `upstream_unavailable` (503), `bad_config` (400).
+`OPTIONS /fund` returns 204 with CORS headers for the allowed origins.
+
+## 4. Configuration
+
+Standalone `tools/faucet/config.toml` (not the node `config.toml`). Secrets are
+**never** in the file:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `listen_addr` | `127.0.0.1:8548` | loopback listener (validated) |
+| `rpc_http` | `127.0.0.1:8545` | loopback node JSON-RPC peer |
+| `chain_id` | `3` | 2 or 3 only; 1 / unknown rejected |
+| `state_path`, `keystore_path` | required | limiter RocksDB + hot-wallet keystore |
+| `derivation_path` | `m/44'/1234'/0'/0/0` | hot-wallet HD path |
+| `amount_per_request`, `min_balance` | `1000`, `10000` | payout and balance-floor alert |
+| `requests_per_ip_per_day`, `requests_per_address_per_day` | `1`, `1` | UTC-day quotas |
+| `captcha_required` | `false` | honest dev flag (startup warning when off) |
+| `captcha_verification_url`, `captcha_secret_env` | loopback URL + env name | server-side verifier |
+| `password_env`, `mnemonic_env`, `agent_mnemonic_env` | env names | secret sources |
+| `agent_keystore_dir`, `allowed_origins` | `./data/faucet/agents`, `[]` | CLI output dir, CORS |
+
+Rate-limit state lives in a dedicated RocksDB opened through
+`strangecoin_storage::RocksDbEngine` (`Cf::Meta`, keys
+`faucet/ip/<utc_day>/<ip>` and `faucet/addr/<utc_day>/<address>`, 8-byte BE
+counters); quotas survive restart.
+
+## 5. Determinism and isolation
+
+- UTC day = `floor(injected_secs / 86400)`; every `try_consume_at` result is a
+  pure function of `(ip, address, now_secs)` + persisted counters.
+- **Wall clock is read only in the ops-service wrapper** (`system_clock()` in
+  `system_clock`/`try_consume`); no consensus, core or VM path reads it. This
+  is the explicit exception allowed by `analytics/prompt-stage4.md:350`.
+- No RNG on the funding path: keys come from operator-supplied mnemonic +
+  BIP-32 derivation; the node's `eth_sendRawTransaction` path is deterministic.
+- `GET /status` is byte-identical across repeated calls against the same
+  injected ledger/clock (tested).
+- `fund-agent` output is deterministic: addresses derive from
+  `DerivationPath::agent_root("agent-{i}")`, txids from the signed raw tx.
+
+## 6. Fixed deviations (FBP)
+
+1. **Loopback HTTP client in-tree** — no `reqwest` or TLS dependency was added;
+   the captcha verifier calls a loopback endpoint expected to be fronted by the
+   operator's TLS-terminating reverse proxy. Direct hCaptcha/Cloudflare calls
+   are therefore not performed by this crate and not locally verified.
+2. **Rate-limit store = existing RocksDB backend** — the prompt allows RocksDB
+   or sqlite; a separate RocksDB with a `faucet/` key prefix in `Cf::Meta`
+   avoids a new C dependency and a schema/CF change (no ADR-0024 bump).
+3. **`fund-agent` semantics** — the faucet owns a dedicated **agent mnemonic**
+   (separate from the hot wallet), derives `agent-{i}` HD keystores under
+   `--agents-dir`, and prints JSONL. This is the interface assumed by AI-P05's
+   `cargo strangecoin agent devnet`; the prompt did not specify whose seed.
+4. **No `sc faucet <address>` alias** — ARCHITECT.md §19 sketches that form;
+   S4-core-P06 specifies a standalone `tools/faucet/` service + `fund-agent`,
+   which is what ships here.
+5. **`init-wallet` added** — needed to create the "separate mnemonic" keystore
+   required by task 1 without ever putting a mnemonic in config.toml.
+6. **Captcha runs before quota consumption** — a failed captcha does not burn
+   the caller's daily quota; the consumed slot is recorded only after both
+   captcha and address checks pass.
+7. **Agent-batch nonces** — `fund-agent` allocates consecutive nonces from the
+   hot wallet's confirmed nonce and assumes no other pending hot-wallet tx;
+   the node RPC does not expose a pending-next-nonce method (`next_nonce`
+   stays a `ChainBackend` seam), so concurrent use of the ops CLI and `/fund`
+   from the same keystore can collide. Run agent funding as a separate op.
+
+## 7. Verification evidence
+
+- `src/faucet/{config,rate_limit,captcha,ledger,http,hot_wallet,agent,api,mod}.rs`:
+  29 unit tests total — mainnet/unknown-chain rejection, loopback enforcement,
+  captcha endpoint/secret, zero limits; UTC-day arithmetic, per-IP denial +
+  reopen persistence, per-address independence, day rollover; honest dev flag,
+  remote captcha success/failure, empty token; RPC/mock determinism, HTTP
+  decoding, balance alert, agent JSONL, chain-mismatch/empty-wallet/429/status
+  idempotence.
+- `tests/faucet.rs`: 2 real-devnet + real-binary e2e tests — first `/fund` 200
+  with mempool admission, second 429 `rate_limited`, `/status` 200 with chain 3;
+  `fund-agent --count 3` → 3 JSONL records with agent keystores.
+- Verified locally with `cargo check --features faucet`,
+  `cargo test --features faucet --test faucet`,
+  `cargo test --features faucet --lib faucet`, clippy and rustfmt.
+- Full `cargo test --workspace` was started but not completed locally: it
+  triggered another cold `librocksdb-sys` C++ rebuild on this host (build lock
+  + ~30 min cycle, AGENTS.md disk/timing budget); it was stopped in favour of
+  the targeted final-code suites above. CI runs are not locally verified.

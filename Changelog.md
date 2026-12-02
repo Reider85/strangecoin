@@ -7,7 +7,7 @@ claimed; Stage 4 core DoD and AI-P05 are still open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-11-27
 **Prompts**: `AI-P01`..`AI-P04`, `UI-P01`..`UI-P05`, `S4-core-P01`,
-`S4-core-P02`, `S4-core-P03`, `S4-core-P04`, `S4-core-P05` (`analytics/prompt-stage3.md`
+`S4-core-P02`, `S4-core-P03`, `S4-core-P04`, `S4-core-P05`, `S4-core-P06` (`analytics/prompt-stage3.md`
 §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -65,6 +65,13 @@ confirmed by commits).
   all gaps are marked in responses, not fabricated. OpenAPI contract
   `docs/spec/explorer_api.yaml`, FBPs in `explorer_api.md`, runbook in
   `tools/explorer/backend/`.
+- **Testnet faucet** (S4-core-P06): standalone `faucet` service (`src/faucet/`
+  + `tools/faucet/`) with a dedicated HD hot wallet, `POST /fund` /
+  `GET /status` on loopback, UTC-day 1 request/IP + 1 request/address quotas
+  in a persistent RocksDB store, server-side captcha with an honest dev flag,
+  a balance-floor alert, and `faucet fund-agent --count N` (JSONL agent
+  keystores for AI-P05). Testnet/regtest only — mainnet config fails closed.
+  Contract and FBPs: `docs/spec/faucet.md`.
 - **Professional UI** (UI-P01..UI-P05): `crates/strangecoin-ui/` — design
   tokens/themes, 14 components, i18n (en/ru/zh, 254 keys), deterministic WCAG
   AA gate, and 5 screens (Wallet, Dashboard, Tx Detail, Agent Activity,
@@ -87,9 +94,10 @@ confirmed by commits).
 
 - **AI-P05**: Rust/TS/Python agent SDK, agent devnet/faucet, 3-agent e2e
   (HD wallet keys and pins are provided by S4-core-P02; AI-P05 builds on them).
-- **Stage 4 core**: faucet, indexer (S4-core-P07), metrics
+- **Stage 4 core**: indexer (S4-core-P07) and metrics remain open
   (`eth_*` JSON-RPC by S4-core-P01, HD wallet by S4-core-P02, SDK by
-  S4-core-P03, local devnet by S4-core-P04, explorer by S4-core-P05).
+  S4-core-P03, local devnet by S4-core-P04, explorer by S4-core-P05,
+  faucet by S4-core-P06).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
   Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
   session registries remain explicitly unavailable in the UI.
