@@ -140,7 +140,7 @@ Strangecoin — Rust cryptocurrency (**v3.0.0**, edition 2021): PoW blockchain �
 | `futures-core` | `=0.3.34` (резолв lock) | ADR-0029 | AI-P02 | Stream-адаптер SSE-ответа (вручную impl поверх tokio mpsc — без tokio-stream) |
 | `tower` (dev) | `=0.5.3` (резолв 2026-11-18) | ADR-0029 | AI-P02 | In-process HTTP tests (`ServiceExt::oneshot`) — без сокетов/reqwest |
 | `http-body-util` (dev) | `=0.1.5` (резолв lock) | ADR-0029 | AI-P02 | Покадровое чтение SSE-стрима в тестах |
-| `snow` (mcp) | **не listed напрямую** — наследуется `=0.10.0` через `strangecoin-net` | ADR-0029 | AI-P02 | Noise-XX идёт через net-API (отклонение: literal deps-лист ADR фиксирует в amendment 1) |
+| `snow` (mcp) | **не listed напрямую** — наследуется `=0.10.2` через `strangecoin-net` | ADR-0029 | AI-P02 | Noise-XX идёт через net-API (отклонение: literal deps-лист ADR фиксирует в amendment 1) |
 | `eframe` / `egui` | `=0.30.0` (eframe — фактический `=` в root Cargo.toml с `[UI-P02-A]`; egui транзитивен через eframe, лок в `Cargo.lock`; ранее `=0.22.0` — см. ADR-0031 Amendment A) | ADR-0031 (Amendment A) | UI-P01, CI4 Промпт 6 (`[UI-P02-A..C]`) | Render backend professional UI (`crates/strangecoin-ui/`); upgrade требует ADR-0031 amendment |
 | `fluent` | `=0.16.1` (резолв 2026-11-26; `fluent-bundle`/`fluent-langneg` удалены из deps — неиспользуемые) | ADR-0031 (Amendment B) | UI-P02 | i18n локали en/ru/zh (`crates/strangecoin-ui/locales/`, 254 ключа каждая после UI-P05) |
 | `unic-langid` | `=0.9.6` (резолв lock) | ADR-0031 (Amendment B) | UI-P02 | BCP-47 locale id для fluent (детерминированный парс `en`/`ru`/`zh`) |
@@ -149,7 +149,7 @@ Strangecoin — Rust cryptocurrency (**v3.0.0**, edition 2021): PoW blockchain �
 | `axe-core` (vendored) | `4.9.1`, SHA-256 `182a40dc5d8207e626c09861ad65027d45e85e3a56d01045d068e2e88ee432ea` — opt-in `a11y-axe`, не hard gate | ADR-0031 (Amendment B) | UI-P02 | Advisory-аудит (`STRANGECOIN_AXE_AUDIT=1`, node+jsdom); hard gate — чистый Rust в `accessibility.rs` |
 | `secp256k1` (в `strangecoin-net`) | caret **`0.29`** — та же линейка/политика, что root/core/crypto class 2 (без `=`: patch-бампы авто, minor/major — SCIP + Dependabot ignore) | ADR-0030 | AI-P03 | ACP agent-envelope подписи (optional dep фичи `acp`; пин-строка `secp256k1` Stage 3-таблицы покрывает линейку) |
 
-Ожидаемые дополнения (не закреплены до land промптов): `snow` (Stage 2 carry, уже закреплён `=0.10.0`).
+Ожидаемые дополнения (не закреплены до land промптов): `snow` (Stage 2 carry, уже закреплён `=0.10.2`).
 
 ## Stage 4 Dependency Map (extension track)
 
@@ -212,7 +212,7 @@ Strangecoin — Rust cryptocurrency (**v3.0.0**, edition 2021): PoW blockchain �
 
 | Crate | Pin | ADR | Промпт | Назначение |
 |-------|-----|-----|---------|------------|
-| `snow` | `=0.10.0` | ADR-0020 | S2-P07 | Noise Protocol Framework (XX handshake, ChaCha20-Poly1305 transport) |
+| `snow` | `=0.10.2` | ADR-0020 | S2-P07 | Noise Protocol Framework (XX handshake, ChaCha20-Poly1305 transport) |
 | `ed25519-dalek` | `=2.0` (резолвится в 2.0.0; lock унифицирован со `strangecoin-vm-wasm`, req `"2"`) | ADR-0020 | S2-P09 | Ed25519 internal P2P identity (node_id auth) |
 | `hkdf` | `=0.12.1` | ADR-0020 | S2-P09 | HKDF-SHA256 для детерминированного вывода Noise ephemeral keys (чек-лист #3) |
 | `sha2` | `=0.10.9` | ADR-0020 | S2-P09 | Sha256 для `hkdf` (на handshake key-derivation path) |
@@ -729,6 +729,8 @@ src/                  # node monolith (orchestrator)
 - **Shim `src/network/mod.rs`**: формула из спеки промпта `pub use strangecoin_net::{mod::*, …}` невалидна (`mod` — keyword); рабочая форма `pub use strangecoin_net::{protocol, rate_limiter, sync, sync_engine}` + item-re-export `RateLimiter`/`MessageClass`. `src/network/` больше не содержит файлов кроме `mod.rs`
 - **`Arc::clone(&x)` не коэрсится в `Arc<dyn Trait>`** (вложенная coercion через `&Arc<T>` не проходит): в позиции аргумента передавайте `x.clone()` — unsized coercion применяется к owned value (см. `sync_engine::spawn` в `src/lib.rs`)
 - **BF-S3-P01 — `secp256k1` feature `rand-std`**: root-деп включает `rand-std` (не bare `rand`): после вывода `rusty-leveldb` из default-графа больше никто не подтягивает `rand/std` (getrandom), и `secp256k1::rand::rngs::OsRng` в `src/wallet.rs` / `test_support` перестаёт компилироваться (`no OsRng in rngs`). Feature-изменение, не смена версии — pin `0.29` и pin-политика не затрагиваются
+- **wasmi tail-call dispatch vs ASAN (fuzz)**: на x86_64 release wasmi `=2.0.0` `build.rs` выбирает tail-call backend, который держится на LLVM sibling-call optimization; libFuzzer `AddressSanitizer` эту оптимизацию отключает, и каждый opcode становится реальным рекурсивным вызовом → `stack-overflow` на длинных/бесконечных циклах (`gas_metering`, `differential_wasmi_vs_wasmtime`). Лечение: в `fuzz/Cargo.toml` у `wasmi` включён `features = ["portable-dispatch"]` (итеративный backend, только fuzz-сборка)
+- **Miri ограничения**: `cargo miri test` не исполняет FFI/JIT. Nightly гоняет консервативный Miri-safe subset (`vm-wasm --test basic_execution --test contract_storage` + `storage --lib`); не включать `tests/differential.rs` (wasmtime JIT), `tests/gas_metering.rs` (50 ms wall-clock assert + 9-значный цикл), `host_functions`/`precompiles`/`reentrancy_and_limits` (secp256k1/bls FFI) и storage integration-тесты (RocksDB FFI + `std::process`)
 
 ---
 

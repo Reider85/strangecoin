@@ -60,6 +60,19 @@ ignore = [
     # real fix is an ed25519-dalek -> 3.x crypto migration (SCIP-gated per the
     # Stage 2/3 pin policy) — deferred, not silently dropped.
     "RUSTSEC-2026-0620", # curve25519-dalek — AVX-512 only, stable builds unaffected; SCIP-gated fix
+    # [NIGHTLY-AUDIT-2026-12-02] crypto-bigint 0.5.5 — constant-time timing
+    # variability (RUSTSEC-2026-0387). Patched only in >=0.7.6, but the
+    # strangecoin-wallet HD path pins bip32 0.5.3 -> k256 0.13.4 ->
+    # elliptic-curve 0.13.8, which requires crypto-bigint ^0.5. The affected
+    # code runs only during local BIP-32/44 key derivation (no attacker-chosen
+    # secrets over the network), and the real fix is the SCIP-gated
+    # k256/elliptic-curve migration — deferred, not silently dropped.
+    "RUSTSEC-2026-0387", # crypto-bigint — local HD derivation only; SCIP-gated k256 migration
+    # [NIGHTLY-AUDIT-2026-12-02] chrono 0.4.45 — unmaintained, all versions
+    # (RUSTSEC-2026-0543). Used only by strangecoin-api for session/RPC
+    # timestamps (not consensus); no patched release exists. Removal
+    # obligation = separate chrono -> time/plain-timestamp migration prompt.
+    "RUSTSEC-2026-0543", # chrono — unmaintained; RPC timestamps only, migration tracked
 ]
 
 [licenses]

@@ -334,6 +334,11 @@ jobs:
         # is affected (nightly + avx512ifma/avx512vl runtime); release/CI
         # builds compile on stable and never select it. Patched >=5.1.0 needs
         # an ed25519-dalek -> 3.x migration (SCIP-gated) — deferred.
+        # [NIGHTLY-AUDIT-2026-12-02] crypto-bigint 0387 (local BIP-32/44 HD
+        # derivation only; fix needs SCIP-gated k256/elliptic-curve migration)
+        # and chrono 0543 (unmaintained; strangecoin-api timestamps only).
+        # Both mirror deny.toml. RUSTSEC-2026-0626 (snow) is fixed for real by
+        # the 0.10.0 -> 0.10.2 pin bump in this commit, not ignored.
         shell: bash
         run: >
           cargo audit
@@ -350,6 +355,8 @@ jobs:
           --ignore RUSTSEC-2026-0398
           --ignore RUSTSEC-2026-0403
           --ignore RUSTSEC-2026-0620
+          --ignore RUSTSEC-2026-0387
+          --ignore RUSTSEC-2026-0543
 
       # `security-events: write` comes from the workflow-level permissions;
       # hashFiles guard skips the step when no report was produced, and
@@ -368,9 +375,12 @@ jobs:
     runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON('["ubuntu-latest"]') }}
     # Spec: mutation score is a signal, not a blocker.
     continue-on-error: true
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        with:
+          # [GITHUB-NIGHTLY-2026-12-02] `--in-diff` needs HEAD^ in history.
+          fetch-depth: 2
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -385,15 +395,28 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Spec: --in-place, 50-minute cap (step-level timeout), job-level
-      # continue-on-error above. [GITHUB-P08] `-j 4` dropped: `--in-place`
-      # conflicts with `--jobs` (clap conflicts_with, exit 2) on every
-      # cargo-mutants >= 24.1.2 — the command died at arg parsing in 0 s and
-      # the mutants never ran (header deviation 10d). `--in-place` is kept:
-      # parallel tree copies do not fit the 14 GB runner disk.
+      # [GITHUB-NIGHTLY-2026-12-02] The workspace has ~7,383 mutants; a full
+      # `--workspace` run needs several hours (baseline build alone ~12 min and
+      # each root mutant re-runs the full suite), so the old 50-min cap could
+      # never finish. Test only mutants overlapping the last commit's Rust diff
+      # (cargo-mutants' documented CI pattern). Non-code commits produce an
+      # empty diff, which exits cleanly with no mutants.
+      # [GITHUB-P08] `-j 4` stays dropped: `--in-place` conflicts with
+      # `--jobs` (clap conflicts_with) on cargo-mutants >= 24.1.2; `--in-place`
+      # is kept because parallel tree copies do not fit the runner disk.
+      - name: Compute mutation diff (last commit)
+        shell: bash
+        run: git diff HEAD^ HEAD -- '*.rs' > /tmp/mutants.diff
+
       - name: Run cargo mutants
-        timeout-minutes: 50
-        run: cargo mutants --workspace --in-place
+        timeout-minutes: 75
+        shell: bash
+        run: |
+          if [ -s /tmp/mutants.diff ]; then
+            cargo mutants --workspace --in-place --in-diff /tmp/mutants.diff
+          else
+            echo "No Rust changes in the last commit; nothing to mutate."
+          fi
 
       # Deviation 4: actual cargo-mutants output directory is `mutants.out/`.
       - name: Upload mutants report
@@ -410,11 +433,16 @@ jobs:
     # [GITHUB-P06] hybrid runner (see header).
     runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON('["ubuntu-latest"]') }}
     # Spec marks miri "(опционально)" — included per user decision.
-    # Known limitation (documented, user-approved): strangecoin-storage
-    # tests go through the rocksdb FFI, which Miri cannot execute — the job
-    # is a signal-only run and never blocks the Nightly badge.
+    # Miri cannot execute foreign calls or JIT, so the run is restricted to the
+    # Miri-safe subset that exercises the core executor + pure storage code
+    # (schema/pruning/snapshot) and is known to pass:
+    #   - strangecoin-vm-wasm basic_execution/contract_storage (wasmi only);
+    #   - strangecoin-storage --lib (MemoryEngine/pure functions, no RocksDB);
+    #   - strangecoin-storage integration tests (crash_recovery/rocks_engine/
+    #     write_batch_bench) hit the RocksDB FFI and std::process — excluded.
+    # It is still signal-only and never blocks the Nightly badge.
     continue-on-error: true
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       MIRIFLAGS: -Zmiri-disable-isolation
     steps:
@@ -429,12 +457,19 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # [GITHUB-P06] dropped the literal `+nightly` override: the dtolnay
-      # step above already pins the exact toolchain (gnu-flavor locally),
-      # and `+nightly` would resolve the msvc-flavor nightly on Windows.
-      - name: "cargo miri test (spec-literal: vm-wasm + storage)"
+      # [GITHUB-NIGHTLY-2026-12-02] Curated Miri targets (see header): the full
+      # `-p ... -p ...` run fails on tests Miri fundamentally cannot run —
+      # tests/differential.rs (wasmtime JIT), tests/gas_metering.rs (50 ms
+      # wall-clock assertion + multi-million-iteration loop), host_functions/
+      # precompiles/reentrancy_and_limits (secp256k1/bls FFI), and the storage
+      # integration tests (RocksDB FFI + process spawn).
+      # [GITHUB-P06] no literal `+nightly`: the dtolnay step already pins the
+      # exact toolchain (gnu-flavor locally).
+      - name: "cargo miri test (Miri-safe subset)"
         shell: bash
-        run: cargo miri test -p strangecoin-vm-wasm -p strangecoin-storage
+        run: |
+          cargo miri test -p strangecoin-vm-wasm --test basic_execution --test contract_storage
+          cargo miri test -p strangecoin-storage --lib
 
       # [GITHUB-P06] the dtolnay step runs `rustup default <toolchain>` —
       # after this job the local machine's default would point at nightly.

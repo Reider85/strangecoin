@@ -52,6 +52,13 @@ features = ["sync"]
 # outcome classes and return values are compared, never gas units.
 [dependencies.wasmi]
 version = "=2.0.0"
+# [GITHUB-NIGHTLY-2026-12-02] Force wasmi's iterative ("portable") dispatch
+# backend in the fuzz build. On x86_64 release wasmi's build.rs selects the
+# tail-call backend, which relies on LLVM sibling-call optimization; libFuzzer's
+# AddressSanitizer disables that optimization, so every opcode becomes a real
+# recursive call and long/infinite loops overflow the native stack. This feature
+# is fuzz-only (the main workspace keeps the production backend).
+features = ["portable-dispatch"]
 
 [dependencies.wasmtime]
 version = "=49.0.3"
