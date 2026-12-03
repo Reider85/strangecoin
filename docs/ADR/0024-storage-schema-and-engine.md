@@ -35,6 +35,23 @@ core had no binary account codec). That deviation is now closed:
   are rejected with an actionable "regenerate snapshot" error (transport
   artifacts get no back-compat).
 
+**Amendment B (2026-12-03, S4-core-P07) — Indexer storage: separate database.**
+The Stage 4 indexer keeps normalized blocks/txs/contract-events/agent-activity
+in its **own RocksDB** at `[indexer] path` (default `./data/indexer`), opened
+through the same pinned `RocksDbEngine` as the node database. It reuses the
+seven ADR-0024 column families but namespaces its records with indexer-local
+key tags (`IndexPrefix` in `crates/strangecoin-indexer/src/schema.rs`);
+**`SCHEMA_VERSION` of the node database stays 2** and `Cf::ALL` is unchanged —
+adding CFs to shared `strangecoin-storage` would force a version bump and a
+synchronized upgrade of every node for data that is derived, not consensus.
+The indexer persists its own `(height, hash)` cursor in its `meta` CF and
+rebuilds from the chain on first run (EventBus has no replay). Reorg rollback
+uses the S3-P09 Phase A (delete superseded index keys) → Phase B (put new
+tail) ordering inside one atomic batch; idempotent reindex is required by
+construction. All index keys use fixed-width BE integers so lexicographic
+order equals height order (V-21). GraphQL/TOML subgraph mapping are API-layer
+concerns, not part of the storage schema.
+
 ## Context
 
 ADR-0008 (Accepted) decided *that* Strangecoin migrates from `rusty-leveldb`

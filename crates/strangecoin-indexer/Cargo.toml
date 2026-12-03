@@ -1,0 +1,31 @@
+[package]
+name = "strangecoin-indexer"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+# S4-core-P07 (ADR-0024 Amendment B): derived-data index. Runtime-facing
+# serialization/transport deps are exact-pinned per Stage 4 pin policy.
+[dependencies]
+strangecoin-core = { path = "../strangecoin-core" }
+strangecoin-storage = { path = "../strangecoin-storage" }
+strangecoin-api = { path = "../strangecoin-api" }
+async-graphql = { version = "=7.0.17", default-features = false }
+async-graphql-axum = "=7.0.17"
+axum = { version = "=0.8.9", features = ["json", "ws"] }
+tokio = { version = "=1.50.0", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+toml = "=1.1.8"
+thiserror = "=2.0.21"
+tracing = "=0.1.41"
+hex = "=0.4.3"
+blake3 = "=1.8.7"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lib]
+name = "strangecoin_indexer"
+path = "src/lib.rs"

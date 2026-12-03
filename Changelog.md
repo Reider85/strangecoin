@@ -27,10 +27,11 @@ confirmed by commits).
   receipts/logs, historical calls typed as unsupported, no node-side signing.
 - **Agent JSON-RPC surface** (AI-P04): `crates/strangecoin-api/` with 12
   `agent_*` methods, session/challenge auth and permission matrix. Honesty
-  note: `agent_getActivity` and several other methods currently return
-  hard-coded data and are not yet wired into the node — the UI-P05 adapter
-  therefore derives activity from local chain state and marks indexer-backed
-  rows as stubs.
+  note: several methods still return hard-coded data and are not yet wired
+  into the node — the UI-P05 adapter therefore derives activity from local
+  chain state and marks indexer-backed rows as stubs. `agent_getActivity` is
+  no longer hardcoded: S4-core-P07 replaced its fixture with a typed
+  `ActivityIndex` data source (typed error when no indexer is wired).
 - **HD wallet** (S4-core-P02): `crates/strangecoin-wallet/` — BIP-39 mnemonics
   (12/24 words, English + vendored Trezor Russian wordlist), BIP-44
   `m/44'/1234'/...` derivation with xpub watch-only support, AES-GCM/PBKDF2
@@ -72,6 +73,16 @@ confirmed by commits).
   a balance-floor alert, and `faucet fund-agent --count N` (JSONL agent
   keystores for AI-P05). Testnet/regtest only — mainnet config fails closed.
   Contract and FBPs: `docs/spec/faucet.md`.
+- **Indexer + GraphQL** (S4-core-P07): `crates/strangecoin-indexer/` indexes
+  blocks, txs, contract events and **real agent activity** (ACP messages via
+  a new net observer, one-signature batches, faucet fundings) in a separate
+  RocksDB (ADR-0024 Amendment B — node `SCHEMA_VERSION` untouched). Ingestion
+  is EventBus-driven with idempotent reindex and S3-P09 Phase A/B reorg
+  rollback; opt-in `[indexer]` GraphQL listener (default 8550) exposes queries
+  and WS subscriptions via pinned `async-graphql =7.0.17`. `agent_getActivity`
+  now reads the index through `ActivityIndex` and fails closed with a typed
+  error when no indexer is available — the hardcoded AI-P04 fixture is gone.
+  Declarative TOML subgraph mapping; deviations in `docs/spec/indexer.md` §8.
 - **Professional UI** (UI-P01..UI-P05): `crates/strangecoin-ui/` — design
   tokens/themes, 14 components, i18n (en/ru/zh, 254 keys), deterministic WCAG
   AA gate, and 5 screens (Wallet, Dashboard, Tx Detail, Agent Activity,

@@ -227,8 +227,18 @@ pub struct AgentApiServer {
 }
 
 impl AgentApiServer {
-    /// Create a new agent API server
+    /// Create a new agent API server without an indexer source.
+    /// `agent_getActivity` then returns a typed "indexer unavailable" error.
     pub async fn new(config: ServerConfig) -> AgentResult<Self> {
+        Self::new_with_activity(config, Arc::new(crate::activity::UnavailableIndex)).await
+    }
+
+    /// Create a new agent API server backed by a live activity index
+    /// (S4-core-P07). Wiring into the node follows in AI-P06.
+    pub async fn new_with_activity(
+        config: ServerConfig,
+        activity: Arc<dyn crate::activity::ActivityIndex>,
+    ) -> AgentResult<Self> {
         // Initialize session store
         let session_store = Arc::new(crate::session::InMemorySessionStore::new());
 
@@ -246,7 +256,7 @@ impl AgentApiServer {
         // Initialize method registry
         let mut methods = MethodRegistry::new();
         methods
-            .register_all_methods(&session_manager, &auth)
+            .register_all_methods_with_activity(&session_manager, &auth, activity)
             .await?;
         let methods = Arc::new(methods);
 

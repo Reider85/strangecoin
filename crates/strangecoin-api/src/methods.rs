@@ -31,11 +31,28 @@ impl MethodRegistry {
         }
     }
 
-    /// Register all agent methods
+    /// Register all agent methods with no indexer source. `agent_getActivity`
+    /// then fails closed with a typed error (AI-P04 fixture removed).
     pub async fn register_all_methods(
         &mut self,
         session_manager: &Arc<crate::session::AgentSessionManager>,
+        auth: &Arc<crate::auth::AuthMiddleware>,
+    ) -> AgentResult<()> {
+        self.register_all_methods_with_activity(
+            session_manager,
+            auth,
+            Arc::new(crate::activity::UnavailableIndex),
+        )
+        .await
+    }
+
+    /// Register all agent methods against a live activity data source
+    /// (S4-core-P07). The indexer crate supplies the `ActivityIndex` impl.
+    pub async fn register_all_methods_with_activity(
+        &mut self,
+        session_manager: &Arc<crate::session::AgentSessionManager>,
         _auth: &Arc<crate::auth::AuthMiddleware>,
+        activity: Arc<dyn crate::activity::ActivityIndex>,
     ) -> AgentResult<()> {
         // Register core session methods
         self.register_method(
@@ -68,7 +85,7 @@ impl MethodRegistry {
         // Register agent management methods
         self.register_method(
             "agent_getActivity",
-            Box::new(GetActivityMethod::new(session_manager.clone())),
+            Box::new(GetActivityMethod::new(session_manager.clone(), activity)),
         );
         self.register_method(
             "agent_getBalance",
@@ -420,49 +437,48 @@ impl AgentMethod for GetBatchReceiptsMethod {
 /// Agent management methods
 struct GetActivityMethod {
     session_manager: Arc<crate::session::AgentSessionManager>,
+    index: Arc<dyn crate::activity::ActivityIndex>,
 }
 
 impl GetActivityMethod {
-    fn new(session_manager: Arc<crate::session::AgentSessionManager>) -> Self {
-        GetActivityMethod { session_manager }
+    fn new(
+        session_manager: Arc<crate::session::AgentSessionManager>,
+        index: Arc<dyn crate::activity::ActivityIndex>,
+    ) -> Self {
+        GetActivityMethod {
+            session_manager,
+            index,
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl AgentMethod for GetActivityMethod {
     async fn execute(&self, _session: &AgentSession, params: Option<Value>) -> AgentResult<Value> {
-        let params = params.unwrap_or(Value::Null);
-
-        let _req: ActivityRequest = serde_json::from_value(params).unwrap_or_default();
-
-        // In a real implementation, this would query the blockchain for agent activity
-        // For now, return mock activity data
-        let activities = vec![
-            serde_json::json!({
-                "id": "act_001",
-                "timestamp": "2024-01-01T00:00:00Z",
-                "type": "transaction",
-                "details": {
-                    "txid": "0x1234567890abcdef",
-                    "amount": "1000000",
-                    "currency": "STR"
-                }
-            }),
-            serde_json::json!({
-                "id": "act_002",
-                "timestamp": "2024-01-01T00:05:00Z",
-                "type": "batch",
-                "details": {
-                    "batch_id": "batch_001",
-                    "transaction_count": 5,
-                    "total_amount": "5000000"
-                }
-            }),
-        ];
-
+        let req: ActivityRequest = serde_json::from_value(params.unwrap_or(Value::Null))
+            .map_err(|err| AgentError::InvalidParameters(err.to_string()))?;
+        // S4-core-P07: read the real index, never a fixture. `offset` is
+        // height-based pagination (determinism #23); `start_time`/`end_time`
+        // are intentionally ignored — the index has no wall-clock fields.
+        let query = crate::activity::ActivityQuery {
+            agent_id: req.agent_id,
+            counterparty: req.counterparty,
+            from_height: req.from_height,
+            to_height: req.to_height,
+            limit: req.limit.unwrap_or(50).clamp(1, 100),
+        };
+        let rows = self
+            .index
+            .activities(&query)
+            .map_err(AgentError::BlockchainOperation)?;
+        let activities: Vec<Value> = rows
+            .iter()
+            .map(|row| serde_json::to_value(row).unwrap_or(Value::Null))
+            .collect();
+        let total_count = activities.len();
         Ok(serde_json::json!({
             "activities": activities,
-            "total_count": activities.len(),
+            "total_count": total_count,
             "has_more": false
         }))
     }
@@ -648,6 +664,10 @@ struct ActivityRequest {
     offset: Option<usize>,
     start_time: Option<String>,
     end_time: Option<String>,
+    agent_id: Option<String>,
+    counterparty: Option<String>,
+    from_height: Option<u64>,
+    to_height: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Default)]

@@ -190,6 +190,7 @@ fn address(seed: [u8; 32]) -> String {
 
 /// A minimal module whose `main` always traps (the atomicity test's
 /// failing entry target).
+#[allow(dead_code)]
 fn trap_wat() -> &'static str {
     r#"(module
   (memory (export "memory") 1)
@@ -293,6 +294,7 @@ fn sample_entries() -> Vec<BatchEntry> {
 
 /// Executor with the trap target registered (mirrors how the chain seeds
 /// `WasmiExecutor` from the facade's code registry).
+#[allow(dead_code)]
 fn executor_with_trap_target() -> WasmiExecutor {
     let mut executor = WasmiExecutor::new();
     executor.insert_code(TRAP_TARGET, trap_wat().as_bytes().to_vec());

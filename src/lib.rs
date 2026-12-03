@@ -27,6 +27,8 @@ pub mod faucet;
 pub mod governance;
 #[cfg(feature = "gui")]
 pub mod gui;
+#[cfg(all(feature = "indexer", feature = "net"))]
+pub mod indexer_bridge;
 
 #[cfg(feature = "gui")]
 pub use gui::run_strangler_gui;
@@ -326,7 +328,8 @@ impl Node {
         // CF (restart survival, invariant #25); settlement is the Noop
         // adapter until AI-P04 session signing lands (ADR amendment — the
         // operator wallet key must never sign agent actions, #26).
-        let acp = Arc::new(strangecoin_net::AcpHandler::new(
+        #[allow(unused_mut)] // mutated only when the `indexer` feature attaches the ACP sink
+        let mut acp_builder = strangecoin_net::AcpHandler::new(
             // Plain `clone()` for the unsized coercion at the argument
             // position (the `Arc::clone(&x)` pitfall, AGENTS.md).
             blockchain.clone(),
@@ -339,7 +342,17 @@ impl Node {
                 network_id: self.network_id,
                 escrow_contract: self.acp_escrow_contract.clone(),
             },
-        ));
+        );
+        // S4-core-P07: export accepted ACP activity to the indexer via the
+        // shared EventBus. The sink is a non-blocking publish; no validation
+        // semantics change (AI-P03 pipeline stays intact).
+        #[cfg(all(feature = "indexer", feature = "net"))]
+        {
+            acp_builder = acp_builder.with_activity_sink(Arc::new(
+                crate::indexer_bridge::EventBusAcpSink::new(Arc::clone(&self.event_bus)),
+            ));
+        }
+        let acp = Arc::new(acp_builder);
         // Both async blocks are `move`: hand each its own handle so `acp`
         // itself is never captured (and never moved out from under the
         // other spawn).
@@ -1224,6 +1237,8 @@ pub async fn run_async() {
             rpc: Default::default(),
             // S4-core-P05: `[explorer]` absent in the migrated config → off.
             explorer: Default::default(),
+            // S4-core-P07: `[indexer]` absent in the migrated config → off.
+            indexer: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
             allow_grant_blocks: false,
@@ -1429,6 +1444,62 @@ pub async fn run_async() {
                 http_port = config.explorer.http_port,
                 "explorer REST listener enabled (opt-in)"
             );
+        }
+    }
+
+    // S4-core-P07 (indexer): opt-in derived-data index + GraphQL listener.
+    // Separate database (ADR-0024 Amendment B), EventBus-driven ingestion,
+    // bootstrap from the canonical chain — no wall-clock trigger anywhere.
+    #[cfg(all(feature = "indexer", feature = "net"))]
+    if config.indexer.enabled {
+        match crate::indexer_bridge::open_indexer_store(&config.indexer.path) {
+            Ok(store) => {
+                let options = strangecoin_indexer::IndexerOptions {
+                    batch_executor: config.indexer.batch_executor.clone(),
+                    faucet_addresses: config.indexer.faucet_addresses.clone(),
+                    max_page: config.indexer.max_page,
+                };
+                let events = crate::indexer_bridge::spawn_event_bridge(
+                    Arc::clone(&node.event_bus),
+                    Arc::clone(&shutdown),
+                );
+                let service = crate::indexer_bridge::indexer_service(
+                    Arc::clone(&store),
+                    Arc::clone(&node.blockchain),
+                    events,
+                    options.clone(),
+                    Arc::clone(&shutdown),
+                );
+                if let Err(err) = service.bootstrap() {
+                    error!(target: "indexer", %err, "indexer bootstrap failed; live events still apply");
+                }
+                let schema_data = strangecoin_indexer::IndexerSchemaData {
+                    store,
+                    events: service.broadcast_sender(),
+                    max_page: options.max_page,
+                };
+                let schema = strangecoin_indexer::graphql::schema(schema_data);
+                tokio::spawn(async move { service.run().await });
+                let shutdown_graphql = Arc::clone(&shutdown);
+                let graphql_addr =
+                    std::net::SocketAddr::from(([127, 0, 0, 1], config.indexer.http_port));
+                tokio::spawn(async move {
+                    if let Err(err) =
+                        strangecoin_indexer::graphql::serve(schema, graphql_addr, shutdown_graphql)
+                            .await
+                    {
+                        error!(target: "indexer", %err, "GraphQL listener exited");
+                    }
+                });
+                info!(
+                    target: "indexer",
+                    http_port = config.indexer.http_port,
+                    "indexer + GraphQL listener enabled (opt-in)"
+                );
+            }
+            Err(err) => {
+                error!(target: "indexer", %err, "indexer database not opened; listener not started");
+            }
         }
     }
 

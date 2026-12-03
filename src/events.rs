@@ -11,14 +11,41 @@ pub const REASON_REPLACED: &str = "Replaced";
 
 #[derive(Clone, Debug)]
 pub enum NodeEvent {
-    BlockApplied { height: u64, hash: String },
-    BlockReorged { old_tip: String, new_tip: String },
-    TxAccepted { txid: String },
-    TxRejected { txid: String, reason: String },
+    BlockApplied {
+        height: u64,
+        hash: String,
+    },
+    BlockReorged {
+        old_tip: String,
+        new_tip: String,
+    },
+    TxAccepted {
+        txid: String,
+    },
+    TxRejected {
+        txid: String,
+        reason: String,
+    },
     MiningStarted,
     MiningFinished,
-    PeerScoreChanged { peer: String, score: i64 },
-    StatePersisted { height: u64 },
+    PeerScoreChanged {
+        peer: String,
+        score: i64,
+    },
+    StatePersisted {
+        height: u64,
+    },
+    /// S4-core-P07: accepted ACP message exported by the net observer to the
+    /// indexer. All fields are chain/message-derived — no wall clock.
+    #[cfg(feature = "indexer")]
+    AcpActivity {
+        kind: String,
+        sender: String,
+        counterparty: String,
+        nonce: u64,
+        escrow_txid: Option<String>,
+        height: u64,
+    },
 }
 
 pub struct EventBus {

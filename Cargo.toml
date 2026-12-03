@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/strangecoin-core", "crates/strangecoin-vm-wasm", "crates/strangecoin-net", "crates/strangecoin-storage", "crates/strangecoin-mcp", "crates/strangecoin-api", "crates/strangecoin-ui", "crates/strangecoin-wallet", "crates/strangecoin-sdk", "crates/strangecoin-cli"]
+members = [".", "crates/strangecoin-core", "crates/strangecoin-vm-wasm", "crates/strangecoin-net", "crates/strangecoin-storage", "crates/strangecoin-mcp", "crates/strangecoin-api", "crates/strangecoin-indexer", "crates/strangecoin-ui", "crates/strangecoin-wallet", "crates/strangecoin-sdk", "crates/strangecoin-cli"]
 resolver = "2"
 
 [package]
@@ -29,6 +29,10 @@ strangecoin-ui = { path = "crates/strangecoin-ui", version = "0.1.0", optional =
 # S4-core-P01: JSON-RPC 2.0 server (eth_* + sc_*, HTTP+WS) over the node
 # facade. Default-on so the node can serve RPC in the headless mode.
 strangecoin-api = { path = "crates/strangecoin-api", version = "0.1.0", optional = true }
+# S4-core-P07 (ADR-0024 Amendment B): derived-data indexer + GraphQL API.
+# Opt-in: binding a second listener and opening a second database must be an
+# explicit operator decision, like `[explorer]` / `[rpc]`.
+strangecoin-indexer = { path = "crates/strangecoin-indexer", version = "0.1.0", optional = true }
 # S4-core-P02: HD wallet layer (BIP-39/44 + SLIP-44 draft coin_type 1234').
 strangecoin-wallet = { path = "crates/strangecoin-wallet", version = "0.1.0" }
 ctrlc = "3.4"
@@ -111,6 +115,9 @@ rpc = ["dep:strangecoin-api"]
 # S4-core-P05: read-only explorer REST surface. Opt-in (not in `default`):
 # it needs the `rpc` backend seam and binds a second loopback listener.
 explorer = ["rpc", "strangecoin-api/explorer"]
+# S4-core-P07: indexer (separate RocksDB + opt-in GraphQL listener). Opt-in:
+# `rpc` is required for the shared API-layer record types.
+indexer = ["dep:strangecoin-indexer", "rpc"]
 # S4-core-P02: feature-gated Ledger transport (HID); default-off.
 ledger = ["strangecoin-wallet/ledger"]
 # S4-core-P06: testnet faucet ops service (library + `faucet` binary). The

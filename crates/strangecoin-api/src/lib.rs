@@ -34,6 +34,7 @@
 //! pure translation layer over [`backend::ChainBackend`], HTTP + WebSocket
 //! transports, deterministic token-bucket limits and typed honest errors.
 
+pub mod activity;
 pub mod auth;
 pub mod backend;
 pub mod context;
@@ -55,6 +56,7 @@ pub use axum;
 /// `eth_sendRawTransaction` (fail-closed before any allocation/VM work).
 pub const MAX_RAW_TX_BYTES: usize = 64 * 1024;
 
+pub use activity::{ActivityIndex, ActivityQuery, ActivityRecord, UnavailableIndex};
 pub use auth::{AgentAuth, SessionToken};
 pub use backend::{
     AgentBackend, ChainBackend, ChainEvent, ConfirmedTx, MockBackend, MockChainBackend, SimOutcome,

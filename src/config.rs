@@ -233,6 +233,56 @@ impl ExplorerConfig {
     }
 }
 
+/// `[indexer]` table of `config.toml` (S4-core-P07, ADR-0024 Amendment B).
+/// Opt-in and loopback-only: the indexer opens a second RocksDB and binds a
+/// GraphQL listener; neither is safe to start implicitly.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndexerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// GraphQL HTTP/WS port (default 8550; distinct from RPC 8545/8546 and
+    /// explorer 8547).
+    #[serde(default = "default_indexer_http_port")]
+    pub http_port: u16,
+    /// Separate RocksDB path — never the node's `storage.path`.
+    #[serde(default = "default_indexer_path")]
+    pub path: PathBuf,
+    /// Maximum GraphQL page size (1..=1000).
+    #[serde(default = "default_indexer_max_page")]
+    pub max_page: usize,
+    /// Deployed BatchExecutor address; empty disables batch recognition.
+    #[serde(default)]
+    pub batch_executor: String,
+    /// Hot-wallet addresses whose outgoing transfers are faucet fundings.
+    #[serde(default)]
+    pub faucet_addresses: Vec<String>,
+}
+
+fn default_indexer_http_port() -> u16 {
+    8550
+}
+
+fn default_indexer_path() -> PathBuf {
+    PathBuf::from("./data/indexer")
+}
+
+fn default_indexer_max_page() -> usize {
+    100
+}
+
+impl Default for IndexerConfig {
+    fn default() -> Self {
+        IndexerConfig {
+            enabled: false,
+            http_port: default_indexer_http_port(),
+            path: default_indexer_path(),
+            max_page: default_indexer_max_page(),
+            batch_executor: String::new(),
+            faucet_addresses: Vec::new(),
+        }
+    }
+}
+
 /// ACP (Agent Communication Protocol) operator surface — AI-P03, ADR-0030
 /// `[acp]` table.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -329,6 +379,10 @@ pub struct Config {
     /// (TOML `ValueAfterTable` rule above).
     #[serde(default)]
     pub explorer: ExplorerConfig,
+    /// Derived-data indexer + GraphQL surface (S4-core-P07). Table — stays
+    /// last (TOML `ValueAfterTable` rule above).
+    #[serde(default)]
+    pub indexer: IndexerConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -923,6 +977,26 @@ impl Config {
                 "explorer.scan_blocks must be non-zero".into(),
             ));
         }
+        // S4-core-P07: `[indexer]` sanity — fail before opening a second DB.
+        if self.indexer.http_port == 0
+            || self.indexer.http_port == self.rpc.http_port
+            || self.indexer.http_port == self.rpc.ws_port
+            || self.indexer.http_port == self.explorer.http_port
+        {
+            return Err(StrangecoinError::ConfigError(
+                "indexer.http_port must be non-zero and distinct from rpc/explorer ports".into(),
+            ));
+        }
+        if self.indexer.max_page == 0 || self.indexer.max_page > 1000 {
+            return Err(StrangecoinError::ConfigError(
+                "indexer.max_page must be in 1..=1000".into(),
+            ));
+        }
+        if self.indexer.path == self.storage.path {
+            return Err(StrangecoinError::ConfigError(
+                "indexer.path must differ from storage.path (separate database)".into(),
+            ));
+        }
         // AI-P03 (ADR-0030): a configured `[acp] escrow_contract` must be a
         // valid bech32 address on *this* network — a typo'd contract would
         // make every ACP escrow check fail the #24 `Type` comparison
@@ -1065,6 +1139,7 @@ impl Default for Config {
             ui: UiConfig::default(),
             rpc: RpcConfig::default(),
             explorer: ExplorerConfig::default(),
+            indexer: IndexerConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
             allow_grant_blocks: false,

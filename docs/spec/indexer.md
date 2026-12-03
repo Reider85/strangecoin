@@ -1,0 +1,154 @@
+# Strangecoin Indexer (derived-data index + GraphQL)
+
+**Status:** Implemented (2026-12-03, `[S4-core-P07]` — deviations in §8)
+**Implementation prompt:** `analytics/prompt-stage4.md` §S4-core-P07
+**Authoritative sources:** `analytics/ROADMAP.md` (Этап 4),
+`analytics/ARCHITECT.md` §19.1.1 (off-chain agent registration),
+`docs/ADR/0024-storage-schema-and-engine.md` (Amendment B — separate DB),
+`docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md`
+**Related specs:** [rpc_api.md](rpc_api.md), [explorer_api.md](explorer_api.md),
+[acp_messages.md](acp_messages.md), [agent_integration.md](agent_integration.md)
+**Spec index:** [README.md](README.md)
+**Invariants enforced:** #23 (pure function of chain state), #26 (agent key
+isolation — the indexer stores ids, never keys)
+**Threat vectors:** V-21 (non-determinism), V-44 (subscription flood), V-45
+(escrow-link forgery — the indexer only records handler-verified ACP messages)
+**Spec version:** 1.0
+
+## 1. Overview
+
+The indexer turns node lifecycle events into normalized, queryable rows:
+`blocks`, `txs`, `contract_events`, `agent_activity`. It closes the AI-P04
+honesty debt: `agent_getActivity` no longer returns a hardcoded fixture but
+reads the index through `strangecoin_api::ActivityIndex`, failing closed with a
+typed error when no indexer is wired. It is *derived data*: deleting the
+indexer DB only costs a rebuild from the chain — consensus is unaffected.
+
+## 2. Architecture and storage
+
+- Crate `crates/strangecoin-indexer/` (workspace member, optional root feature
+  `indexer`). It depends on pure core, `strangecoin-storage` and the API-layer
+  record types — **never** on the monolith or `strangecoin-net`.
+- A **separate RocksDB** at `[indexer] path` (default `./data/indexer`), opened
+  via the pinned `RocksDbEngine`. The node database schema stays
+  `SCHEMA_VERSION=2`; no CF is added to `Cf::ALL` (ADR-0024 Amendment B).
+- Rows live in the existing seven CFs behind indexer-local tags
+  (`IndexPrefix::Block/TxByHeight/TxById/Event/ActivityByHeight/
+  ActivityByAgent/SubgraphEntity`); the `(height, hash)` cursor lives in
+  `meta`. Every key is fixed-width big-endian → lexicographic order == numeric
+  height order.
+- `IndexerChainView` is the read seam over `BlockchainFacade`
+  (`indexer_bridge::FacadeChainView`). `IndexerEvent` is the write seam:
+  the node bridges `NodeEvent` → `IndexerEvent` through a bounded channel.
+
+## 3. Ingestion, bootstrap, reorg
+
+`IndexerService::run` consumes the event channel until shutdown; there is **no
+wall-clock trigger**. On first start `bootstrap()` replays the canonical chain
+height by height (one atomic batch per height, resumable via cursor) — EventBus
+has no replay, so this path is mandatory.
+
+- `BlockApplied{height,hash}` → verify the block via the view, delete any rows
+  already stored at that height (idempotency), put block/tx/txid/event rows,
+  update cursor — all in one `write_batch` + flush.
+- `BlockReorged{old_tip,new_tip}` → walk down from the old tip comparing
+  indexed hashes to canonical ones to find the common ancestor; **Phase A**
+  deletes superseded rows (including both secondary indexes); **Phase B** puts
+  the new tail; one atomic batch (S3-P09 pattern).
+- Live event delivery to GraphQL uses a bounded `broadcast` (256); lagged
+  subscribers are skipped. Consensus/ingestion never waits on a consumer.
+
+## 4. Agent activity recognition
+
+| Kind | Source | Fields |
+|------|--------|--------|
+| `acp_negotiate` / `acp_task` / `acp_settle` / `acp_revoke` | `AcpActivitySink` in `strangecoin-net` → `NodeEvent::AcpActivity` → indexer | authenticated `sender`/`counterparty` agent ids, message nonce, escrow txid (TASK/SETTLE/REVOKE), acceptance height |
+| `batch` | `Transaction::Call` whose `to == [indexer] batch_executor` and whose calldata decodes with `strangecoin_core::batch::decode_execute` | outer txid, entry count, total value |
+| `faucet` | outgoing transfer whose `from ∈ [indexer] faucet_addresses` | destination address, amount, txid |
+| sponsor tx | no live paymaster before Stage 5 | **not fabricated**; no row is produced and no fake "sponsored" marker is emitted |
+
+Activity ids are `blake3(kind|agent|counterparty|height|seq)` — stable and
+deterministic. Rows are ordered `(height desc, id asc)` and page-capped.
+
+## 5. GraphQL API
+
+Opt-in listener on `127.0.0.1:<http_port>` (default 8550), `async-graphql
+=7.0.17` + `async-graphql-axum =7.0.17`:
+
+- `POST /graphql` — `blocks(fromHeight,toHeight,limit)`,
+  `txs(...)`, `events(...)`, `agentActivity(agentId,counterparty,fromHeight,
+  toHeight,limit)`.
+- `GET /graphql/ws` — subscriptions `newHeads` and `agentActivity` over the
+  indexer's broadcast feed (graphql-transport-ws protocol).
+- All lists are height-sorted and capped by `[indexer] max_page`. No wall-clock
+  fields appear in any type; `limit` is clamped server-side (1..=max_page).
+
+Example:
+
+```graphql
+{ agentActivity(agentId: "02ab…", limit: 10) { id kind height counterparty escrowTxid } }
+```
+
+## 6. Custom subgraphs (declarative only)
+
+A TOML document maps `contract + event(topic0)` → entity with a fixed set of
+field transforms (`topic{index}`, `data{offset,len}`, `literal{value}`). There
+is no interpreter for arbitrary code and no WASM execution; parsing rejects
+out-of-range declarations before any mapping is installed. Mapping results are
+stored under the `SubgraphEntity` key namespace and can be queried by entity.
+
+## 7. Configuration `[indexer]`
+
+```toml
+[indexer]
+enabled = false          # opt-in; default off
+http_port = 8550         # loopback only, distinct from rpc/explorer ports
+path = "./data/indexer"  # MUST differ from [storage] path
+max_page = 100
+batch_executor = ""      # set to the deployed BatchExecutor address
+faucet_addresses = []    # hot-wallet addresses for `faucet` rows
+```
+
+Config validation fails at load on port collisions, `max_page ∉ 1..=1000`, or
+`indexer.path == storage.path`.
+
+## 8. Fixed deviations (FBP)
+
+1. **Separate database, not new CFs in the node DB** — avoids a
+   `SCHEMA_VERSION` bump / synchronized node upgrade for derived data
+   (ADR-0024 Amendment B). Index tags live in the indexer crate.
+2. **ACP export via a new net observer trait** (`AcpActivitySink`) plus a
+   `NodeEvent::AcpActivity` variant, rather than letting `strangecoin-net`
+   depend on the monolith EventBus (strangler boundary preserved).
+3. **Receipts/contract events are tip-only** — the node has no receipts CF
+   (ADR-0024); historical logs require a bootstrap/reindex while the block is
+   the tip. Rows are honest about it, never silently empty-but-claimed-complete.
+4. **Faucet funds have no on-chain marker** — recognized as ordinary transfers
+   from configured hot-wallet addresses; the faucet service emits no event.
+5. **`agent_getActivity` is not wired into the live JSON-RPC listener yet** —
+   the data-source seam and real index client land here; server wiring is
+   AI-P06 (gate §3). Without an index, the method returns a typed error.
+6. **`NoopEscrowVault` remains in production** (AI-P08) — ACP SETTLE/REVOKE
+   activity rows record the escrow txid verified by the handler; they do not
+   claim that on-chain settlement succeeded.
+7. **Index values use JSON (serde struct field order)** — derived/API-layer
+   data, not consensus wire formats; byte-identical for identical rows.
+8. **Bootstrap from genesis is O(chain length)** on first run — no snapshot
+   format for the indexer in this stage; the persisted cursor makes later
+   restarts incremental.
+
+## 9. Verification evidence
+
+- `crates/strangecoin-indexer/src/schema.rs` — key ordering, cursor round-trip,
+  agent-index grouping (determinism).
+- `crates/strangecoin-indexer/src/subgraph.rs` — declarative mapping golden +
+  out-of-range rejection.
+- `crates/strangecoin-indexer/src/graphql.rs` — deterministic snapshot of a
+  `blocks` query (`async-graphql` in-process execution).
+- `tests/indexer.rs` (feature `indexer`) — EventBus-driven indexing with
+  idempotent reindex; reorg rollback/reindex with a switched chain view;
+  two-agent ACP negotiation through the real `AcpHandler` → index →
+  `agent_getActivity`; one-signature batch recognition from `encode_execute`.
+- CI: `cargo test -p strangecoin-indexer`, `cargo test -p strangecoin-api`,
+  `cargo test -p strangecoin-net --features acp`, root
+  `cargo test --features indexer --test indexer -j 2`; clippy `-D warnings`.

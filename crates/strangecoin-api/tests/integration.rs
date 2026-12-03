@@ -1,11 +1,37 @@
 //! Integration tests for agent API
 
 use serde_json::json;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::sleep;
 
-use strangecoin_api::{AgentApiServer, ServerConfig};
+use strangecoin_api::{
+    ActivityIndex, ActivityQuery, ActivityRecord, AgentApiServer, ServerConfig, UnavailableIndex,
+};
 use strangecoin_core::types::AgentId;
+
+/// Deterministic in-memory source replacing the AI-P04 hardcoded fixture.
+struct FixtureIndex;
+
+impl ActivityIndex for FixtureIndex {
+    fn activities(&self, query: &ActivityQuery) -> Result<Vec<ActivityRecord>, String> {
+        let row = ActivityRecord {
+            id: "row_1".into(),
+            height: 5,
+            seq: 0,
+            kind: "acp_task".into(),
+            agent_id: "02aa".into(),
+            counterparty: "02bb".into(),
+            txid: None,
+            escrow_txid: Some("escrow".into()),
+            details: json!({ "nonce": 1 }),
+        };
+        if query.limit == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(vec![row])
+    }
+}
 
 #[tokio::test]
 async fn test_agent_api_server_startup() {
@@ -307,7 +333,11 @@ async fn test_sponsorship_operations() {
 #[tokio::test]
 async fn test_activity_tracking() {
     let config = ServerConfig::default();
-    let server = AgentApiServer::new(config).await.unwrap();
+    // S4-core-P07: activity must come from a real data source, not a fixture
+    // embedded in the RPC method.
+    let server = AgentApiServer::new_with_activity(config, Arc::new(FixtureIndex))
+        .await
+        .unwrap();
     let state = server.state().clone();
 
     let agent_id = AgentId([0u8; 33]);
@@ -344,10 +374,38 @@ async fn test_activity_tracking() {
     assert!(!activities.is_empty());
 
     let first_activity = &activities[0];
-    assert!(first_activity["id"].is_string());
-    assert!(first_activity["timestamp"].is_string());
-    assert!(first_activity["type"].is_string());
+    assert_eq!(first_activity["id"], "row_1");
+    assert_eq!(first_activity["height"], 5);
+    assert_eq!(first_activity["kind"], "acp_task");
+    assert_eq!(first_activity["escrow_txid"], "escrow");
     assert!(first_activity["details"].is_object());
+    assert!(
+        first_activity.get("timestamp").is_none(),
+        "index rows carry chain heights, never wall-clock timestamps"
+    );
+}
+
+#[tokio::test]
+async fn activity_without_indexer_fails_closed() {
+    assert!(UnavailableIndex
+        .activities(&ActivityQuery::default())
+        .is_err());
+    let server = AgentApiServer::new(ServerConfig::default()).await.unwrap();
+    let state = server.state().clone();
+    let session = state
+        .session_manager
+        .create_session(
+            AgentId([0u8; 33]),
+            vec![strangecoin_api::session::SessionPermission::ReadActivity],
+            strangecoin_api::session::SessionMetadata::default(),
+        )
+        .await
+        .unwrap();
+    assert!(state
+        .methods
+        .execute_method("agent_getActivity", &session, None)
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -431,13 +489,13 @@ async fn test_session_cleanup() {
         .await
         .unwrap();
 
-    let session2 = state
+    let _session2 = state
         .session_manager
         .create_session(agent_id.clone(), permissions.clone(), metadata.clone())
         .await
         .unwrap();
 
-    let session3 = state
+    let _session3 = state
         .session_manager
         .create_session(agent_id, permissions, metadata)
         .await

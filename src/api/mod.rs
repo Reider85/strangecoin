@@ -356,6 +356,8 @@ impl EventDigest {
                 self.last_height = *height;
             }
             NodeEvent::MiningStarted | NodeEvent::MiningFinished => {}
+            #[cfg(feature = "indexer")]
+            NodeEvent::AcpActivity { .. } => {}
         }
     }
 }

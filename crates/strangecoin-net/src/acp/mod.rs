@@ -22,9 +22,11 @@
 //! isolation). Tests inject a chain-backed adapter that submits the real
 //! `EscrowVault` call transaction.
 
+pub mod activity;
 pub mod handler;
 pub mod nonce;
 
+pub use activity::{AcpActivity, AcpActivitySink, NoopAcpActivitySink};
 pub use handler::{AcpAccepted, AcpHandler, AcpHandlerConfig, AcpReject};
 pub use nonce::{AcpNonceStore, MemoryNonceStore};
 

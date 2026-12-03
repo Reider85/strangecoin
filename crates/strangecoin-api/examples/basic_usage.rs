@@ -5,7 +5,7 @@ use std::time::Duration;
 use strangecoin_api::{
     auth::AgentAuth,
     session::{AgentSessionManager, InMemorySessionStore, SessionMetadata, SessionPermission},
-    AgentApiServer, ServerConfig, ServerState,
+    AgentApiServer, ServerConfig,
 };
 
 #[tokio::main]
@@ -46,7 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn demonstrate_session_management(
-    state: &strangecoin_api::ServerState,
+    _state: &strangecoin_api::ServerState,
 ) -> Result<(), Box<dyn std::error::Error>> {
     println!("\n=== Session Management Demo ===");
 
@@ -84,7 +84,7 @@ async fn demonstrate_session_management(
         .await?;
 
     println!("✓ Session created: {}", session.session_id);
-    println!("  - Agent ID: {}", hex::encode(&session.agent_id.0));
+    println!("  - Agent ID: {}", hex::encode(session.agent_id.0));
     println!("  - Permissions: {:?}", session.permissions);
     println!("  - Max batch size: {}", session.metadata.max_batch_size);
     println!(

@@ -30,6 +30,7 @@ ARCHITECT.md §19 invariant/threat numbering:
 | `sdk.md` | S4-core-P03 | (no architecture ADR — see §10) | `cargo-strangecoin` SDK/tooling; invariants #23/#10; substituted-bytecode threats |
 | `explorer_api.yaml` / `explorer_api.md` | S4-core-P05 | (transport choice fixed in commit; no architecture ADR) | read-only REST `/api/v1/*`; invariants #23/#10; honest degradation without S4-core-P07 |
 | `faucet.md` | S4-core-P06 | ADR-0028 (agent HD funding) | testnet faucet service; per-IP/per-address UTC-day quotas; agent `fund-agent` JSONL; invariants #10/#23 |
+| `indexer.md` | S4-core-P07 | [ADR-0024](../ADR/0024-storage-schema-and-engine.md) (Amendment B — separate DB) | derived-data index + GraphQL; ACP/batch/faucet agent activity; reorg rollback; invariants #23/#26; threats V-21/V-44/V-45 |
 
 All listed specs are cross-linked to each other and to
 [ARCHITECT.md §19](../../analytics/ARCHITECT.md) (AI Agent orientation) and

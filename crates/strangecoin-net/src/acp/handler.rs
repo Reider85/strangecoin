@@ -34,6 +34,7 @@
 //! in-memory map (session-scoped — ADR-0030 amendment); peer iteration
 //! never happens here.
 
+use super::activity::{AcpActivity, AcpActivitySink};
 use super::nonce::AcpNonceStore;
 use super::{EscrowAction, EscrowSettlement};
 use crate::blockchain_view::BlockchainView;
@@ -157,6 +158,8 @@ pub struct AcpHandler {
     /// and the amount-vs-quote check degrades to the unconditional
     /// value/parties checks (ADR-0030 amendment).
     quotes: Mutex<HashMap<(AgentId, AgentId), AcpQuote>>,
+    /// S4-core-P07: optional observer for accepted activity (indexer export).
+    activity_sink: Option<Arc<dyn AcpActivitySink>>,
 }
 
 impl AcpHandler {
@@ -176,7 +179,16 @@ impl AcpHandler {
             peer_manager,
             config,
             quotes: Mutex::new(HashMap::new()),
+            activity_sink: None,
         }
+    }
+
+    /// Attach an activity observer (S4-core-P07). The sink is called only
+    /// after every validation and settlement step succeeded, never on a
+    /// rejected message. `NoopAcpActivitySink` is the default.
+    pub fn with_activity_sink(mut self, sink: Arc<dyn AcpActivitySink>) -> Self {
+        self.activity_sink = Some(sink);
+        self
     }
 
     /// The configured EscrowVault address (`None` = escrow messages will
@@ -231,7 +243,10 @@ impl AcpHandler {
             .map_err(|reject| self.scored(peer, reject))?;
 
         // 5. Body validation + (6) settlement.
-        match message {
+        // Nonce and height are captured before the message is consumed by the
+        // match below (both are chain/message-derived — never wall clock).
+        let nonce = message.nonce();
+        let accepted = (match message {
             AcpMessage::Negotiate(m) => {
                 if let Some(quote) = m.quote {
                     self.quotes
@@ -351,7 +366,18 @@ impl AcpHandler {
                     escrow_id: Some(facts.id),
                 })
             }
+        })?;
+        if let Some(sink) = &self.activity_sink {
+            sink.on_accepted(&AcpActivity {
+                kind: accepted.kind,
+                sender: accepted.sender,
+                counterparty,
+                nonce,
+                escrow_txid: accepted.escrow_txid,
+                height: self.view.chain_len().saturating_sub(1) as u64,
+            });
         }
+        Ok(accepted)
     }
 
     /// Charge the peer according to the reject class, then hand the reject

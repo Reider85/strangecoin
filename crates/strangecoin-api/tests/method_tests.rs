@@ -47,7 +47,7 @@ async fn test_method_execution() {
 
 #[tokio::test]
 async fn test_method_not_found() {
-    let mut registry = MethodRegistry::new();
+    let registry = MethodRegistry::new();
     let session = create_test_session().await;
 
     // Try to execute non-existent method

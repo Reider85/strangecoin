@@ -148,13 +148,13 @@ async fn test_session_limit() {
     let metadata = SessionMetadata::default();
 
     // Create first session
-    let session1 = manager
+    let _session1 = manager
         .create_session(agent_id.clone(), permissions.clone(), metadata.clone())
         .await
         .unwrap();
 
     // Create second session
-    let session2 = manager
+    let _session2 = manager
         .create_session(agent_id.clone(), permissions.clone(), metadata.clone())
         .await
         .unwrap();
@@ -184,15 +184,15 @@ async fn test_agent_session_cleanup() {
     let metadata = SessionMetadata::default();
 
     // Create multiple sessions
-    let session1 = manager
+    let _session1 = manager
         .create_session(agent_id.clone(), permissions.clone(), metadata.clone())
         .await
         .unwrap();
-    let session2 = manager
+    let _session2 = manager
         .create_session(agent_id.clone(), permissions.clone(), metadata.clone())
         .await
         .unwrap();
-    let session3 = manager
+    let _session3 = manager
         .create_session(agent_id.clone(), permissions.clone(), metadata.clone())
         .await
         .unwrap();
@@ -256,11 +256,12 @@ async fn test_session_metadata() {
     let agent_id = strangecoin_core::types::AgentId([0u8; 33]);
     let permissions = vec![SessionPermission::FullAccess];
 
-    let mut metadata = SessionMetadata::default();
-    metadata.ip_address = Some("192.168.1.1".to_string());
-    metadata.user_agent = Some("Test Agent/1.0".to_string());
-    metadata.max_batch_size = 50;
-    metadata.rate_limit_per_minute = 30;
+    let metadata = SessionMetadata {
+        ip_address: Some("192.168.1.1".to_string()),
+        user_agent: Some("Test Agent/1.0".to_string()),
+        max_batch_size: 50,
+        rate_limit_per_minute: 30,
+    };
 
     let session = manager
         .create_session(agent_id, permissions, metadata)
@@ -372,7 +373,7 @@ async fn test_session_concurrent_access() {
     // Concurrent access test
     let mut handles = vec![];
 
-    for i in 0..5 {
+    for _i in 0..5 {
         let session_id_clone = session_id.clone();
         let store_clone = store.clone();
 
