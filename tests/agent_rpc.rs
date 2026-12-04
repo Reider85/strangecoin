@@ -7,26 +7,20 @@
 
 #![cfg(feature = "rpc")]
 
-use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
 use secp256k1::{Message, PublicKey, Secp256k1, SecretKey};
 use serde_json::{json, Value};
-use strangecoin::indexer_bridge;
-use strangecoin::test_support::{craft_block_at, create_test_blockchain, TestDir};
+use strangecoin::test_support::{create_test_blockchain, TestDir};
 use strangecoin_api::methods::MethodRegistry;
 use strangecoin_api::session::SessionMetadata;
 use strangecoin_api::{
-    derive_session_subkey, subkey_address, ActivityIndex, AgentApiServer, AgentBackend, AgentError,
-    AgentSession, AgentSessionManager, AgentSessionStore, ApiContext, BatchStore, ChallengeSink,
-    ChallengeStore, HeightNow, ServerConfig, SessionToken, SignerMode, UnavailableIndex,
+    ActivityIndex, AgentBackend, AgentError, AgentSession, AgentSessionManager, AgentSessionStore,
+    ApiContext, BatchStore, ChallengeSink, ChallengeStore, HeightNow, ServerConfig, SignerMode,
+    UnavailableIndex,
 };
 use strangecoin_core::types::AgentId;
-use strangecoin_sdk::rpc::RpcClient;
-
-const TEST_TAG: &str = "agent_rpc";
 
 fn engine_facade(dir: &TestDir) -> strangecoin::BlockchainFacade {
     create_test_blockchain(dir.path())
@@ -309,7 +303,16 @@ fn agent_methods_contain_no_hardcoded_fixtures() {
 #[tokio::test]
 #[cfg(all(feature = "indexer", feature = "net", feature = "vm-wasm"))]
 async fn e2e_session_batch_block_indexer_activity() {
-    let dir = TestDir::new(TEST_TAG);
+    use std::net::{SocketAddr, TcpStream};
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, SystemTime};
+
+    use strangecoin::indexer_bridge;
+    use strangecoin::test_support::craft_block_at;
+    use strangecoin_api::{derive_session_subkey, subkey_address, AgentApiServer, SessionToken};
+    use strangecoin_sdk::rpc::RpcClient;
+
+    let dir = TestDir::new("agent_rpc");
     let indexer_dir = dir.path().join("indexer");
     let facade = Arc::new(engine_facade(&dir));
     facade.set_allow_grant_blocks(true);
