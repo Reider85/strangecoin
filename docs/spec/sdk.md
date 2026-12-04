@@ -186,11 +186,12 @@ locally (FBP-5).
   `AcpWire` is an injected byte pipe (direct P2P connection or test pair).
   Settlement is **not** executed by the SDK: the node's `EscrowSettlement`
   owns release/refund.
-- `AgentClient` — thin `agent_*` JSON-RPC wrapper. Unsupported node methods
-  map to typed `NotAvailable` (AI-P06 wiring); `agent_sponsorTx` is an explicit
-  Stage 5 stub (ADR-0032).
-- `RpcClient::call` is now public so new RPC verbs do not require republishing
-  the SDK.
+- `AgentClient` — thin `agent_*` JSON-RPC wrapper. AI-P06 wires the live node
+  listener; unsupported methods still map to typed `NotAvailable`, and
+  `agent_sponsorTx` remains an explicit Stage 5 stub (ADR-0032).
+- `RpcClient::call` is public so new RPC verbs do not require republishing the
+  SDK; `RpcClient::call_with_bearer` (AI-P06) supplies the session token for
+  write methods on the `agent_*` listener.
 
 ### 11.2 TypeScript package (`sdk/typescript/`)
 

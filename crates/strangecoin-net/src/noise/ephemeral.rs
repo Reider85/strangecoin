@@ -42,6 +42,10 @@ const EPHEMERAL_INFO: &[u8] = b"noise_ephemeral_v1";
 /// never collide on the same seed.
 const NOISE_STATIC_INFO: &[u8] = b"noise_static_v1";
 
+/// HKDF `info` domain separator for AI-P06 agent session subkey seeds
+/// (ADR-0028 Amendment C). Domain-separated from both Noise derivations.
+const AGENT_SUBKEY_INFO: &[u8] = b"agent_subkey_v1";
+
 /// Derive the per-handshake ephemeral seed from the node's long-term seed
 /// and the keypair's handshake counter (Stage 2 checklist #3).
 pub(crate) fn ephemeral_seed(long_term_seed: &[u8; 32], counter: u64) -> [u8; 32] {
@@ -66,6 +70,17 @@ pub(crate) fn noise_static_seed(long_term_seed: &[u8; 32]) -> [u8; 32] {
     let hk = Hkdf::<Sha256>::new(None, long_term_seed);
     let mut okm = [0u8; 32];
     hk.expand(NOISE_STATIC_INFO, &mut okm)
+        .expect("HKDF-SHA256 expand to 32 bytes stays below the 255*32 limit");
+    okm
+}
+
+/// Derive the server seed used for `agent_*` session batch subkeys from the
+/// node's long-term keystore seed (AI-P06). No extra key material, no config
+/// secret, deterministic across restarts.
+pub(crate) fn agent_subkey_seed(long_term_seed: &[u8; 32]) -> [u8; 32] {
+    let hk = Hkdf::<Sha256>::new(None, long_term_seed);
+    let mut okm = [0u8; 32];
+    hk.expand(AGENT_SUBKEY_INFO, &mut okm)
         .expect("HKDF-SHA256 expand to 32 bytes stays below the 255*32 limit");
     okm
 }

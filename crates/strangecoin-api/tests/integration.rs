@@ -140,16 +140,14 @@ async fn test_method_execution() {
     assert!(result["agent_id"].is_string());
     assert_eq!(result["session_id"], session.session_id);
 
-    // Test agent_getBalance method
+    // AI-P06: an offline server has no chain backend — fail closed instead
+    // of returning the old hardcoded balance.
     let result = state
         .methods
         .execute_method("agent_getBalance", &session, Some(json!({})))
-        .await
-        .unwrap();
-
-    assert!(result["balance"].is_string());
-    assert!(result["pending"].is_string());
-    assert_eq!(result["currency"], "STR");
+        .await;
+    assert!(result.is_err());
+    assert!(result.unwrap_err().to_string().contains("not wired"));
 
     // Test permission error for restricted method
     let restricted_permissions = vec![strangecoin_api::session::SessionPermission::ReadAccount];
@@ -223,6 +221,7 @@ async fn test_batch_operations() {
         }),
     ];
 
+    // No backend/signer is wired into an offline server: no fake txids.
     let result = state
         .methods
         .execute_method(
@@ -232,32 +231,19 @@ async fn test_batch_operations() {
                 "transactions": batch_transactions
             })),
         )
-        .await
-        .unwrap();
+        .await;
+    assert!(result.is_err());
+    assert!(result.unwrap_err().to_string().contains("not wired"));
 
-    assert!(result["batch_id"].is_string());
-    assert!(result["transactions"].is_array());
-    assert_eq!(result["transactions"].as_array().unwrap().len(), 2);
-    assert_eq!(result["total_count"], 2);
-    assert_eq!(result["status"], "submitted");
-
-    // Test batch status method
     let result = state
         .methods
         .execute_method(
             "agent_getBatchStatus",
             &session,
-            Some(json!({
-                "batch_id": result["batch_id"]
-            })),
+            Some(json!({ "batch_id": "unknown" })),
         )
-        .await
-        .unwrap();
-
-    assert!(result["batch_id"].is_string());
-    assert!(result["status"].is_string());
-    assert!(result["processed_count"].is_number());
-    assert!(result["total_count"].is_number());
+        .await;
+    assert!(result.is_err());
 }
 
 #[tokio::test]
@@ -278,56 +264,31 @@ async fn test_sponsorship_operations() {
         .await
         .unwrap();
 
-    // Test sponsorTransaction method
-    let result = state
-        .methods
-        .execute_method(
-            "agent_sponsorTransaction",
-            &session,
-            Some(json!({
-                "beneficiary": "0x1234567890abcdef",
-                "amount": "1000000",
-                "max_fee": "10000"
-            })),
-        )
-        .await
-        .unwrap();
-
-    assert!(result["sponsorship_id"].is_string());
-    assert!(result["txid"].is_string());
-    assert_eq!(result["beneficiary"], "0x1234567890abcdef");
-    assert_eq!(result["amount"], "1000000");
-    assert_eq!(result["fee"], "10000");
-    assert_eq!(result["status"], "pending");
-
-    // Test getSponsorships method
-    let result = state
-        .methods
-        .execute_method("agent_getSponsorships", &session, Some(json!({})))
-        .await
-        .unwrap();
-
-    assert!(result["sponsorships"].is_array());
-    assert!(result["total_count"].is_number());
-    assert!(result["total_amount"].is_string());
-    assert!(result["total_fees"].is_string());
-
-    // Test revokeSponsorship method
-    let result = state
-        .methods
-        .execute_method(
-            "agent_revokeSponsorship",
-            &session,
-            Some(json!({
-                "sponsorship_id": result["sponsorships"][0]["sponsorship_id"]
-            })),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(result["success"], true);
-    assert!(result["sponsorship_id"].is_string());
-    assert_eq!(result["message"], "Sponsorship revoked successfully");
+    // AI-P06: all sponsorship methods are honest Stage 5 stubs — no fake
+    // sponsorship ids, txids, fees or "success" responses.
+    for method in [
+        "agent_sponsorTx",
+        "agent_sponsorTransaction",
+        "agent_getSponsorships",
+        "agent_revokeSponsorship",
+    ] {
+        let result = state
+            .methods
+            .execute_method(
+                method,
+                &session,
+                Some(json!({
+                    "beneficiary": "0x1234567890abcdef",
+                    "amount": "1000000",
+                    "sponsorship_id": "spon_001"
+                })),
+            )
+            .await;
+        assert!(result.is_err(), "{method} must stay a typed stub");
+        let err = result.unwrap_err();
+        assert_eq!(err.json_rpc_code(), -32601);
+        assert!(err.to_string().contains("Stage 5 paymaster"));
+    }
 }
 
 #[tokio::test]

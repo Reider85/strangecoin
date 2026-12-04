@@ -1,3 +1,5 @@
+#[cfg(feature = "rpc")]
+pub mod agent_backend;
 pub mod block_executor;
 pub mod blockchain_facade;
 pub mod chain_selector;

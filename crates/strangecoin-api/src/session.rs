@@ -58,6 +58,13 @@ pub struct AgentSession {
     pub permissions: Vec<SessionPermission>,
     /// Session metadata
     pub metadata: SessionMetadata,
+    /// Height at which the session opened (live mode; `None` = legacy).
+    #[serde(default)]
+    pub created_at_height: Option<u64>,
+    /// Height at which the session expires (live mode). TTL is height-based;
+    /// the durable store enforces it — no wall clock in the decision.
+    #[serde(default)]
+    pub expires_at_height: Option<u64>,
 }
 
 /// Session metadata
@@ -102,12 +109,49 @@ impl AgentSession {
             last_activity: now,
             permissions,
             metadata,
+            created_at_height: None,
+            expires_at_height: None,
         }
     }
 
-    /// Check if session is expired
+    /// Live constructor: deterministic height TTL, no wall-clock dependency.
+    pub fn new_at_height(
+        session_id: String,
+        agent_id: AgentId,
+        permissions: Vec<SessionPermission>,
+        ttl_blocks: u64,
+        height: u64,
+        metadata: SessionMetadata,
+    ) -> Self {
+        AgentSession {
+            session_id,
+            agent_id,
+            created_at: DateTime::<Utc>::MAX_UTC,
+            expires_at: DateTime::<Utc>::MAX_UTC,
+            last_activity: DateTime::<Utc>::MAX_UTC,
+            permissions,
+            metadata,
+            created_at_height: Some(height),
+            expires_at_height: Some(height.saturating_add(ttl_blocks.max(1))),
+        }
+    }
+
+    /// Check if session is expired. Height-based sessions are validated by
+    /// their durable store via [`is_expired_at`](Self::is_expired_at);
+    /// legacy in-memory sessions keep the wall-clock check.
     pub fn is_expired(&self) -> bool {
+        if self.expires_at_height.is_some() {
+            return false;
+        }
         Utc::now() > self.expires_at
+    }
+
+    /// Check expiry against an injected height (the live path).
+    pub fn is_expired_at(&self, height: u64) -> bool {
+        match self.expires_at_height {
+            Some(expires) => height >= expires,
+            None => self.is_expired(),
+        }
     }
 
     /// Check if session has a specific permission
@@ -115,14 +159,25 @@ impl AgentSession {
         self.permissions.iter().any(|p| p.includes(permission))
     }
 
-    /// Update last activity time
+    /// Update last activity time (legacy wall clock only).
     pub fn update_activity(&mut self) {
-        self.last_activity = Utc::now();
+        if self.expires_at_height.is_none() {
+            self.last_activity = Utc::now();
+        }
     }
 
-    /// Extend session expiration
+    /// Extend session expiration (legacy wall clock only).
     pub fn extend_expiration(&mut self, additional_time: Duration) {
-        self.expires_at = Utc::now() + additional_time;
+        if self.expires_at_height.is_none() {
+            self.expires_at = Utc::now() + additional_time;
+        }
+    }
+
+    /// Extend a live session's expiry by `blocks` from `height`.
+    pub fn extend_expiration_at(&mut self, blocks: u64, height: u64) {
+        if self.expires_at_height.is_some() {
+            self.expires_at_height = Some(height.saturating_add(blocks.max(1)));
+        }
     }
 }
 
@@ -219,15 +274,18 @@ impl AgentSessionStore for InMemorySessionStore {
 /// Session manager for agent operations
 pub struct AgentSessionManager {
     store: Arc<dyn AgentSessionStore>,
-    // Reserved for real session authentication in AI-P06.
+    // Live transport verifies the challenge signature and token capability;
+    // the manager's TTL is height-based, so no wall-clock auth check here.
     #[allow(dead_code)]
     auth: AgentAuth,
     default_session_ttl: Duration,
     max_sessions_per_agent: usize,
+    ttl_blocks: Option<u64>,
+    height_now: Option<crate::context::HeightNow>,
 }
 
 impl AgentSessionManager {
-    /// Create a new session manager
+    /// Create a new session manager (legacy wall-clock TTL).
     pub fn new(
         store: Arc<dyn AgentSessionStore>,
         auth: AgentAuth,
@@ -239,12 +297,46 @@ impl AgentSessionManager {
             auth,
             default_session_ttl,
             max_sessions_per_agent,
+            ttl_blocks: None,
+            height_now: None,
         }
     }
 
-    /// Create a new session for an agent
+    /// Create a height-based (AI-P06) session manager.
+    pub fn new_height_based(
+        store: Arc<dyn AgentSessionStore>,
+        auth: AgentAuth,
+        ttl_blocks: u64,
+        max_sessions_per_agent: usize,
+        height_now: crate::context::HeightNow,
+    ) -> Self {
+        Self {
+            store,
+            auth,
+            default_session_ttl: Duration::ZERO,
+            max_sessions_per_agent,
+            ttl_blocks: Some(ttl_blocks),
+            height_now: Some(height_now),
+        }
+    }
+
+    /// Create a new session for an agent with a random id (legacy path).
     pub async fn create_session(
         &self,
+        agent_id: AgentId,
+        permissions: Vec<SessionPermission>,
+        metadata: SessionMetadata,
+    ) -> AgentResult<AgentSession> {
+        self.create_session_with_id(self.generate_session_id(), agent_id, permissions, metadata)
+            .await
+    }
+
+    /// Create a session with an explicitly derived id. The live challenge
+    /// flow derives it from `(agent_pubkey, challenge, height)`, so the same
+    /// auth exchange always yields the same session id (determinism #21).
+    pub async fn create_session_with_id(
+        &self,
+        session_id: String,
         agent_id: AgentId,
         permissions: Vec<SessionPermission>,
         metadata: SessionMetadata,
@@ -255,26 +347,40 @@ impl AgentSessionManager {
             return Err(AgentError::SessionLimitExceeded);
         }
 
-        let session_id = self.generate_session_id();
-        let session = AgentSession::new(
-            session_id.clone(),
-            agent_id,
-            permissions,
-            self.default_session_ttl,
-            metadata,
-        );
+        let session = match (self.ttl_blocks, &self.height_now) {
+            (Some(ttl), Some(height)) => AgentSession::new_at_height(
+                session_id.clone(),
+                agent_id,
+                permissions,
+                ttl,
+                height(),
+                metadata,
+            ),
+            _ => AgentSession::new(
+                session_id.clone(),
+                agent_id,
+                permissions,
+                self.default_session_ttl,
+                metadata,
+            ),
+        };
 
         self.store.store_session(session.clone()).await?;
         Ok(session)
     }
 
-    /// Get a session by ID
+    /// Get a session by ID (height TTL checked through the injected edge).
     pub async fn get_session(&self, session_id: &str) -> AgentResult<AgentSession> {
         let session = self
             .store
             .get_session(session_id)
             .await?
             .ok_or_else(|| AgentError::session_not_found(session_id))?;
+        if let Some(height) = &self.height_now {
+            if session.is_expired_at(height()) {
+                return Err(AgentError::SessionExpired(session.session_id.clone()));
+            }
+        }
         Ok(session)
     }
 
@@ -336,7 +442,10 @@ impl AgentSessionManager {
         additional_time: Duration,
     ) -> AgentResult<()> {
         let mut session = self.get_session(session_id).await?;
-        session.extend_expiration(additional_time);
+        match (self.ttl_blocks, &self.height_now) {
+            (Some(ttl), Some(height)) => session.extend_expiration_at(ttl, height()),
+            _ => session.extend_expiration(additional_time),
+        }
         self.store.store_session(session).await
     }
 }

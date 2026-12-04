@@ -15,8 +15,16 @@ use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 use tracing::{error, info, warn};
 
+use crate::context::ApiContext;
 use crate::methods::MethodRegistry;
-use crate::{auth::AuthMiddleware, error::AgentResult, session::AgentSessionManager};
+use crate::{
+    auth::AuthMiddleware,
+    auth::SessionToken,
+    error::{AgentError, AgentResult},
+    session::{AgentSession, SessionMetadata},
+    AgentSessionManager,
+};
+use strangecoin_core::types::AgentId;
 
 /// Server configuration
 #[derive(Debug, Clone)]
@@ -123,9 +131,10 @@ pub struct JsonRpcResponse {
     pub jsonrpc: String,
     /// Response ID
     pub id: serde_json::Value,
-    /// Result or error
+    /// Result or error (JSON-RPC 2.0: exactly one field is present).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<serde_json::Value>,
-    /// Error if any
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<JsonRpcError>,
 }
 
@@ -179,6 +188,8 @@ pub struct ServerState {
     pub rate_limiter: Option<Arc<RateLimiter>>,
     /// Server configuration
     pub config: Arc<ServerConfig>,
+    /// Live node context (`None` for offline/test servers).
+    pub context: Option<Arc<ApiContext>>,
 }
 
 /// Simple rate limiter for demonstration
@@ -233,8 +244,28 @@ impl AgentApiServer {
         Self::new_with_activity(config, Arc::new(crate::activity::UnavailableIndex)).await
     }
 
+    /// Live node server (AI-P06): all 14 methods read from `context`;
+    /// `agent_getActivity` uses the injected `ActivityIndex`.
+    pub async fn new_live(config: ServerConfig, context: Arc<ApiContext>) -> AgentResult<Self> {
+        let mut methods = MethodRegistry::new();
+        methods.register_all_live(&context);
+        let state = ServerState {
+            session_manager: context.session_manager.clone(),
+            auth: context.auth.clone(),
+            methods: Arc::new(methods),
+            rate_limiter: if config.enable_rate_limit {
+                Some(Arc::new(RateLimiter::new(config.rate_limit_per_minute)))
+            } else {
+                None
+            },
+            config: Arc::new(config.clone()),
+            context: Some(context),
+        };
+        Ok(AgentApiServer { config, state })
+    }
+
     /// Create a new agent API server backed by a live activity index
-    /// (S4-core-P07). Wiring into the node follows in AI-P06.
+    /// (S4-core-P07). Offline/test constructor — node wiring uses `new_live`.
     pub async fn new_with_activity(
         config: ServerConfig,
         activity: Arc<dyn crate::activity::ActivityIndex>,
@@ -273,12 +304,44 @@ impl AgentApiServer {
             methods,
             rate_limiter,
             config: Arc::new(config.clone()),
+            context: None,
         };
 
         Ok(AgentApiServer { config, state })
     }
 
-    /// Start the server
+    /// Start the server, stopping when the node's shutdown flag is set.
+    pub async fn serve_with_shutdown(
+        self,
+        flag: Arc<std::sync::atomic::AtomicBool>,
+    ) -> AgentResult<()> {
+        use std::sync::atomic::Ordering;
+        let app = Router::new()
+            .route("/rpc", post(handle_json_rpc))
+            .route("/health", get(handle_health))
+            .with_state(self.state.clone())
+            .layer(if self.config.enable_cors {
+                CorsLayer::permissive()
+            } else {
+                CorsLayer::new()
+            });
+        let listener = TcpListener::bind(self.config.listen_addr)
+            .await
+            .map_err(|e| {
+                AgentError::InternalError(format!("bind {}: {e}", self.config.listen_addr))
+            })?;
+        info!("Agent API server listening on {}", self.config.listen_addr);
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                while !flag.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .map_err(|e| AgentError::InternalError(format!("server error: {e}")))
+    }
+
+    /// Start the server (no shutdown flag — offline/test use).
     pub async fn serve(self) -> AgentResult<()> {
         let app = Router::new()
             .route("/rpc", post(handle_json_rpc))
@@ -314,6 +377,33 @@ impl AgentApiServer {
     }
 }
 
+/// Extract a bearer token. Live mode skips the legacy wall-clock token
+/// expiry check — session TTL is height-based and enforced by the store.
+fn bearer_token(
+    auth: &AuthMiddleware,
+    headers: &axum::http::HeaderMap,
+    live: bool,
+) -> std::result::Result<SessionToken, AgentError> {
+    if !live {
+        return auth.extract_session_token(headers);
+    }
+    let header = headers
+        .get("Authorization")
+        .ok_or_else(|| AgentError::AuthenticationFailed("Missing Authorization header".into()))?;
+    let value = header
+        .to_str()
+        .map_err(|_| AgentError::AuthenticationFailed("Invalid Authorization header".into()))?;
+    let raw = value
+        .strip_prefix("Bearer ")
+        .ok_or_else(|| AgentError::AuthenticationFailed("Invalid token format".into()))?;
+    let token: SessionToken = serde_json::from_str(raw)
+        .map_err(|_| AgentError::AuthenticationFailed("Invalid token format".into()))?;
+    if !token.verify_signature() {
+        return Err(AgentError::InvalidSessionToken);
+    }
+    Ok(token)
+}
+
 /// Handle JSON-RPC requests
 pub async fn handle_json_rpc(
     State(state): State<ServerState>,
@@ -322,42 +412,60 @@ pub async fn handle_json_rpc(
 ) -> Json<JsonRpcResponse> {
     info!("JSON-RPC request: {} {:?}", request.method, request.params);
 
-    // Extract session token from headers
-    let session = match state.auth.extract_session_token(&headers) {
-        Ok(session) => session,
-        Err(e) => {
-            warn!("Authentication failed: {}", e);
-            return Json(JsonRpcResponse::error(
-                request.id,
-                e.json_rpc_code(),
-                e.to_string(),
-            ));
-        }
-    };
-
-    // Check rate limit
-    if state.config.enable_rate_limit {
-        if let Some(limiter) = &state.rate_limiter {
-            if !limiter.check_rate_limit(&session.session_id).await {
+    let live = state.context.is_some();
+    // The first step of `agent_getSession` (challenge issuance) is
+    // unauthenticated by design — the caller proves key ownership in step 2.
+    let challenge_step = live && request.method == "agent_getSession";
+    let session_id = if challenge_step {
+        "challenge-bootstrap".to_owned()
+    } else {
+        let token = match bearer_token(&state.auth, &headers, live) {
+            Ok(token) => token,
+            Err(e) => {
+                warn!("Authentication failed: {}", e);
                 return Json(JsonRpcResponse::error(
                     request.id,
-                    crate::error::AgentError::RateLimitExceeded.json_rpc_code(),
+                    e.json_rpc_code(),
+                    e.to_string(),
+                ));
+            }
+        };
+        token.session_id
+    };
+
+    // Check rate limit (per session for authenticated calls, per pseudo-key
+    // for unauthenticated challenge issuance).
+    if state.config.enable_rate_limit {
+        if let Some(limiter) = &state.rate_limiter {
+            if !limiter.check_rate_limit(&session_id).await {
+                return Json(JsonRpcResponse::error(
+                    request.id,
+                    AgentError::RateLimitExceeded.json_rpc_code(),
                     "Rate limit exceeded".to_string(),
                 ));
             }
         }
     }
 
-    // Get the actual session from the session manager
-    let actual_session = match state.session_manager.get_session(&session.session_id).await {
-        Ok(session) => session,
-        Err(e) => {
-            return Json(JsonRpcResponse::error(
-                request.id,
-                crate::error::AgentError::SessionNotFound("Session not found".to_string())
-                    .json_rpc_code(),
-                format!("Session not found: {}", e),
-            ));
+    let actual_session = if challenge_step {
+        AgentSession::new_at_height(
+            session_id,
+            AgentId([0u8; 33]),
+            Vec::new(),
+            0,
+            0,
+            SessionMetadata::default(),
+        )
+    } else {
+        match state.session_manager.get_session(&session_id).await {
+            Ok(session) => session,
+            Err(e) => {
+                return Json(JsonRpcResponse::error(
+                    request.id,
+                    AgentError::SessionNotFound("Session not found".to_string()).json_rpc_code(),
+                    format!("Session not found: {e}"),
+                ));
+            }
         }
     };
 

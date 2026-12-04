@@ -709,11 +709,12 @@ use strangecoin_ui::{
 const MAX_ACTIVITY_ROWS: usize = 64;
 const RECENT_BLOCKS: usize = 16;
 
-/// Activity feed derived from local chain/mempool state. `agent_getActivity`
-/// (AI-P04) still returns hard-coded JSON and is not wired into the node, and
-/// the Stage-4 indexer does not exist — indexer-backed ACP events and the
-/// paymaster `sponsor_tx` type are emitted as explicit `available: false`
-/// stubs rather than presented as telemetry.
+/// Activity feed derived from local chain/mempool state for the UI. This is
+/// deliberately independent from the JSON-RPC `agent_getActivity`: AI-P06
+/// serves that method from the node's `ActivityIndex` (the Stage 4 indexer)
+/// with a typed error when unavailable. UI-only surfaces without a data
+/// source (indexer ACP events, paymaster `sponsor_tx`) stay `available: false`
+/// instead of being presented as telemetry.
 pub struct InProcessAgentActivityBackend {
     blockchain: Arc<BlockchainFacade>,
 }

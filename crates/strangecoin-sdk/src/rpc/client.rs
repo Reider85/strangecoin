@@ -44,6 +44,18 @@ impl RpcClient {
     /// parties need to reach methods added after S4-core-P03 without the SDK
     /// crate having to be republished for every new verb.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.call_with_bearer(method, params, None).await
+    }
+
+    /// JSON-RPC call with an `Authorization: Bearer <token>` header (AI-P06:
+    /// `agent_*` methods require a session capability token). The token is
+    /// sent verbatim; no key material is logged.
+    pub async fn call_with_bearer(
+        &self,
+        method: &str,
+        params: Value,
+        token: Option<&str>,
+    ) -> Result<Value> {
         let payload = json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -51,8 +63,11 @@ impl RpcClient {
             "params": params,
         })
         .to_string();
+        let authorization = token
+            .map(|token| format!("Authorization: Bearer {token}\r\n"))
+            .unwrap_or_default();
         let request = format!(
-            "POST /rpc HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "POST /rpc HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n{authorization}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
             self.http_addr,
             payload.len(),
             payload

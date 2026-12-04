@@ -35,6 +35,9 @@ strangecoin-api = { path = "crates/strangecoin-api", version = "0.1.0", optional
 strangecoin-indexer = { path = "crates/strangecoin-indexer", version = "0.1.0", optional = true }
 # S4-core-P02: HD wallet layer (BIP-39/44 + SLIP-44 draft coin_type 1234').
 strangecoin-wallet = { path = "crates/strangecoin-wallet", version = "0.1.0" }
+# AI-P06: implement the API crate's async `AgentSessionStore` seam over the
+# RocksDB `meta` CF; exact pin mirrors the workspace-resolved version.
+async-trait = "=0.1.92"
 ctrlc = "3.4"
 uuid = { version = "1.17.0", features = ["v4"] }
 serde = { version = "1.0", features = ["derive"] }

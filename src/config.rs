@@ -106,6 +106,25 @@ pub struct RpcConfig {
     /// Sustained token-bucket budget per client IP (requests/minute).
     #[serde(default = "default_rpc_requests_per_minute")]
     pub requests_per_minute: u32,
+    /// AI-P06: opt-in `agent_*` listener (separate from the `eth_*`/`sc_*`
+    /// port). Requires `enabled = true` as well.
+    #[serde(default)]
+    pub agent_enabled: bool,
+    /// Loopback port of the `agent_*` JSON-RPC listener (default 9002).
+    #[serde(default = "default_rpc_agent_port")]
+    pub agent_port: u16,
+    /// `none` (node holds no agent signing key) or `node_seed` (deterministic
+    /// session subkeys HKDF-derived from the node's long-term seed). Never a
+    /// secret value: keys stay under `keystore/node/`.
+    #[serde(default = "default_rpc_agent_signer")]
+    pub agent_signer: String,
+    /// Deployed `BatchExecutor` address for `agent_signAndSubmitBatch`;
+    /// empty means a typed configuration error (no fabricated txid).
+    #[serde(default)]
+    pub agent_batch_executor: String,
+    /// Session lifetime in block heights (height-based TTL, no wall clock).
+    #[serde(default = "default_rpc_agent_ttl_blocks")]
+    pub agent_ttl_blocks: u64,
 }
 
 fn default_rpc_http_port() -> u16 {
@@ -128,6 +147,18 @@ fn default_rpc_requests_per_minute() -> u32 {
     600
 }
 
+fn default_rpc_agent_port() -> u16 {
+    9002
+}
+
+fn default_rpc_agent_signer() -> String {
+    "none".to_owned()
+}
+
+fn default_rpc_agent_ttl_blocks() -> u64 {
+    3_600
+}
+
 impl Default for RpcConfig {
     fn default() -> Self {
         RpcConfig {
@@ -137,6 +168,11 @@ impl Default for RpcConfig {
             max_connections: default_rpc_max_connections(),
             request_timeout_ms: default_rpc_request_timeout_ms(),
             requests_per_minute: default_rpc_requests_per_minute(),
+            agent_enabled: false,
+            agent_port: default_rpc_agent_port(),
+            agent_signer: default_rpc_agent_signer(),
+            agent_batch_executor: String::new(),
+            agent_ttl_blocks: default_rpc_agent_ttl_blocks(),
         }
     }
 }
@@ -978,6 +1014,18 @@ impl Config {
                 "rpc.requests_per_minute must be non-zero".into(),
             ));
         }
+        // AI-P06: signer mode is a closed enum; height TTL must be positive.
+        if !matches!(self.rpc.agent_signer.as_str(), "none" | "node_seed") {
+            return Err(StrangecoinError::ConfigError(format!(
+                "rpc.agent_signer must be one of \"none\" | \"node_seed\", got {:?}",
+                self.rpc.agent_signer
+            )));
+        }
+        if self.rpc.agent_ttl_blocks == 0 {
+            return Err(StrangecoinError::ConfigError(
+                "rpc.agent_ttl_blocks must be non-zero".into(),
+            ));
+        }
         // S4-core-P05: `[explorer]` sanity — fail at config load, not bind.
         if self.explorer.http_port == 0 {
             return Err(StrangecoinError::ConfigError(
@@ -1034,6 +1082,26 @@ impl Config {
         {
             return Err(StrangecoinError::ConfigError(
                 "metrics.port must be non-zero and distinct from rpc/explorer/indexer ports".into(),
+            ));
+        }
+        // AI-P06: the agent listener gets its own port; never collide with a
+        // listener that may already be bound by this node.
+        if self.rpc.agent_port == 0
+            || self.rpc.agent_port == self.rpc.http_port
+            || self.rpc.agent_port == self.rpc.ws_port
+            || self.rpc.agent_port == self.explorer.http_port
+            || self.rpc.agent_port == self.indexer.http_port
+            || self.rpc.agent_port == self.metrics.port
+            || (self.mcp.enabled
+                && self
+                    .mcp
+                    .http_listen
+                    .parse::<SocketAddr>()
+                    .map(|addr| addr.port() == self.rpc.agent_port)
+                    .unwrap_or(false))
+        {
+            return Err(StrangecoinError::ConfigError(
+                "rpc.agent_port must be non-zero and distinct from other listener ports".into(),
             ));
         }
         // AI-P03 (ADR-0030): a configured `[acp] escrow_contract` must be a
@@ -1905,6 +1973,10 @@ locale = "ru"
         assert_eq!(cfg.rpc.ws_port, 8546);
         assert_eq!(cfg.rpc.max_connections, 100);
         assert_eq!(cfg.rpc.request_timeout_ms, 5_000);
+        assert!(!cfg.rpc.agent_enabled);
+        assert_eq!(cfg.rpc.agent_port, 9002);
+        assert_eq!(cfg.rpc.agent_signer, "none");
+        assert_eq!(cfg.rpc.agent_ttl_blocks, 3_600);
 
         let with_rpc = r#"
 network_id = 3
@@ -1923,6 +1995,11 @@ ws_port = 18546
 max_connections = 12
 request_timeout_ms = 1500
 requests_per_minute = 120
+agent_enabled = true
+agent_port = 19002
+agent_signer = "node_seed"
+agent_batch_executor = "sc1batch"
+agent_ttl_blocks = 720
 "#;
         let cfg: Config = toml::from_str(with_rpc).expect("[rpc] must parse");
         assert!(cfg.rpc.enabled);
@@ -1930,6 +2007,11 @@ requests_per_minute = 120
         assert_eq!(cfg.rpc.ws_port, 18546);
         assert_eq!(cfg.rpc.max_connections, 12);
         assert_eq!(cfg.rpc.request_timeout_ms, 1500);
+        assert!(cfg.rpc.agent_enabled);
+        assert_eq!(cfg.rpc.agent_port, 19002);
+        assert_eq!(cfg.rpc.agent_signer, "node_seed");
+        assert_eq!(cfg.rpc.agent_batch_executor, "sc1batch");
+        assert_eq!(cfg.rpc.agent_ttl_blocks, 720);
         cfg.validate().expect("valid rpc settings must validate");
     }
 
@@ -1949,6 +2031,15 @@ requests_per_minute = 120
         assert!(cfg.validate().is_err());
         cfg.rpc.request_timeout_ms = 5_000;
         cfg.rpc.requests_per_minute = 0;
+        assert!(cfg.validate().is_err());
+        cfg.rpc.requests_per_minute = 600;
+        cfg.rpc.agent_signer = "os_rng".into();
+        assert!(cfg.validate().is_err());
+        cfg.rpc.agent_signer = "none".into();
+        cfg.rpc.agent_ttl_blocks = 0;
+        assert!(cfg.validate().is_err());
+        cfg.rpc.agent_ttl_blocks = 3_600;
+        cfg.rpc.agent_port = cfg.rpc.http_port;
         assert!(cfg.validate().is_err());
     }
 

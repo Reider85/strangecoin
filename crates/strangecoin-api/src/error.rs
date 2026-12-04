@@ -78,6 +78,16 @@ pub enum AgentError {
     /// `agent_sponsorTx` Stage 4 stub, spec §5.3).
     #[error("{0}")]
     NotImplemented(String),
+
+    /// The node has no signing key for agents (`[rpc] agent_signer = "none"`).
+    /// Fails closed before any transaction is built or submitted.
+    #[error("agent signing unavailable: {0}")]
+    SigningUnavailable(String),
+
+    /// No `ActivityIndex` source is configured (`[indexer]` disabled).
+    /// Never substituted with fabricated rows.
+    #[error("agent activity indexer unavailable: {0}")]
+    IndexerUnavailable(String),
 }
 
 impl AgentError {
@@ -103,6 +113,8 @@ impl AgentError {
             // JSON-RPC spec code for "method exists but is disabled" —
             // the agent_sponsorTx Stage 4 stub (spec §5.3 pins -32601).
             AgentError::NotImplemented(_) => -32601,
+            AgentError::SigningUnavailable(_) => -32040,
+            AgentError::IndexerUnavailable(_) => -32017,
         }
     }
 
@@ -124,6 +136,19 @@ impl AgentError {
     /// Create a blockchain operation error
     pub fn blockchain_operation(detail: &str) -> Self {
         AgentError::BlockchainOperation(detail.to_string())
+    }
+}
+
+impl From<BackendError> for AgentError {
+    fn from(err: BackendError) -> Self {
+        match err {
+            BackendError::NotFound(what) => AgentError::AgentNotFound(what),
+            BackendError::Rejected(why) => AgentError::TransactionValidation(why),
+            BackendError::Unsupported(what) => {
+                AgentError::BlockchainOperation(format!("unsupported: {what}"))
+            }
+            BackendError::Internal(why) => AgentError::BlockchainOperation(why),
+        }
     }
 }
 

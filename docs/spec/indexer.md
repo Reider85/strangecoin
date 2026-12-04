@@ -125,9 +125,10 @@ Config validation fails at load on port collisions, `max_page ∉ 1..=1000`, or
    the tip. Rows are honest about it, never silently empty-but-claimed-complete.
 4. **Faucet funds have no on-chain marker** — recognized as ordinary transfers
    from configured hot-wallet addresses; the faucet service emits no event.
-5. **`agent_getActivity` is not wired into the live JSON-RPC listener yet** —
-   the data-source seam and real index client land here; server wiring is
-   AI-P06 (gate §3). Without an index, the method returns a typed error.
+5. **`agent_getActivity` is wired into the opt-in `agent_*` listener** (AI-P06):
+   the node keeps a clone of `IndexerStore`, passes `IndexerActivityClient` as
+   `ActivityIndex` to `AgentApiServer`, and returns a typed `IndexerUnavailable`
+   error (`-32017`) when `[indexer]` is off. No fixture rows are substituted.
 6. **`NoopEscrowVault` remains in production** (AI-P08) — ACP SETTLE/REVOKE
    activity rows record the escrow txid verified by the handler; they do not
    claim that on-chain settlement succeeded.

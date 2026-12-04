@@ -27,12 +27,16 @@
 //! [`migrations`]: migrations
 
 pub mod acp_nonce;
+#[cfg(feature = "rpc")]
+pub mod agent_session;
 pub mod codec;
 #[cfg(feature = "legacy-migrate")]
 pub mod migrations;
 pub mod upgrade;
 
 pub use acp_nonce::MetaNonceStore;
+#[cfg(feature = "rpc")]
+pub use agent_session::{MetaBatchStore, MetaChallengeSink, MetaSessionStore};
 pub use strangecoin_storage::schema;
 pub use strangecoin_storage::{
     // schema::* per S3-P07 task 1 — key constructors + version constants

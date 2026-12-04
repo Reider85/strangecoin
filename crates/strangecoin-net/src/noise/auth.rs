@@ -149,6 +149,13 @@ impl NodeKeypair {
         super::ephemeral::noise_static_seed(&self.inner.seed)
     }
 
+    /// Server seed for AI-P06 agent session subkeys:
+    /// `HKDF-SHA256(seed, info = b"agent_subkey_v1")`. Domain-separated from
+    /// both Noise derivations; stays inside `keystore/node/`, never config.
+    pub fn agent_subkey_seed(&self) -> [u8; 32] {
+        super::ephemeral::agent_subkey_seed(&self.inner.seed)
+    }
+
     /// The raw Ed25519 public key bytes (32).
     pub fn public_key(&self) -> [u8; 32] {
         self.inner.public

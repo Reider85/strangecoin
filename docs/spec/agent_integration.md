@@ -1,14 +1,18 @@
 # Strangecoin AI Agent Integration Spec
 
-**Status:** Implemented v1.1 (2026-12-01, `[S4-core-P02]`) — HD layer live in
-`crates/strangecoin-wallet/`; agent keystore split and live `agent_*` data remain
-Stage 4 follow-ups. HD paths/pins are fixed in ADR-0028 Amendment A.
+**Status:** Implemented v1.2 (2026-12-04, `[AI-P06]`) — HD layer live in
+`crates/strangecoin-wallet/`; the `agent_*` surface is live on the opt-in
+`AgentApiServer` listener (`[rpc] agent_enabled`), with height-based session
+TTL in the node's `meta` CF, signer modes `none`/`node_seed`, real VM dry-run
+costing and indexer-backed activity. The `OperatorKeystore`/`AgentKeystore`
+compile-time split remains a design artifact (ADR-0028 Decision 3). Live
+semantics are pinned in ADR-0028 Amendment C.
 **Implementation prompts:** `analytics/prompt-stage3.md` §9 `AI-P01`, `analytics/prompt-stage4.md` `S4-core-P02`
 **Authoritative ADR:** [ADR-0028](../ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md)
 **Related ADRs:** [ADR-0029](../ADR/0029-mcp-server.md) (MCP), [ADR-0030](../ADR/0030-acp-agent-communication-protocol.md) (ACP), [ADR-0031](../ADR/0031-professional-ui-replacement.md) (Professional UI)
 **Invariants enforced:** #26 (Agent key isolation)
 **Threat vectors mitigated:** V-46 (Agent key theft via MCP stdio pipe)
-**Spec version:** 1.1
+**Spec version:** 1.2
 
 ---
 
@@ -219,8 +223,13 @@ design).
 ## 5. Agent JSON-RPC namespace (`agent_*`)
 
 Stage 4 extends the JSON-RPC surface with these methods (alongside `eth_*`
-and `sc_*`). Full schemas and examples are in `crates/strangecoin-api/src/
-agent/` (or `src/api/agent/`) — implementation per `AI-P04`.
+and `sc_*`). The live listener is `AgentApiServer` (loopback `:9002`, opt-in
+`[rpc] agent_enabled`); implementation lives in
+`crates/strangecoin-api/src/methods.rs` (AI-P04 registry, AI-P06 live wiring).
+AI-P06 additionally registers four management methods (`agent_getSessionInfo`,
+`agent_closeSession`, `agent_getBatchStatus`, `agent_getBatchReceipts`) and
+replaces the faked sponsorship trio with typed Stage 5 stubs — 14 methods
+total, all sourced from injected data.
 
 | Method | Stage 4 | Description |
 |--------|---------|-------------|
@@ -237,25 +246,31 @@ agent/` (or `src/api/agent/`) — implementation per `AI-P04`.
 {
   "method": "agent_getSession",
   "params": {
-    "agent_pubkey": "0x...33_bytes_compressed_secp256k1...",
-    "challenge_signature": "0x...64_bytes_secp256k1_over_challenge..."
+    "agent_pubkey": "02...33_bytes_compressed_secp256k1_hex",
+    "challenge_id": "blake3-of-challenge (step 2 only)",
+    "challenge_signature": "65_bytes_compact_plus_recovery_hex (step 2 only)"
   }
 }
 
-// Response
-{
-  "session_id": "0x...16_bytes_hex...",
-  "expires_at": 1735689600,
-  "scope": ["agent_signAndSubmitBatch", "agent_estimateTaskCost", "agent_getActivity"]
-}
+// Step 1 response (unauthenticated)
+{ "challenge_id": "...", "challenge": "...", "status": "challenge_issued" }
+// Step 2 response
+{ "session_id": "agent_<blake3(pubkey|challenge|height)>",
+  "expires_at_height": 3700, "status": "opened" }
 ```
 
-- `challenge` is a server-provided random 32-byte value; client signs it
-  with agent keypair to prove key ownership.
-- `session_id` is random u128; TTL default 1 hour (config
-  `agent.session_ttl_sec`).
-- Session scope defaults to all `agent_*` methods except `agent_sponsorTx`
-  (stub).
+- AI-P06 implements the two steps inside `agent_getSession` (no separate
+  `agent_getChallenge` method). The 32-byte challenge is an auth-edge random
+  value, single-use, height-TTL and mirrored into the node's RocksDB `meta` CF;
+  the client returns a 65-byte recoverable signature (compact 64 + recovery
+  id). The server recovers the pubkey and requires exact equality.
+- `session_id` is derived from `(pubkey, challenge, height)` — deterministic
+  for one auth exchange, never a random u128. TTL is **height-based**
+  (`[rpc] agent_ttl_blocks`, default 3600) and persisted in `meta` CF; there
+  is no wall-clock field in any session response.
+- Session scope defaults to read/account, submit/batch, activity, sessions
+  and (stub-only) sponsor permissions; `agent_sponsorTx` still returns
+  `-32601` until Stage 5.
 
 ### 5.2. `agent_signAndSubmitBatch`
 
@@ -347,31 +362,33 @@ agent/` (or `src/api/agent/`) — implementation per `AI-P04`.
 {
   "method": "agent_getActivity",
   "params": {
-    "session_id": "0x...",
-    "agent_address": "rsc1...",
-    "filter": {
-      "event_types": ["transfer", "batched_tx", "acp_negotiate", "acp_task", "acp_settle", "acp_revoke"],
-      "time_range": {"from": 1735689600, "to": 1735776000},
-      "limit": 50
-    }
+    "agent_id": "rsc1... or 33-byte agent pubkey hex",
+    "counterparty": "rsc1...",
+    "from_height": 100,
+    "to_height": 200,
+    "limit": 50
   }
 }
 
 // Response
 {
-  "activity": [
-    {"timestamp": 1735689700, "type": "acp_settle", "agent_other": "rsc1...", "amount": "50", "txid": "0x..."},
-    {"timestamp": 1735689650, "type": "acp_task", "agent_other": "rsc1...", "amount": "50", "escrow_txid": "0x..."},
-    {"timestamp": 1735689600, "type": "transfer", "agent_other": "rsc1...", "amount": "100", "txid": "0x..."}
+  "activities": [
+    {"id": "...", "height": 187, "seq": 0, "kind": "batch",
+     "agent_id": "rsc1...", "counterparty": "", "txid": "...", "details": {...}}
   ],
+  "total_count": 1,
   "has_more": false
 }
 ```
 
-- Delegates to Stage 4 indexer (`crates/strangecoin-indexer`).
-- `event_types` — see `docs/spec/acp_messages.md` for ACP types.
-- `time_range` — Unix timestamp range.
-- `limit` — max items per call (default 50, max 200).
+- Delegates to the Stage 4 indexer via `ActivityIndex`; the node passes
+  `IndexerActivityClient` when `[indexer]` is enabled. Without it the method
+  returns a typed `IndexerUnavailable` error (`-32017`) — never fixture rows.
+- `from_height`/`to_height` — height-based pagination; rows sort
+  `(height desc, id asc)`. The spec's old `time_range`/`timestamp` fields are
+  intentionally **not** served: the index stores block heights, not wall-clock
+  values (determinism checklist).
+- `limit` — max items per call (default 50, clamped to 1..=100).
 
 ---
 
@@ -399,8 +416,11 @@ Stage 4 ships SDKs in three languages (per `AI-P05`):
 - **Rust (canonical)** — `crates/strangecoin-sdk/`. `AgentWallet` (HD
   sub-agent + rotating session paths, P02 keystore), `McpClient` (stdio +
   HTTP+SSE with signed-envelope verification), `AcpClient` (signed ACP
-  envelopes + injected `AcpWire`), `AgentClient` (thin `agent_*` wrapper,
-  typed `NotAvailable` until AI-P06).
+  envelopes + injected `AcpWire`), `AgentClient` (thin `agent_*` wrapper;
+  AI-P06 wires the live listener — `RpcClient::call_with_bearer` supplies the
+  session token for write methods, and `get_activity` parses the
+  `{activities, ...}` response). Methods the node disables still return a
+  typed `NotAvailable`.
 - **TypeScript** — `sdk/typescript/`, types generated from Rust with
   `ts-rs =12.0.1` and committed; npm install needs no Rust toolchain. MCP and
   ACP relay transports are injected and fail closed when unavailable.

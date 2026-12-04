@@ -1370,6 +1370,9 @@ pub async fn run_async() {
     // node_id = blake3(signer)).
     #[cfg(feature = "mcp")]
     let mcp_identity = node_identity.clone();
+    // AI-P06: separate HKDF domain of the same node seed for agent subkeys.
+    #[cfg(all(feature = "rpc", feature = "net"))]
+    let agent_identity = node_identity.clone();
     let mut peer_manager_config = config.peer_manager_config();
     peer_manager_config.network_json_path = Some(network_path.clone());
     let peer_manager = Arc::new(strangecoin_net::PeerManager::new(
@@ -1486,6 +1489,10 @@ pub async fn run_async() {
     // bootstrap from the canonical chain — no wall-clock trigger anywhere.
     #[cfg(all(feature = "metrics", feature = "indexer", feature = "net"))]
     let mut metrics_indexer: Option<Arc<strangecoin_indexer::store::IndexerStore>> = None;
+    // AI-P06: the live `agent_getActivity` source is only available when the
+    // indexer opened a store. Otherwise the typed `UnavailableIndex` remains.
+    #[cfg(all(feature = "rpc", feature = "indexer", feature = "net"))]
+    let mut agent_activity: Option<Arc<dyn strangecoin_api::ActivityIndex>> = None;
     #[cfg(all(feature = "indexer", feature = "net"))]
     if config.indexer.enabled {
         match crate::indexer_bridge::open_indexer_store(&config.indexer.path) {
@@ -1513,6 +1520,13 @@ pub async fn run_async() {
                 {
                     metrics_indexer = Some(Arc::clone(&store));
                 }
+                #[cfg(all(feature = "rpc", feature = "indexer", feature = "net"))]
+                {
+                    agent_activity = Some(Arc::new(strangecoin_indexer::IndexerActivityClient {
+                        store: Arc::clone(&store),
+                    })
+                        as Arc<dyn strangecoin_api::ActivityIndex>);
+                }
                 let schema_data = strangecoin_indexer::IndexerSchemaData {
                     store,
                     events: service.broadcast_sender(),
@@ -1539,6 +1553,97 @@ pub async fn run_async() {
             }
             Err(err) => {
                 error!(target: "indexer", %err, "indexer database not opened; listener not started");
+            }
+        }
+    }
+
+    // AI-P06 (ADR-0028 Amendment C): opt-in `agent_*` listener. It is kept
+    // separate from the eth_*/sc_* server (single permission matrix there),
+    // and its data sources are injected — no hardcoded agent data in the node.
+    #[cfg(all(feature = "rpc", feature = "net"))]
+    if config.rpc.enabled && config.rpc.agent_enabled {
+        use crate::storage::{MetaBatchStore, MetaChallengeSink, MetaSessionStore};
+        use strangecoin_api::{
+            auth::AuthMiddleware, session::AgentSessionManager, ActivityIndex, AgentApiServer,
+            AgentBackend, AgentSessionStore, ApiContext, BatchStore, ChallengeSink, ChallengeStore,
+            HeightNow, ServerConfig, SignerMode, UnavailableIndex,
+        };
+
+        let signer_mode = match config.rpc.agent_signer.as_str() {
+            "node_seed" => SignerMode::NodeSeed,
+            _ => SignerMode::None,
+        };
+        let subkey_seed = if signer_mode == SignerMode::NodeSeed {
+            Some(agent_identity.agent_subkey_seed())
+        } else {
+            None
+        };
+        let agent_config = ServerConfig {
+            listen_addr: std::net::SocketAddr::from(([127, 0, 0, 1], config.rpc.agent_port)),
+            session_timeout: config.rpc.agent_ttl_blocks,
+            max_sessions_per_agent: 10,
+            enable_cors: false,
+            enable_rate_limit: true,
+            rate_limit_per_minute: config.rpc.requests_per_minute.max(1) as usize,
+            challenge_ttl_sec: config.rpc.agent_ttl_blocks,
+            subkey_seed,
+            batch_executor: config.rpc.agent_batch_executor.clone(),
+            escrow_vault: config.acp.contract_option().unwrap_or_default(),
+            batch_gas_limit: 200_000,
+            activity_scan_blocks: 1_000,
+        };
+        let engine = node.blockchain.storage_engine();
+        let facade = node.blockchain.clone();
+        let height_now: HeightNow =
+            Arc::new(move || facade.tip().map(|block| block.index).unwrap_or(0));
+        let auth = Arc::new(AuthMiddleware::new());
+        let challenges = Arc::new(ChallengeStore::new_height(
+            config.rpc.agent_ttl_blocks,
+            Arc::clone(&height_now),
+            Arc::new(MetaChallengeSink::new(Arc::clone(&engine))) as Arc<dyn ChallengeSink>,
+        ));
+        let sessions = Arc::new(AgentSessionManager::new_height_based(
+            Arc::new(MetaSessionStore::new(Arc::clone(&engine))) as Arc<dyn AgentSessionStore>,
+            auth.auth().clone(),
+            config.rpc.agent_ttl_blocks,
+            10,
+            Arc::clone(&height_now),
+        ));
+        let backend = Arc::clone(&node.blockchain) as Arc<dyn AgentBackend>;
+        #[cfg(all(feature = "rpc", feature = "indexer", feature = "net"))]
+        let activity: Arc<dyn ActivityIndex> = agent_activity
+            .take()
+            .unwrap_or_else(|| Arc::new(UnavailableIndex) as Arc<dyn ActivityIndex>);
+        #[cfg(not(all(feature = "rpc", feature = "indexer", feature = "net")))]
+        let activity: Arc<dyn ActivityIndex> = Arc::new(UnavailableIndex);
+        let context = Arc::new(ApiContext::new_live(
+            sessions,
+            auth,
+            challenges,
+            backend,
+            Arc::new(agent_config.clone()),
+            activity,
+            height_now,
+            Arc::new(MetaBatchStore::new(Arc::clone(&engine))) as Arc<dyn BatchStore>,
+            signer_mode,
+        ));
+        match AgentApiServer::new_live(agent_config, context).await {
+            Ok(server) => {
+                let agent_shutdown = Arc::clone(&shutdown);
+                tokio::spawn(async move {
+                    if let Err(err) = server.serve_with_shutdown(agent_shutdown).await {
+                        error!(target: "agent_rpc", %err, "agent JSON-RPC server exited");
+                    }
+                });
+                info!(
+                    target: "agent_rpc",
+                    port = config.rpc.agent_port,
+                    signer = %config.rpc.agent_signer,
+                    "agent JSON-RPC listener enabled (opt-in)"
+                );
+            }
+            Err(err) => {
+                error!(target: "agent_rpc", %err, "agent JSON-RPC server setup failed");
             }
         }
     }

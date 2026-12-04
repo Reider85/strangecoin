@@ -111,7 +111,15 @@ confirmed by commits).
   escrows settled on-chain). ADR-0028 Amendment B fixes the language choices;
   the AI-P08 gate deviation and the one-chain/N-agents devnet scope are
   recorded there as explicit FBPs. Sponsored tx and TS/Python ACP relay stay
-  typed stubs — no fabricated results.
+     typed stubs — no fabricated results.
+ - **Live agent RPC** (`[AI-P06]`, 2026-12-04): opt-in `AgentApiServer` on
+   loopback `:9002` (`[rpc] agent_enabled`) with 14 live `agent_*` methods;
+   two-step challenge/signature session auth with height-based TTL persisted
+   in the node's RocksDB `meta` CF, `none`/`node_seed` signer modes (no config
+   secrets), real signed `BatchExecutor` submissions, read-only VM cost
+   estimates and indexer-backed `agent_getActivity` (typed `-32017` without an
+   index). All AI-P04 fixture returns removed; `agent_sponsorTx` stays a typed
+   Stage 5 stub. ADR-0028 Amendment C; spec v1.2; `tests/agent_rpc.rs`.
 
 ### Breaking changes (pre-mainnet; после тега `v3.0.0-stage3` — только через SCIP + activation height)
 
@@ -124,7 +132,7 @@ confirmed by commits).
 
 - **Stage 4 core**: all P01..P08 prompts and the AI-P05 extension are
   implemented; remaining Stage 4 work is the residual and verification tracks
-  (`S4-res-P01..P04`, `S4-VER-P01/P02`) plus later AI-P06..P09.
+   (`S4-res-P01..P04`, `S4-VER-P01/P02`) plus later AI-P07..P09.
 - **Production ACP settlement**: `NoopEscrowVault` remains until AI-P08; the
   3-agent e2e uses a chain-backed test adapter (ADR-0028 Amendment B).
 - **TypeScript SDK locally unverified**: no Node.js/npm on the development

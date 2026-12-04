@@ -51,8 +51,64 @@ and the AI-P08 gate deviation.**
 - **Sponsored tx** stays a typed `NotImplementedUntilStage5` stub (ADR-0032);
   the cookbook demonstrates a working batched tx instead.
 - **SLIP-44** registration remains an ops action outside the code track;
-  `docs/SLIP44-registration.md` stays Draft / "not submitted". No PR link is
-  invented here (FBP08/FBP11 precedent).
+   `docs/SLIP44-registration.md` stays Draft / "not submitted". No PR link is
+   invented here (FBP08/FBP11 precedent).
+
+**Amendment C (2026-12-04, AI-P06) — live `agent_*` semantics, height-based
+sessions, signer modes and the honest stub boundary.** The 12 AI-P04 method
+registrations plus two spec-named methods (`agent_estimateTaskCost`,
+`agent_sponsorTx`) become a live service; no method returns fixture data.
+
+- **Transport.** The live surface is a separate `AgentApiServer` listener
+  (default loopback `:9002`), enabled by `[rpc] agent_enabled` on top of
+  `[rpc] enabled`. It is deliberately NOT folded into the `eth_*`/`sc_*`
+  `JsonRpcServer` dispatch: that keeps the existing permission matrix and
+  request path unchanged, and gives agents an independently rate-limited
+  endpoint. Both listeners share the node's shutdown flag. The `agent_*`
+  permission matrix from AI-P04 is preserved verbatim; the transport adds
+  session-token auth and per-session rate limiting on top.
+- **Session handshake.** `agent_getSession` is a two-step flow inside one
+  method name (no extra `agent_getChallenge` registration): step 1
+  `{agent_pubkey}` issues a single-use challenge; step 2
+  `{agent_pubkey, challenge_signature}` verifies a recoverable secp256k1
+  signature over that challenge, consumes it, and opens the session. This
+  is a deviation from spec §5.1's separate challenge method, chosen to keep
+  the agreed 12+2 method set. Session/challenge records live in the node's
+  RocksDB `meta` CF (`agent/session/<id>`, `agent/challenge/<id>`) with a
+  canonical binary value (BE heights); **TTL is height-based** —
+  `expires_at_height = tip_height + agent_ttl_blocks`, evaluated through an
+  injected height edge (production reads the facade tip; tests substitute
+  height). No wall clock enters TTL or any returned field.
+- **Signer modes.** `[rpc] agent_signer` is `none` (default) or `node_seed`.
+  `none` means the node holds no signing key for agents:
+  `agent_signAndSubmitBatch` returns a typed signing-unavailable error
+  **before** touching the chain. `node_seed` derives per-session secp256k1
+  subkeys via `HKDF-SHA256(long_term_node_seed, info=b"agent_subkey_v1")`
+  and the existing `derive_session_subkey` KDF; secrets are never read from
+  or written to `config.toml` (they stay under `keystore/node/`). The
+  operator-owned wallet and the agent session subkeys remain distinct key
+  domains; `OperatorKeystore` / `AgentKeystore` compile-time split (Decision
+  3) is still a design artifact — this amendment does not claim it landed.
+- **Batch.** `agent_signAndSubmitBatch` builds one `BatchExecutor.execute`
+  `Call` tx from the encoded entries, signs it with the session subkey,
+  submits through the live facade, and reports derived txids
+  `blake3(batch_tx‖index_be)` per spec §5.2. `agent_getBatchStatus` /
+  `agent_getBatchReceipts` read persisted batch records plus real tx
+  confirmation state; absent receipts are reported honestly (no tip-only
+  fabrication). Empty `agent_batch_executor` is a typed configuration error.
+- **Cost.** `agent_estimateTaskCost` is a real read-only VM dry-run through
+  `AgentBackend::simulate_call` plus the ACP escrow formula from
+  `docs/spec/agent_integration.md` §5.4 (deposit + settle = 2 on-chain txs).
+  ADR-0030 defines no numeric gas constant and `FEE_SC_PER_GAS = 0` until
+  Stage 5 EIP-1559 (ADR-0032), so `fee_sc`/`acp_escrow_cost_sc` are honestly
+  zero-valued and labelled "fixed fees until Stage 5" — no invented price.
+- **Activity and stubs.** `agent_getActivity` reads the S4-core-P07
+  `ActivityIndex` supplied by `[indexer]`; without an index it returns a
+  dedicated typed `IndexerUnavailable` error — never fixture rows. The
+  response remains `{activities, total_count, has_more}` (the SDK's
+  array-shaped parser is corrected instead). `agent_sponsorTx` and the
+  AI-P04 sponsorship trio are typed `-32601` stubs referencing Stage 5
+  paymaster (ADR-0032); their former literal sponsorship rows are deleted.
 
 ## Context
 

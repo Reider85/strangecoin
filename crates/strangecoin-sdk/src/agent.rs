@@ -150,11 +150,11 @@ impl WalletSigner for AgentWallet {
     }
 }
 
-/// High-level `agent_*` JSON-RPC client (AI-P04 surface).
+/// High-level `agent_*` JSON-RPC client (AI-P04 surface, live since AI-P06).
 ///
-/// The RPC server is not wired into the node until AI-P06, so unsupported
-/// methods surface as a typed error with the prompting prompt id. No method
-/// returns hardcoded activity or session data.
+/// The node exposes these methods through its opt-in `[rpc] agent_enabled`
+/// listener (`AgentApiServer`). Methods the node lacks still surface as a
+/// typed error; no method returns hardcoded activity or session data.
 pub struct AgentClient {
     rpc: RpcClient,
 }
@@ -204,9 +204,16 @@ impl AgentClient {
                 json!([{ "session_id": session_id, "agent_address": agent_address }]),
             )
             .await?;
-        let items = value.as_array().ok_or_else(|| {
-            SdkError::InvalidResponse("agent_getActivity did not return an array".into())
-        })?;
+        // AI-P06: the server returns `{activities, total_count, has_more}`
+        // (height-based pagination). Older array responses are still accepted
+        // for compatibility with offline test servers.
+        let items = value
+            .get("activities")
+            .and_then(serde_json::Value::as_array)
+            .or_else(|| value.as_array())
+            .ok_or_else(|| {
+                SdkError::InvalidResponse("agent_getActivity did not return activities".into())
+            })?;
         items
             .iter()
             .map(|item| {

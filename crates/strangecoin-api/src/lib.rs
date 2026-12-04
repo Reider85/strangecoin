@@ -62,14 +62,18 @@ pub use backend::{
     AgentBackend, ChainBackend, ChainEvent, ConfirmedTx, MockBackend, MockChainBackend, SimOutcome,
     TxConfirmation, TxRecord,
 };
-pub use context::{derive_session_subkey, subkey_address, ApiContext, ChallengeStore};
+pub use context::{
+    derive_session_subkey, far_future_datetime, subkey_address, ApiContext, BatchRecord,
+    BatchStore, ChallengeRecord, ChallengeSink, ChallengeStore, HeightNow, InMemoryBatchStore,
+    InMemoryChallengeSink, SignerMode,
+};
 pub use error::{AgentError, AgentResult, RpcError, RpcResult};
 pub use rate_limit::{TokenBucketConfig, TokenBucketRateLimiter};
 pub use server::{
     AgentApiServer, JsonRpcServer, RequestMetrics, RpcServerConfig, RpcState, ServerConfig,
     ServerState,
 };
-pub use session::{AgentSession, AgentSessionManager};
+pub use session::{AgentSession, AgentSessionManager, AgentSessionStore};
 
 // Re-export commonly used types
 pub use strangecoin_core::{types::*, Transaction};

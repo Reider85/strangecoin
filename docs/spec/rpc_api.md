@@ -33,8 +33,13 @@ HTTP/WS transport (crates/strangecoin-api)
         → RocksDB indices (S3-P09), mempool, read_only VM path, EventBus
 ```
 
-The 12 `agent_*` methods from AI-P04 remain a separate registry (their live
-wiring is **AI-P06**) and are deliberately not served by this endpoint.
+The `agent_*` methods (AI-P04's twelve plus `agent_estimateTaskCost` /
+`agent_sponsorTx`) are served by a **separate** `AgentApiServer` listener
+(loopback `:9002`, enabled by `[rpc] agent_enabled` on top of `[rpc] enabled`).
+They are deliberately not mixed into this endpoint's dispatch: the
+`eth_*`/`sc_*` permission matrix and timeout path stay unchanged. See
+`docs/spec/agent_integration.md` and ADR-0028 Amendment C for the live
+semantics (height-based sessions, signer modes, indexer-backed activity).
 
 ## 2. Transport and framing
 
@@ -151,10 +156,16 @@ ws_port = 8546
 max_connections = 100
 request_timeout_ms = 5000
 requests_per_minute = 600
+# AI-P06: separate agent_* listener (requires enabled = true)
+agent_enabled = false
+agent_port = 9002
+agent_signer = "none"   # or "node_seed" (HKDF from keystore/node seed)
+agent_batch_executor = ""  # deployed BatchExecutor address
+agent_ttl_blocks = 3600     # height-based session/challenge TTL
 ```
 
-`Config::validate` rejects zero/duplicate ports, zero limits and zero timeout
-at load time. Loopback binding is deliberate; public exposure requires an
+`Config::validate` rejects zero/duplicate ports, zero limits, zero timeout,
+an unknown `agent_signer` and a zero `agent_ttl_blocks` at load time. Loopback binding is deliberate; public exposure requires an
 operator-controlled reverse proxy. `--headless` forces the headless loop even
 when the `gui` feature is compiled in, so `cargo run --release -- --headless`
 plus `[rpc] enabled = true` yields a pure headless RPC node.

@@ -16,15 +16,70 @@ use secp256k1::{PublicKey, SecretKey};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use crate::activity::{ActivityIndex, UnavailableIndex};
 use crate::auth::AuthMiddleware;
 use crate::backend::AgentBackend;
 use crate::error::{AgentError, AgentResult};
 use crate::server::ServerConfig;
 use crate::session::AgentSessionManager;
+use strangecoin_core::types::AgentId;
 
 /// Outstanding challenges cap — issuance refuses past it (DoS guard for
-/// the unauthenticated `agent_getChallenge` endpoint).
+/// the unauthenticated challenge-issuance path).
 pub const MAX_PENDING_CHALLENGES: usize = 10_000;
+
+/// Injected height edge. Production reads the chain tip; tests substitute a
+/// fixed or advanced value. No wall clock enters session/challenge TTL.
+pub type HeightNow = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// Whether this node may sign agent batches. `None` is the honest default:
+/// the node stores no agent signing key and fails closed before submitting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignerMode {
+    None,
+    NodeSeed,
+}
+
+/// Persisted record of one signed batch (AI-P06). The outer tx is the only
+/// on-chain transaction; entry txids are derived from it.
+#[derive(Debug, Clone)]
+pub struct BatchRecord {
+    pub batch_id: String,
+    pub session_id: String,
+    pub agent_id: AgentId,
+    pub created_height: u64,
+    pub outer_txid: String,
+    pub txids: Vec<String>,
+    pub entry_count: usize,
+}
+
+/// Storage seam for batch status/receipts. The node implements it over the
+/// RocksDB `meta` CF; tests use [`InMemoryBatchStore`].
+#[async_trait::async_trait]
+pub trait BatchStore: Send + Sync {
+    async fn put(&self, record: &BatchRecord) -> AgentResult<()>;
+    async fn get(&self, batch_id: &str) -> AgentResult<Option<BatchRecord>>;
+}
+
+#[derive(Default)]
+pub struct InMemoryBatchStore {
+    records: RwLock<HashMap<String, BatchRecord>>,
+}
+
+#[async_trait::async_trait]
+impl BatchStore for InMemoryBatchStore {
+    async fn put(&self, record: &BatchRecord) -> AgentResult<()> {
+        self.records
+            .write()
+            .await
+            .insert(record.batch_id.clone(), record.clone());
+        Ok(())
+    }
+
+    async fn get(&self, batch_id: &str) -> AgentResult<Option<BatchRecord>> {
+        Ok(self.records.read().await.get(batch_id).cloned())
+    }
+}
 
 /// Everything the `agent_*` method layer executes against.
 pub struct ApiContext {
@@ -42,12 +97,18 @@ pub struct ApiContext {
     pub backend: Arc<dyn AgentBackend>,
     /// Server configuration (batch executor / escrow addresses, limits).
     pub config: Arc<ServerConfig>,
+    /// Source for `agent_getActivity` — a typed error when unavailable.
+    pub activity: Arc<dyn ActivityIndex>,
+    /// Injected chain height for height-based TTL (auth edge, no clock).
+    pub height_now: HeightNow,
+    /// Batch status/receipt store (`meta` CF in the node).
+    pub batch_store: Arc<dyn BatchStore>,
+    /// Whether this node may sign batches with derived session subkeys.
+    pub signer_mode: SignerMode,
 }
 
 impl ApiContext {
-    /// Assemble a context. Used by
-    /// [`crate::AgentApiServer`](crate::AgentApiServer) in production and
-    /// by [`ApiContext::for_tests`] in test code.
+    /// Assemble a test/offline context with honest unavailable defaults.
     pub fn new(
         session_manager: Arc<AgentSessionManager>,
         auth: Arc<AuthMiddleware>,
@@ -61,6 +122,38 @@ impl ApiContext {
             subkeys: Arc::new(RwLock::new(HashMap::new())),
             backend,
             config,
+            activity: Arc::new(UnavailableIndex),
+            height_now: Arc::new(|| 0),
+            batch_store: Arc::new(InMemoryBatchStore::default()),
+            signer_mode: SignerMode::None,
+        }
+    }
+
+    /// Assemble the live node context (AI-P06). Every data source is
+    /// injected: no method may fall back to fixture data.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_live(
+        session_manager: Arc<AgentSessionManager>,
+        auth: Arc<AuthMiddleware>,
+        challenges: Arc<ChallengeStore>,
+        backend: Arc<dyn AgentBackend>,
+        config: Arc<ServerConfig>,
+        activity: Arc<dyn ActivityIndex>,
+        height_now: HeightNow,
+        batch_store: Arc<dyn BatchStore>,
+        signer_mode: SignerMode,
+    ) -> Self {
+        ApiContext {
+            session_manager,
+            auth,
+            challenges,
+            subkeys: Arc::new(RwLock::new(HashMap::new())),
+            backend,
+            config,
+            activity,
+            height_now,
+            batch_store,
+            signer_mode,
         }
     }
 
@@ -84,24 +177,65 @@ impl ApiContext {
 
 /// One outstanding authentication challenge (spec §5.1).
 #[derive(Debug, Clone)]
-struct ChallengeRecord {
+pub struct ChallengeRecord {
+    pub challenge_id: String,
     /// The agent pubkey the challenge was issued for.
-    agent_pubkey: [u8; 33],
+    pub agent_pubkey: [u8; 33],
     /// The 32-byte value the client must sign.
-    challenge: [u8; 32],
-    /// Expiry (wall clock — auth edge, precedent: session `expires_at`).
-    expires_at: DateTime<Utc>,
+    pub challenge: [u8; 32],
+    /// Wall-clock expiry (legacy in-memory mode only).
+    pub expires_at: DateTime<Utc>,
+    pub created_height: u64,
+    /// Height-based expiry (live mode; `None` = legacy wall clock).
+    pub expires_at_height: Option<u64>,
+}
+
+/// Durable seam for height-based challenges (the node's `meta` CF).
+#[async_trait::async_trait]
+pub trait ChallengeSink: Send + Sync {
+    async fn put(&self, record: &ChallengeRecord) -> AgentResult<()>;
+    async fn take(&self, id: &str) -> AgentResult<Option<ChallengeRecord>>;
+    async fn sweep(&self, height: u64) -> AgentResult<usize>;
+}
+
+#[derive(Default)]
+pub struct InMemoryChallengeSink {
+    records: RwLock<HashMap<String, ChallengeRecord>>,
+}
+
+#[async_trait::async_trait]
+impl ChallengeSink for InMemoryChallengeSink {
+    async fn put(&self, record: &ChallengeRecord) -> AgentResult<()> {
+        self.records
+            .write()
+            .await
+            .insert(record.challenge_id.clone(), record.clone());
+        Ok(())
+    }
+
+    async fn take(&self, id: &str) -> AgentResult<Option<ChallengeRecord>> {
+        Ok(self.records.write().await.remove(id))
+    }
+
+    async fn sweep(&self, height: u64) -> AgentResult<usize> {
+        let mut records = self.records.write().await;
+        let before = records.len();
+        records.retain(|_, rec| rec.expires_at_height.is_none_or(|h| h > height));
+        Ok(before - records.len())
+    }
 }
 
 /// Single-use, TTL-bound challenge store for the session-open flow.
 ///
-/// Challenges and ids use `Uuid::v4` (OS randomness) — the same
-/// precedent as session ids in [`AgentSessionManager`]: auth-layer
-/// unpredictability, not a consensus/network/storage path (Stage 2
-/// determinism checklist scope).
+/// Legacy in-memory mode uses wall-clock TTL and `Uuid::v4` (auth edge,
+/// not consensus). Live mode uses an injected height and an optional
+/// durable [`ChallengeSink`] — no wall clock in the TTL decision.
 pub struct ChallengeStore {
     ttl: Duration,
     inner: RwLock<HashMap<String, ChallengeRecord>>,
+    ttl_blocks: Option<u64>,
+    height_now: Option<HeightNow>,
+    sink: Option<Arc<dyn ChallengeSink>>,
 }
 
 impl ChallengeStore {
@@ -110,6 +244,25 @@ impl ChallengeStore {
         ChallengeStore {
             ttl: Duration::from_secs(ttl_secs.max(1)),
             inner: RwLock::new(HashMap::new()),
+            ttl_blocks: None,
+            height_now: None,
+            sink: None,
+        }
+    }
+
+    /// Live height-based store: TTL is measured in block heights, and
+    /// challenges are mirrored into `sink` before being returned.
+    pub fn new_height(
+        ttl_blocks: u64,
+        height_now: HeightNow,
+        sink: Arc<dyn ChallengeSink>,
+    ) -> Self {
+        ChallengeStore {
+            ttl: Duration::from_secs(u64::MAX),
+            inner: RwLock::new(HashMap::new()),
+            ttl_blocks: Some(ttl_blocks.max(1)),
+            height_now: Some(height_now),
+            sink: Some(sink),
         }
     }
 
@@ -128,12 +281,85 @@ impl ChallengeStore {
         inner.insert(
             id.clone(),
             ChallengeRecord {
+                challenge_id: id.clone(),
                 agent_pubkey,
                 challenge,
                 expires_at: Utc::now() + chrono::Duration::from_std(self.ttl).unwrap_or_default(),
+                created_height: 0,
+                expires_at_height: None,
             },
         );
         Ok((id, challenge))
+    }
+
+    /// Live challenge issuance: single-use, height-TTL, durably mirrored.
+    /// The random bytes come from the auth edge (never consensus state);
+    /// the *expiry* is a pure function of the injected height.
+    pub async fn issue_at(&self, agent_pubkey: [u8; 33]) -> AgentResult<(String, [u8; 32])> {
+        let ttl = self.ttl_blocks.ok_or_else(|| {
+            AgentError::InternalError("challenge store is not height-based".into())
+        })?;
+        let height = self
+            .height_now
+            .as_ref()
+            .ok_or_else(|| AgentError::InternalError("height edge is missing".into()))?(
+        );
+        if self.inner.read().await.len() >= MAX_PENDING_CHALLENGES {
+            return Err(AgentError::RateLimitExceeded);
+        }
+        let mut challenge = [0u8; 32];
+        challenge[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+        challenge[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+        let id = hex::encode(blake3::hash(&challenge).as_bytes());
+        let record = ChallengeRecord {
+            challenge_id: id.clone(),
+            agent_pubkey,
+            challenge,
+            expires_at: DateTime::<Utc>::MAX_UTC,
+            created_height: height,
+            expires_at_height: Some(height.saturating_add(ttl)),
+        };
+        if let Some(sink) = &self.sink {
+            sink.put(&record).await?;
+        }
+        self.inner.write().await.insert(id.clone(), record);
+        Ok((id, challenge))
+    }
+
+    /// Live challenge consumption: durable take first, single-use, height
+    /// TTL and pubkey binding. No wall clock is read.
+    pub async fn consume_at(&self, id: &str, agent_pubkey: [u8; 33]) -> AgentResult<[u8; 32]> {
+        let height = self
+            .height_now
+            .as_ref()
+            .ok_or_else(|| AgentError::InternalError("height edge is missing".into()))?(
+        );
+        let record = match &self.sink {
+            Some(sink) => sink.take(id).await?,
+            None => self.inner.write().await.remove(id),
+        }
+        .ok_or_else(|| AgentError::AuthenticationFailed("unknown or used challenge".into()))?;
+        self.inner.write().await.remove(id);
+        if record.expires_at_height.is_none_or(|h| height >= h) {
+            return Err(AgentError::AuthenticationFailed("challenge expired".into()));
+        }
+        if record.agent_pubkey != agent_pubkey {
+            return Err(AgentError::AuthenticationFailed(
+                "challenge issued for a different key".into(),
+            ));
+        }
+        Ok(record.challenge)
+    }
+
+    /// Drop expired challenges at the given height (deterministic sweep).
+    pub async fn sweep_at(&self, height: u64) -> AgentResult<usize> {
+        if let Some(sink) = &self.sink {
+            sink.sweep(height).await?;
+        }
+        let mut inner = self.inner.write().await;
+        let before = inner.len();
+        inner.retain(|_, rec| rec.expires_at_height.is_none_or(|h| h > height));
+        Ok(before - inner.len())
     }
 
     /// Consume a challenge: single-use (removed), TTL-checked, bound to
@@ -187,6 +413,13 @@ pub fn derive_session_subkey(server_seed: &[u8; 32], session_id: &str) -> Secret
         }
         counter = counter.wrapping_add(1); // astronomically rare retry
     }
+}
+
+/// Sentinel for records whose authority is a block height, not wall clock.
+/// Exposed so the node can build `ChallengeRecord`s without a direct
+/// `chrono` dependency.
+pub fn far_future_datetime() -> DateTime<Utc> {
+    DateTime::<Utc>::MAX_UTC
 }
 
 /// Bech32 address of a session subkey on `chain_id`.
