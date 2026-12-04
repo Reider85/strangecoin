@@ -100,6 +100,13 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
+      # [AI-P05] ts-rs is exact-pinned (ADR-0028 Amendment B): generated TS
+      # types are committed, so a version bump changes the generated contract.
+      - dependency-name: "ts-rs"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
     groups:
       cargo-minor:
         update-types:
@@ -132,3 +139,25 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
+
+  # AI-P05: language SDK packages ship separately from the Rust workspace.
+  # TypeScript types are generated from Rust; typescript is a build-only dep.
+  - package-ecosystem: npm
+    directory: "/sdk/typescript"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    labels:
+      - dependencies
+    ignore:
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
+
+  - package-ecosystem: pip
+    directory: "/sdk/python"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    labels:
+      - dependencies

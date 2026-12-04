@@ -14,6 +14,7 @@ pub use strangecoin::devnet_core::{
 use strangecoin::test_support::craft_block_at;
 use strangecoin::BlockchainFacade;
 use strangecoin_core::abi::{AbiParam, AbiValue};
+use strangecoin_core::serialize::txid;
 use strangecoin_core::types::Block;
 use strangecoin_core::vm::TxStatus;
 use strangecoin_core::Transaction;
@@ -57,6 +58,37 @@ impl Devnet {
             facade,
             signer,
         })
+    }
+
+    /// AI-P05: fund an agent address directly from the deterministic dev
+    /// account in a crafted block (no faucet process, no wall clock/RNG).
+    /// The returned txid is the canonical on-chain transfer id.
+    pub fn fund_agent(&mut self, address: &str, amount: u64) -> Result<[u8; 32]> {
+        self.fund_agent_from(0, address, amount)
+    }
+
+    /// Same deterministic transfer from a specific DEV account (0..9).
+    /// Each account holds `DEVNET_PREFUND_AMOUNT`, so at most one full-size
+    /// funding per account — the CLI agent devnet rotates through them.
+    pub fn fund_agent_from(
+        &mut self,
+        dev_index: u32,
+        address: &str,
+        amount: u64,
+    ) -> Result<[u8; 32]> {
+        if dev_index as usize >= DEVNET_PREFUND_ACCOUNTS {
+            return Err(SdkError::Other(format!(
+                "dev account index {dev_index} outside 0..{DEVNET_PREFUND_ACCOUNTS}"
+            )));
+        }
+        let signer = InMemorySigner::new(dev_account_secret(dev_index)?, DEVNET_CHAIN_ID)?;
+        let source = signer.address().to_string();
+        let nonce = self.facade.get_nonce(&source);
+        let mut tx = Transaction::transfer(&source, address, amount, nonce, DEVNET_CHAIN_ID);
+        signer.sign_transaction(&mut tx, crate::contract::DEFAULT_DERIVATION_PATH)?;
+        let transaction_id = txid(&tx);
+        craft_block_at(&self.facade, vec![tx], self.next_timestamp());
+        Ok(transaction_id)
     }
 
     /// Fork from a regtest snapshot (ADR-0026 commitment-verified import).
@@ -163,5 +195,23 @@ impl Devnet {
 
     pub fn source_path(&self) -> &Path {
         self._dir.path()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fund_agent_uses_the_dev_account_balance() {
+        let mut devnet = Devnet::new().unwrap();
+        let source = devnet.funded_address().to_string();
+        assert_eq!(devnet.facade().get_balance(&source), DEVNET_PREFUND_AMOUNT);
+        let recipient = dev_account_address(1).unwrap();
+        devnet.fund_agent(&recipient, 10).unwrap();
+        assert_eq!(
+            devnet.facade().get_balance(&recipient),
+            DEVNET_PREFUND_AMOUNT + 10
+        );
     }
 }

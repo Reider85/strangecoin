@@ -1,0 +1,18 @@
+{
+  "name": "@strangecoin/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript agent SDK for Strangecoin (AI-P05): JSON-RPC + MCP client helpers",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node dist/tests/run.js"
+  },
+  "devDependencies": {
+    "typescript": "=5.9.2",
+    "@types/node": "=22.10.2"
+  }
+}

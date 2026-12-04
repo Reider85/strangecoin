@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "strangecoin-sdk"
+version = "0.1.0"
+description = "Pure-Python agent SDK for Strangecoin (AI-P05): JSON-RPC + MCP + LangChain/AutoGen/CrewAI wrappers"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+dependencies = []
+
+[project.optional-dependencies]
+frameworks = ["langchain-core>=0.1", "autogen-agentchat>=0.2", "crewai>=0.28"]
+
+[tool.setuptools]
+packages = ["strangecoin_sdk"]

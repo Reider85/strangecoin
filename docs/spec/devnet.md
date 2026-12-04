@@ -111,3 +111,32 @@ connection budget `-32046`, request timeout `-32603`).
 - `src/cli/devnet.rs` (3 new) + `src/devnet_core.rs` (2 new) unit tests.
 - Full `cargo test --workspace` on this Windows host remains a measured
   budget/link risk (AGENTS.md); chunked suites were run instead.
+
+## 9. Agent devnet (`[AI-P05]`)
+
+`cargo strangecoin agent devnet [--agents N] [--fund SC] [--out path]`
+(`crates/strangecoin-cli/src/agent_devnet.rs`, `tools/devnet/agent/README.md`) is
+the one-command agent onboarding surface:
+
+1. Open a fresh in-process regtest chain with the P04 deterministic dev accounts
+   (`timestamp = height × 1s`, no wall clock/RNG).
+2. Derive N agent roots `m/44'/1234'/SHA256("agent-<i>")'` from the public
+   DEVNET ONLY mnemonic; compute each bech32 address and compressed ACP
+   `agent_id`.
+3. Fund every agent with a real crafted transfer from a distinct DEV account
+   (index `i` uses account `i`, 0-based) and return the canonical txid. Each
+   DEV account holds exactly `DEVNET_PREFUND_AMOUNT = 1000` raw units.
+4. Emit JSONL `{index, agent_id, address, acp_agent_id, txid}` to stdout or
+   `--out`; this is the ACP bootstrap manifest consumed by the agent cookbook
+   and `tests/agents_three_party.rs`.
+5. Bounds: `agents = 1..=10` (one full funding per DEV account), `fund = 1..=1000`.
+   Chain id 3 only — mainnet/testnet material is never touched.
+
+**FBP (ADR-0028 Amendment B):** the prompt's literal "N nodes" is not produced.
+P04 devnet nodes are isolated RPC-only processes with no P2P, so N of them
+cannot share a chain; a multi-node P2P devnet is Stage 5+. This command starts
+one chain and bootstraps N agent identities on it. It does **not** call the
+faucet process: funding is a direct dev-account transfer in the same chain,
+which is deterministic and avoids the faucet hot-wallet nonce caveat
+(`docs/spec/faucet.md` FBP 7). The faucet's `fund-agent` JSONL remains the
+testnet/regtest service path for external agents.

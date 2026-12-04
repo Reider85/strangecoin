@@ -93,13 +93,12 @@ suffixes. Canonical CLI/SDK spelling: `m/44'/1234'/account'/change/index`.
 
 ### 2.4. SLIP-44 registration
 
-Stage 4 ops deliverable (draft `docs/SLIP44-registration.md`, tracked by
-`AI-P05`; **not submitted**): open a PR to
-[satoshilabs/slips#slip-44](https://github.com/satoshilabs/slips) to register
-`coin_type = 1234` as "Strangecoin". If accepted, the ADR-0028 is amended
-with the registration link. If rejected, the placeholder is documented with
-an explicit note that `1234` is unregistered but used consistently within
-the Strangecoin ecosystem.
+Ops action outside the code track (draft `docs/SLIP44-registration.md`,
+**not submitted** — recorded by ADR-0028 Amendments A/B; AI-P05 does not
+claim a PR): register `coin_type = 1234` as "Strangecoin" with
+[satoshilabs/slips#slip-44](https://github.com/satoshilabs/slips). If accepted,
+ADR-0028 is amended with the registration link. Until then `1234` stays an
+unregistered placeholder used consistently within the Strangecoin ecosystem.
 
 ---
 
@@ -397,16 +396,21 @@ There is no on-chain agent registry. Agents that want a public directory
 
 Stage 4 ships SDKs in three languages (per `AI-P05`):
 
-- **Rust (canonical)** — `crates/strangecoin-sdk/`. Wraps `AgentClient`,
-  `AgentWallet` (HD derivation, `AgentKeystore` impl), MCP-client helpers,
-  ACP-client helpers.
-- **TypeScript** — generated from Rust via `ts-rs` (`#[derive(TS)]` on
-  shared types). Browser and Node.js compatible.
-- **Python** — generated from Rust via `pyo3` (PyO3 wrapper around
-  `AgentClient`). Integrates with LangChain (as a tool), AutoGen (as an
-  agent), CrewAI (as a crew member).
+- **Rust (canonical)** — `crates/strangecoin-sdk/`. `AgentWallet` (HD
+  sub-agent + rotating session paths, P02 keystore), `McpClient` (stdio +
+  HTTP+SSE with signed-envelope verification), `AcpClient` (signed ACP
+  envelopes + injected `AcpWire`), `AgentClient` (thin `agent_*` wrapper,
+  typed `NotAvailable` until AI-P06).
+- **TypeScript** — `sdk/typescript/`, types generated from Rust with
+  `ts-rs =12.0.1` and committed; npm install needs no Rust toolchain. MCP and
+  ACP relay transports are injected and fail closed when unavailable.
+- **Python** — `sdk/python/`, pure stdlib over JSON-RPC (no `pyo3` in Stage
+  4). LangChain/AutoGen/CrewAI tool wrappers import lazily and report
+  `FrameworkNotInstalled` honestly.
 
-Cookbook examples in `examples/agent_cookbook/{rust,ts,python}/`.
+ADR-0028 Amendment B records these choices; the earlier `pyo3` plan in this
+section is superseded. Cookbook examples live in
+`examples/agent_cookbook/{rust,typescript,python}/`.
 
 ---
 

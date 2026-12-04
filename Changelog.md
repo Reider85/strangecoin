@@ -3,10 +3,10 @@
 ## 4.0.0 — dev-experience + AI agents + MCP + ACP + professional UI
 
 **Status**: Unreleased / Stage 4 extension closeout — no `v4.0.0-stage4` tag is
-claimed; Stage 4 core DoD and AI-P05 are still open (FBP10: only facts
+claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
-**Date**: 2026-11-27
-**Prompts**: `AI-P01`..`AI-P04`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
+**Date**: 2026-12-04
+**Prompts**: `AI-P01`..`AI-P05`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -100,7 +100,18 @@ confirmed by commits).
   MCP/ACP series, EventBus counters, opt-in `metrics-otel` tracing bridge and a
   Grafana stub; `docs/spec/metrics.md`. Honest markers: `faucet_available=0`
   (separate process), `tip_lag_available=0`, `indexer_available=0` without the
-  indexer. No consensus path or wall clock was added.
+     indexer. No consensus path or wall clock was added.
+- **Agent SDK** (`[AI-P05]`, 2026-12-04): Rust `AgentWallet` / `McpClient` /
+  `AcpClient` / `AgentClient` in `crates/strangecoin-sdk/`, TypeScript package
+  `sdk/typescript/` (`ts-rs =12.0.1` generated types, npm install without Rust
+  toolchain) and pure-Python package `sdk/python/` (LangChain/AutoGen/CrewAI
+  lazy wrappers); `cargo strangecoin agent devnet` one-command regtest funding;
+  cookbook in `examples/agent_cookbook/` and
+  `tests/agents_three_party.rs::three_agent_acp_chain_settle` (A→B→C, two
+  escrows settled on-chain). ADR-0028 Amendment B fixes the language choices;
+  the AI-P08 gate deviation and the one-chain/N-agents devnet scope are
+  recorded there as explicit FBPs. Sponsored tx and TS/Python ACP relay stay
+  typed stubs — no fabricated results.
 
 ### Breaking changes (pre-mainnet; после тега `v3.0.0-stage3` — только через SCIP + activation height)
 
@@ -111,10 +122,13 @@ confirmed by commits).
 
 ### Not in this change
 
-- **AI-P05**: Rust/TS/Python agent SDK, agent devnet/faucet, 3-agent e2e
-  (HD wallet keys and pins are provided by S4-core-P02; AI-P05 builds on them).
-- **Stage 4 core**: all P01..P08 prompts are implemented; remaining Stage 4
-  work is the AI/UI/residual tracks and verification (`S4-VER-P01/P02`).
+- **Stage 4 core**: all P01..P08 prompts and the AI-P05 extension are
+  implemented; remaining Stage 4 work is the residual and verification tracks
+  (`S4-res-P01..P04`, `S4-VER-P01/P02`) plus later AI-P06..P09.
+- **Production ACP settlement**: `NoopEscrowVault` remains until AI-P08; the
+  3-agent e2e uses a chain-backed test adapter (ADR-0028 Amendment B).
+- **TypeScript SDK locally unverified**: no Node.js/npm on the development
+  host; `npm test` is wired in CI (FBP11 precedent).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
   Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
   session registries remain explicitly unavailable in the UI.

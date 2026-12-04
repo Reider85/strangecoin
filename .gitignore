@@ -40,3 +40,9 @@ states/
 .opencodeignore
 .cargo/local-registry/
 .cargo/
+
+# AI-P05 language SDK build artifacts
+__pycache__/
+*.pyc
+sdk/typescript/node_modules/
+sdk/typescript/dist/

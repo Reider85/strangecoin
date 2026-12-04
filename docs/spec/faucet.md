@@ -2,7 +2,7 @@
 
 **Status:** Implemented (2026-12-02, `[S4-core-P06]` — deviations in §6)
 **Implementation prompt:** `analytics/prompt-stage4.md` §S4-core-P06
-**Related specs:** `devnet.md` (regtest target), `rpc_api.md` (submit path), `sdk.md` (AI-P05 consumer)
+**Related specs:** `devnet.md` (regtest target + §9 agent devnet), `rpc_api.md` (submit path), `sdk.md` (§11 AI-P05 agent SDK — external-agent consumer of `fund-agent` JSONL)
 **Spec version:** 1.0
 **Invariants enforced:** #10 (chain_id replay), #23 (deterministic tool output)
 **Wire surface:** REST over loopback HTTP (`POST /fund`, `GET /status`) + CLI (`fund-agent`)

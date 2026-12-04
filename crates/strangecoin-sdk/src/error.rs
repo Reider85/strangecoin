@@ -28,6 +28,16 @@ pub enum SdkError {
     VerifyMismatch(String),
     #[error("not available: {0}")]
     NotAvailable(String),
+    #[error("mcp error: {0}")]
+    Mcp(String),
+    #[error("acp error: {0}")]
+    Acp(String),
+    #[error("ACP relay unavailable: {0} (needs agent_acpSend, AI-P09)")]
+    AcpRelayUnavailable(String),
+    #[error("escrow settlement not wired: {0} (needs AI-P08)")]
+    SettlementNotWired(String),
+    #[error("session error: {0}")]
+    Session(String),
     #[error("{0}")]
     Other(String),
 }

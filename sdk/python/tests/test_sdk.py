@@ -1,0 +1,58 @@
+import unittest
+
+from strangecoin_sdk.acp import AcpClient
+from strangecoin_sdk.frameworks import langchain_tools
+from strangecoin_sdk.mcp import McpHttpClient
+from strangecoin_sdk.rpc import RpcClient, SdkError, canonical_json
+
+
+def mock_transport(method, params, request_id):
+    result = {}
+    if method == "eth_chainId":
+        result = "0x3"
+    if method == "eth_getBalance":
+        result = "0x64"
+    if method.startswith("agent_"):
+        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "no agent_* server (AI-P06)"}}
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+class SdkTests(unittest.TestCase):
+    def test_rpc_reads_are_quantities(self):
+        rpc = RpcClient(mock_transport)
+        self.assertEqual(rpc.chain_id(), 3)
+        self.assertEqual(rpc.get_balance("rsc1x"), 100)
+
+    def test_canonical_json_sorts_keys(self):
+        self.assertEqual(canonical_json({"b": 1, "a": {"d": 2, "c": 3}}),
+                         '{"a":{"c":3,"d":2},"b":1}')
+
+    def test_mcp_without_transport_fails_closed(self):
+        with self.assertRaises(SdkError) as ctx:
+            McpHttpClient().tools()
+        self.assertEqual(ctx.exception.kind, "Mcp")
+
+    def test_acp_relay_and_sponsor_are_honest_stubs(self):
+        with self.assertRaises(SdkError) as ctx:
+            AcpClient("02" + "ab" * 32).relay_send(b"\x01")
+        self.assertEqual(ctx.exception.kind, "AcpRelayUnavailable")
+        with self.assertRaises(SdkError) as ctx:
+            RpcClient(mock_transport).sponsor_tx({})
+        self.assertEqual(ctx.exception.kind, "NotAvailable")
+
+    def test_agent_method_not_found_maps_to_not_available(self):
+        with self.assertRaises(SdkError) as ctx:
+            RpcClient(mock_transport).agent_call("agent_getSession")
+        self.assertEqual(ctx.exception.kind, "NotAvailable")
+
+    def test_langchain_wrapper_is_lazy(self):
+        try:
+            import langchain_core  # noqa: F401
+        except ImportError:
+            with self.assertRaises(SdkError) as ctx:
+                langchain_tools(RpcClient(mock_transport))
+            self.assertEqual(ctx.exception.kind, "FrameworkNotInstalled")
+
+
+if __name__ == "__main__":
+    unittest.main()

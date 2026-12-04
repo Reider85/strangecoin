@@ -40,7 +40,10 @@ impl RpcClient {
         self.ws_addr
     }
 
-    async fn call(&self, method: &str, params: Value) -> Result<Value> {
+    /// Generic JSON-RPC call. Public since AI-P05: `AgentClient` and third
+    /// parties need to reach methods added after S4-core-P03 without the SDK
+    /// crate having to be republished for every new verb.
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let payload = json!({
             "jsonrpc": "2.0",
             "id": 1,

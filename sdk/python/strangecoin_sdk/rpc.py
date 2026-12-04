@@ -1,0 +1,106 @@
+"""JSON-RPC 2.0 client (hand-rolled, stdlib only — no requests dependency)."""
+
+import json
+import urllib.request
+from typing import Any, Callable, Dict, List, Optional
+
+
+class SdkError(Exception):
+    """Typed failure. `kind` is stable across Rust/TS/Python SDKs."""
+
+    def __init__(self, kind: str, message: str, code: Optional[int] = None):
+        super().__init__(message)
+        self.kind = kind
+        self.code = code
+
+
+Transport = Callable[[str, List[Any], int], Dict[str, Any]]
+
+
+def http_transport(url: str, timeout: float = 10.0) -> Transport:
+    """Default transport over urllib (HTTP POST)."""
+
+    def post(method: str, params: List[Any], request_id: int) -> Dict[str, Any]:
+        payload = json.dumps(
+            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            url, data=payload, headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    return post
+
+
+def canonical_json(value: Any) -> str:
+    """Canonical JSON: sorted keys, compact separators (ADR-0029/0030)."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def quantity(value: Any) -> int:
+    if not isinstance(value, str) or not value.startswith("0x"):
+        raise SdkError("InvalidResponse", "quantity has no 0x prefix")
+    return int(value, 16)
+
+
+def unwrap(response: Dict[str, Any]) -> Any:
+    if "error" in response:
+        error = response["error"]
+        raise SdkError("Rpc", error.get("message", "rpc error"), error.get("code"))
+    if "result" not in response:
+        raise SdkError("InvalidResponse", "response has no result")
+    return response["result"]
+
+
+class RpcClient:
+    def __init__(self, transport: Transport):
+        self._transport = transport
+        self._next_id = 1
+
+    def call(self, method: str, params: Optional[List[Any]] = None) -> Any:
+        request_id = self._next_id
+        self._next_id += 1
+        return unwrap(self._transport(method, params or [], request_id))
+
+    def chain_id(self) -> int:
+        return quantity(self.call("eth_chainId"))
+
+    def block_number(self) -> int:
+        return quantity(self.call("eth_blockNumber"))
+
+    def get_balance(self, address: str, tag: str = "latest") -> int:
+        return quantity(self.call("eth_getBalance", [address, tag]))
+
+    def get_transaction_count(self, address: str, tag: str = "latest") -> int:
+        return quantity(self.call("eth_getTransactionCount", [address, tag]))
+
+    def send_raw_transaction(self, raw_hex: str) -> str:
+        result = self.call("eth_sendRawTransaction", [raw_hex])
+        if not isinstance(result, str):
+            raise SdkError("InvalidResponse", "sendRawTransaction returned non-string")
+        return result
+
+    def agent_call(self, method: str, params: Optional[List[Any]] = None) -> Any:
+        """agent_* methods are wired into the node in AI-P06, not yet."""
+        try:
+            return self.call(method, params)
+        except SdkError as error:
+            if error.code == -32601:
+                raise SdkError("NotAvailable", f"{method}: node needs AI-P06", -32601)
+            raise
+
+    def get_activity(self, session_id: str, agent_address: str) -> List[Dict[str, Any]]:
+        value = self.agent_call(
+            "agent_getActivity",
+            [{"session_id": session_id, "agent_address": agent_address}],
+        )
+        if not isinstance(value, list):
+            raise SdkError("InvalidResponse", "activity is not an array")
+        return value
+
+    def sponsor_tx(self, _request: Dict[str, Any]) -> None:
+        """Stage 5 paymaster — honest stub (ADR-0032)."""
+        raise SdkError("NotAvailable", "agent_sponsorTx: Stage 5 paymaster (ADR-0032)")

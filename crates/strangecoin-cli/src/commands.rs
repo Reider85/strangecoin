@@ -13,6 +13,8 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
         Some("deploy") => command_deploy(args).await,
         Some("verify") => command_verify(args).await,
         Some("fuzz") => command_fuzz(args),
+        // AI-P05: `cargo strangecoin agent devnet --agents N --fund 1000SC`.
+        Some("agent") => crate::agent_devnet::run(args).await,
         _ => {
             print_help();
             Ok(0)
@@ -27,6 +29,10 @@ fn print_help() {
     println!("  deploy <network>           sign and submit a contract deploy via JSON-RPC");
     println!("  verify <address>           compare on-chain code with the local build");
     println!("  fuzz <target> [--soak]     run cargo-fuzz or the deterministic soak harness");
+    println!("  agent devnet [--agents N] [--fund SC] [--out <path>]");
+    println!(
+        "                             one-command regtest agent devnet + funding + ACP bootstrap"
+    );
     println!("options: --rpc <host:port> --ws <host:port> --config <path>");
     println!("         --keystore <path> --password-env <name> --code <path>");
 }

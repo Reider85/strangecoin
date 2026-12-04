@@ -21,9 +21,11 @@
 
 | ID | Title | Status | Owner | ETA | Priority | Depends on | ADR | Spec |
 |----|-------|--------|-------|-----|----------|------------|-----|------|
-| AI-P05 | Agent SDK (Rust + TS + Python) + agent devnet + faucet + 3-agent e2e | queued | unassigned | -- | P1 | AI-P04 (closed; SDK still not implemented) | (none, extends 0028) | (none) |
+| (none) | — | — | — | — | — | — | — | — |
 
-**Зависимости (карта):** см. `prompt-stage3.md` §8.2.
+AI-P05 закрыт 2026-12-04 — см. §4. Следующие work items AI-трека — AI-P06..AI-P09 (`analytics/prompt-stage4.md`).
+
+**Зависимости (карта):** см. `prompt-stage3.md` §8.2 и `prompt-stage4.md` §1.
 
 ---
 
@@ -40,7 +42,7 @@
 
 | ID | Title | Blocked on | Notes |
 |----|-------|------------|-------|
-| AI-P05 | Agent SDK + devnet | implementation capacity (AI-P04 closed) | ai-P04 commits landed; SDK/devnet still queued |
+| (none) | — | — | AI-P05 unblocked and closed 2026-12-04; remaining items are queued in `analytics/prompt-stage4.md` |
 
 ---
 
@@ -48,6 +50,7 @@
 
 | ID | Title | Commit | Close date | Notes |
 |----|-------|--------|------------|-------|
+| AI-P05 | Agent SDK (Rust/TS/Python) + agent devnet + 3-agent ACP e2e | `[AI-P05]` (this commit) | 2026-12-04 | ADR-0028 Amendment B: `ts-rs =12.0.1` dev-codegen (committed `.ts`), pure-Python runtime (no pyo3, LangChain/AutoGen/CrewAI lazy wrappers); Rust SDK `AgentWallet`/`McpClient` (stdio + Noise HTTP+SSE, signed envelope verify)/`AcpClient` (signed envelopes + injected wire)/`AgentClient` (typed `NotAvailable` until AI-P06); `cargo strangecoin agent devnet --agents N --fund SC` (one in-process regtest chain, N agent identities funded with real crafted tx, JSONL bootstrap), `tools/devnet/agent/`, `examples/agent_cookbook/`. `tests/agents_three_party.rs`: A→B→C with two real on-chain escrows via SDK-built envelopes + chain-backed test settlement adapter. FBPs: gate §3 #4 (AI-P08) deferred by operator decision — production `NoopEscrowVault` until AI-P08, e2e uses test adapter; one chain + N agents instead of N isolated P04 RPC nodes (multi-node P2P devnet is Stage 5+); TS `npm test` CI-only (no Node.js on host); sponsor and TS/Python ACP relay are typed stubs; SLIP-44 not submitted. Specs `docs/spec/sdk.md` §11, `devnet.md` §9, `agent_integration.md` §7 |
 | S4-core-P08 | Metrics (Prometheus + OTel bridge) | `[S4-core-P08]` (this commit) | 2026-12-03 | Opt-in `[metrics]` (default off, port 9595) Prometheus `/metrics` over axum: peer/mempool/chain-tip/block-time/gas/storage CF + cache gauges, EventBus counters (blocks/reorg/tx/RBF/mining/state), RPC (`execute_one`) + MCP (`handle`) + ACP (`AcpMetricsSink`) request counters and latency histograms, sync rounds, indexer cursor. Honest markers: `faucet_available=0` (separate process), `tip_lag_available=0` (remote height discarded), `indexer_available=0` when indexer off; no per-method labels and no fabricated percent. Opt-in `metrics-otel` feature: `tracing-opentelemetry =0.32.0` layer + `opentelemetry/sdk =0.31.0` with a local span exporter (debug + bounded ring), no remote collector (FBP-6 in `docs/spec/metrics.md`). Pins below latest because five crates pin `tracing =0.1.41` (FBP-2). Tests: `src/metrics` unit (deterministic exposition + counters), `src/metrics_otel` span-export unit, `src/config.rs` defaults/validation, root `tests/metrics.rs` e2e (live node GET /metrics + 405 on POST). Spec `docs/spec/metrics.md`, Grafana stub `tools/metrics/dashboard.json` |
 | S4-core-P07 | Indexer (`crates/strangecoin-indexer/`) + GraphQL + agent activity | `[S4-core-P07]` (this commit) | 2026-12-03 | Separate RocksDB at `[indexer] path` (ADR-0024 Amendment B — no node `SCHEMA_VERSION` bump); EventBus-driven ingest via `IndexerEvent` seam + `IndexerChainView` over `ChainBackend`; idempotent reindex + S3-P09 Phase A/B reorg rollback in one batch; ACP activity exported through new net `AcpActivitySink` → `NodeEvent::AcpActivity` (2-agent e2e), one-signature batches via `core::batch` decoding, faucet transfers by hot-wallet address, sponsor tx honest no-row; `agent_getActivity` switched from hardcoded fixture to `ActivityIndex`/`IndexerActivityClient` with typed unavailable error (live JSON-RPC wiring — AI-P06); GraphQL `=7.0.17` + axum bridge, opt-in `[indexer]` listener (8550) with WS subscriptions; declarative TOML subgraph mapping; `docs/spec/indexer.md` §8 FBP 1–8. Tests: crate unit (schema/subgraph/graphql snapshot) + root `tests/indexer.rs` (EventBus idempotency, reorg, 2-agent ACP → activity, batch) |
 | S4-core-P06 | Testnet faucet (service + rate limit + captcha + agent mode) | `[S4-core-P06]` (this commit) | 2026-12-02 | Standalone `faucet` binary (`src/faucet/` + `tools/faucet/`): dedicated HD hot wallet (separate mnemonic, env secrets, balance-floor alert), UTC-day 1 req/IP + 1 req/address persistent quotas in a dedicated RocksDB (`Cf::Meta`, `faucet/` prefix), server-side captcha with honest `captcha_required=false` dev flag, `POST /fund` → txid + `GET /status` on loopback, and `faucet fund-agent --count N` → N agent HD keystores + JSONL `{agent_id,address,txid}` for AI-P05. chain_id 2/3 only — mainnet config fails closed at load and per request. FBPs (loopback-only HTTP client / no TLS dep, RocksDB store instead of sqlite, agent-mnemonic semantics, no `sc faucet` alias, `init-wallet` helper, captcha before quota) in `docs/spec/faucet.md` §6. Tests: `tests/faucet.rs` real devnet e2e (200 → 429, `/status`, 3 agent records) + unit suites in `src/faucet/{config,rate_limit,captcha,ledger,http,hot_wallet,agent,api,mod}.rs`. Spec `docs/spec/faucet.md` + runbook `tools/faucet/` |

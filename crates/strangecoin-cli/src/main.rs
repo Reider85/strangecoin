@@ -1,3 +1,4 @@
+mod agent_devnet;
 mod commands;
 mod config;
 mod template;

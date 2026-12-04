@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed (2026-11-04) — `AI-P01` (extension prompt in `analytics/prompt-stage3.md` §9). 
-Acceptance gate: land of `AI-P02` (MCP server scaffold) confirms the account-model decisions are workable.
+Accepted (2026-11-04 as Proposed by `AI-P01`; acceptance gate satisfied by the
+land of `AI-P02` on 2026-11-18, confirmed 2026-12-04). Acceptance means the
+account-model decisions are workable; it does not close the Stage 4 track.
 
 **Amendment A (2026-12-01, S4-core-P02) — HD wallet implementation, pins and coin_type draft.** The option in Decision 2 is now implemented by `crates/strangecoin-wallet/` (HD layer only; full extraction of the legacy `src/wallet.rs` stays S4-res-P04):
 
@@ -13,6 +14,45 @@ Acceptance gate: land of `AI-P02` (MCP server scaffold) confirms the account-mod
 - **Russian wordlist.** `bip39` has no official Russian list; the vendored `crates/strangecoin-wallet/wordlists/russian.txt` is the Trezor `python-mnemonic` community list (SHA-256 `6d2a988436ed390df3264d4bf52a3b9383d71f7d0f89aca80275ee1e96562f24`, 2048 unique NFD words). Input is NFKD-normalised before lookup, as BIP-39 requires. It is not an official BIP-39 language; wallets using it must be treated as a Strangecoin-local convention.
 - **Secret hygiene.** Mnemonic entropy comes from OS RNG (explicit non-determinism exception for key material); derivation from the resulting seed is deterministic. Mnemonics are read from stdin only and never enter `config.toml`, `tracing`, `Debug` (redacted) or keystore JSON (only the AES-256-GCM/PBKDF2-encrypted seed is stored).
 - **Ledger honesty.** The `ledger` feature implements APDU path encoding and signing through the real HID transport; CI tests use a mock `ApduTransport`. No physical device was available on the development host, so hardware compatibility is **not verified** and the APDU codes follow the common secp256k1/Ethereum-app convention (`CLA=E0`, `INS=02` get public key, `INS=08` sign hash).
+
+**Amendment B (2026-12-04, AI-P05) — SDK language strategy, AcpClient transport,
+and the AI-P08 gate deviation.**
+
+- **TypeScript: `ts-rs =12.0.1`, dev-only codegen.** Shared wire types in
+  `crates/strangecoin-sdk` derive `TS`; generated `.ts` files are committed under
+  `sdk/typescript/src/generated/`. `npm install` / `npm test` need only Node.js —
+  no Rust toolchain and no codegen step at install time. Rejected alternative:
+  wasm-bindgen, which drags the wasm32 target into the consumer install path and
+  adds a second ABI to keep in sync. The exact pin is recorded in AGENTS.md
+  §Stage 4 Pin Policy with a Dependabot `ignore` entry; changing it after mainnet
+  freeze requires SCIP + activation height.
+- **Python: pure Python runtime, no `pyo3` in Stage 4.** `sdk/python/` is a pip
+  package speaking JSON-RPC over HTTP/WS; LangChain / AutoGen / CrewAI wrappers
+  import their framework lazily and return a typed "framework not installed"
+  error rather than fabricating a tool. An optional Rust FFI path over
+  `strangecoin-sdk` remains a Stage 5+ option; the КГ "works without Rust
+  toolchain" is met by construction.
+- **AcpClient transport.** Rust uses direct Noise P2P via `strangecoin-net`
+  (`AcpEnvelope::sign` / `encode_wire` / `verify`). A browser or Python agent
+  cannot open a Noise socket, so the relay mode needs an `agent_acpSend` node
+  RPC, which is **not** in the Stage 4 surface (planned in AI-P09). Until then
+  the TS/Python `acp_send` call returns a typed `AcpRelayUnavailable` error —
+  no silent fallback, no fake delivery.
+- **FBP — hard gate §3 #4 (`AI-P08` → `AI-P05`).** By explicit operator decision
+  this prompt lands before AI-P08. Consequences, recorded honestly: production
+  `EscrowSettlement` stays `NoopEscrowVault` and returns a typed "not wired until
+  AI-P08" error; the Rust SDK's ACP helpers take a caller-supplied
+  `EscrowSettlement`; the 3-agent e2e supplies an in-process adapter in the
+  pattern of `ChainEscrowVault` from `tests/acp_messages.rs`, which submits real
+  `Call` transactions and mines them, so both escrows genuinely move on-chain
+  in the test. No fake success and no hardcoded balances. AI-P08 remains the
+  separate hard gate for making settlement live in the production node; this
+  amendment does not change ADR-0030 settlement semantics.
+- **Sponsored tx** stays a typed `NotImplementedUntilStage5` stub (ADR-0032);
+  the cookbook demonstrates a working batched tx instead.
+- **SLIP-44** registration remains an ops action outside the code track;
+  `docs/SLIP44-registration.md` stays Draft / "not submitted". No PR link is
+  invented here (FBP08/FBP11 precedent).
 
 ## Context
 
@@ -73,13 +113,12 @@ following architectural commitments:**
 2. **HD derivation for sub-agents and session keys.** Agents derive sub-keys
    via BIP-44 path `m/44'/1234'/<agent_id>'/0/<sub_id>` (sub-agents) and
    `m/44'/1234'/<agent_id>'/1/<session_id>` (rotating session keys with short
-   TTL). `coin_type = 1234` is a placeholder; SLIP-44 registration is a Stage 4
-   deliverable (`AI-P05` opens the PR; if rejected, placeholder is documented).
-   **Pin policy:** HD derivation goes through the `bip32` crate (fallback —
-   `secp256k1` builtin HD if the crate is rejected at review), pinned with `=`
-   per the workspace pin policy (Stage 2/3 precedent). The concrete version is
-   resolved in `AI-P05` (SDK) and recorded in AGENTS.md Pin Policy; this ADR
-   fixes the *decision* to pin, not the version.
+    TTL). `coin_type = 1234` is a placeholder; SLIP-44 registration is an ops
+    action outside the code track (Amendment A, Amendment B — no PR is claimed).
+    **Pin policy:** HD derivation goes through the `bip32` crate, pinned with
+    `=` per the workspace pin policy. The concrete versions were resolved in
+    S4-core-P02 (`bip32 =0.5.3`, `bip39 =2.2.2`, Amendment A), not in AI-P05;
+    this ADR fixes the *decision* to pin, not the version.
 
 3. **Key isolation: `OperatorKeystore` vs `AgentKeystore`.** The wallet trait is
    split into two non-overlapping types: `OperatorKeystore` (access to the
@@ -264,4 +303,4 @@ EOA curve for agents, wallet-DRM / agent identity attestation.
 - [BACKLOG.md](../../analytics/BACKLOG.md) — Cross-stage backlog (AI/UI work items)
 - [docs/spec/agent_integration.md](../spec/agent_integration.md) — Agent integration spec
 - [Model Context Protocol](https://modelcontextprotocol.io) — MCP standard (spec version 2024-11-05)
-- [SLIP-44](https://github.com/satoshilabs/slips/blob/master/slip-0044.md) — BIP-44 coin_type registry (placeholder 1234, registration pending AI-P05)
+- [SLIP-44](https://github.com/satoshilabs/slips/blob/master/slip-0044.md) — BIP-44 coin_type registry (placeholder 1234; registration is an unsubmitted ops action — Amendments A/B)

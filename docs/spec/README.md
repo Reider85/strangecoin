@@ -27,7 +27,7 @@ ARCHITECT.md §19 invariant/threat numbering:
 | `acp_messages.md` | AI-P03 | [ADR-0030](../ADR/0030-acp-agent-communication-protocol.md) | ACP wire messages + escrow; invariants #24/#25; threats V-44 (ACP spam), V-45 (escrow fraud) |
 | `ui_professional.md` | UI-P01..UI-P05 | [ADR-0031](../ADR/0031-professional-ui-replacement.md) | design system + screens; threat V-47 (UI accessibility); WCAG AA gate |
 | `rpc_api.md` | S4-core-P01 | (transport choice fixed in commit; no architecture ADR) | JSON-RPC `eth_*`/`sc_*` surface; invariants #23/#27 candidate; public-port threats |
-| `sdk.md` | S4-core-P03 | (no architecture ADR — see §10) | `cargo-strangecoin` SDK/tooling; invariants #23/#10; substituted-bytecode threats |
+| `sdk.md` | S4-core-P03 + AI-P05 | ADR-0028 (Amendment B — agent SDK languages) | `cargo-strangecoin` + agent SDK (Rust/TS/Python), MCP/ACP clients; invariants #23/#10/#26; signed-envelope and substituted-bytecode threats |
 | `explorer_api.yaml` / `explorer_api.md` | S4-core-P05 | (transport choice fixed in commit; no architecture ADR) | read-only REST `/api/v1/*`; invariants #23/#10; honest degradation without S4-core-P07 |
 | `faucet.md` | S4-core-P06 | ADR-0028 (agent HD funding) | testnet faucet service; per-IP/per-address UTC-day quotas; agent `fund-agent` JSONL; invariants #10/#23 |
 | `indexer.md` | S4-core-P07 | [ADR-0024](../ADR/0024-storage-schema-and-engine.md) (Amendment B — separate DB) | derived-data index + GraphQL; ACP/batch/faucet agent activity; reorg rollback; invariants #23/#26; threats V-21/V-44/V-45 |
