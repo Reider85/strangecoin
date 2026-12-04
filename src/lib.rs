@@ -36,6 +36,10 @@ pub use gui::run_strangler_gui;
 #[cfg(all(feature = "ui", feature = "gui"))]
 pub use gui::strangler_migration::StranglerLauncher;
 pub mod mempool;
+#[cfg(feature = "metrics")]
+pub mod metrics;
+#[cfg(feature = "metrics-otel")]
+pub mod metrics_otel;
 pub mod network;
 pub mod storage;
 pub mod wallet;
@@ -106,6 +110,8 @@ pub struct Node {
     /// address for ACP escrow verification (#24); `None` = escrow ACP
     /// messages reject locally (not scored).
     pub acp_escrow_contract: Option<String>,
+    #[cfg(feature = "metrics")]
+    pub metrics: Arc<crate::metrics::Metrics>,
 }
 
 #[derive(Clone, Debug)]
@@ -163,6 +169,8 @@ impl Node {
             gossip_state: gossip_state.clone(),
             reconciliation_state: reconciliation_state.clone(),
             acp_escrow_contract,
+            #[cfg(feature = "metrics")]
+            metrics: Arc::new(crate::metrics::Metrics::new()),
         };
         // ADR-0011: the mining worker is a tokio task. It is spawned with the
         // same dual-mode rule as the old `sync_engine::spawn`: on a runtime it
@@ -352,6 +360,12 @@ impl Node {
                 crate::indexer_bridge::EventBusAcpSink::new(Arc::clone(&self.event_bus)),
             ));
         }
+        #[cfg(all(feature = "metrics", feature = "net"))]
+        {
+            acp_builder = acp_builder.with_metrics_sink(
+                Arc::clone(&self.metrics) as Arc<dyn strangecoin_net::AcpMetricsSink>
+            );
+        }
         let acp = Arc::new(acp_builder);
         // Both async blocks are `move`: hand each its own handle so `acp`
         // itself is never captured (and never moved out from under the
@@ -515,6 +529,8 @@ impl Node {
         {
             let pm = Arc::clone(&self.peer_manager);
             let sd = Arc::clone(&self.shutdown);
+            #[cfg(feature = "metrics")]
+            let tick_metrics = Arc::clone(&self.metrics);
             let tick_task = tokio::spawn(
                 async move {
                     let mut ticker = tokio::time::interval(PEER_TICK_INTERVAL);
@@ -525,6 +541,8 @@ impl Node {
                             break;
                         }
                         let report = pm.tick();
+                        #[cfg(feature = "metrics")]
+                        tick_metrics.record_peer_tick(&report);
                         if report != strangecoin_net::TickReport::default() {
                             debug!(
                                 target: "net::peer",
@@ -1002,6 +1020,8 @@ async fn mining_worker_loop(
                 reconciliation_state: reconciliation_state.clone(),
                 // Temp sync node — never runs `start_server`, no ACP side.
                 acp_escrow_contract: None,
+                #[cfg(feature = "metrics")]
+                metrics: Arc::new(crate::metrics::Metrics::new()),
             };
             sync_node.sync_blockchain().await;
             event_bus.publish(events::NodeEvent::BlockApplied {
@@ -1111,13 +1131,20 @@ pub async fn run_async() {
     // AI-P02 (spec mcp_server.md §4.1): `--mcp-stdio` hands stdout to the
     // MCP JSON-RPC stream — tracing must go to stderr in that mode (the
     // fmt writer defaults to stdout).
-    let tracing_builder = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_target(false);
-    if args.iter().any(|arg| arg == "--mcp-stdio") {
-        tracing_builder.with_writer(std::io::stderr).init();
-    } else {
-        tracing_builder.init();
+    #[cfg(feature = "metrics-otel")]
+    {
+        crate::metrics_otel::install();
+    }
+    #[cfg(not(feature = "metrics-otel"))]
+    {
+        let tracing_builder = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_target(false);
+        if args.iter().any(|arg| arg == "--mcp-stdio") {
+            tracing_builder.with_writer(std::io::stderr).init();
+        } else {
+            tracing_builder.init();
+        }
     }
     // S4-core-P02: wallet commands are offline-first and never open RocksDB.
     if args.len() > 1 {
@@ -1239,6 +1266,7 @@ pub async fn run_async() {
             explorer: Default::default(),
             // S4-core-P07: `[indexer]` absent in the migrated config → off.
             indexer: Default::default(),
+            metrics: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
             allow_grant_blocks: false,
@@ -1387,6 +1415,9 @@ pub async fn run_async() {
             .expect("mcp.http_listen validated at config load");
         let identity = mcp_identity;
         let mcp_server = strangecoin_mcp::McpServer::new(node.blockchain.clone(), identity.clone());
+        #[cfg(feature = "metrics")]
+        mcp_server
+            .set_metrics(Arc::clone(&node.metrics) as Arc<dyn strangecoin_mcp::RequestMetrics>);
         tokio::spawn(async move {
             if let Err(err) =
                 strangecoin_mcp::http_sse::serve(mcp_server, identity, mcp_listen).await
@@ -1407,6 +1438,9 @@ pub async fn run_async() {
             rpc_config,
             Arc::clone(&node.blockchain) as Arc<dyn strangecoin_api::ChainBackend>,
         );
+        #[cfg(feature = "metrics")]
+        let rpc_server = rpc_server
+            .with_metrics(Arc::clone(&node.metrics) as Arc<dyn strangecoin_api::RequestMetrics>);
         let rpc_shutdown = Arc::clone(&shutdown);
         tokio::spawn(async move {
             if let Err(err) = rpc_server.serve(rpc_shutdown).await {
@@ -1450,6 +1484,8 @@ pub async fn run_async() {
     // S4-core-P07 (indexer): opt-in derived-data index + GraphQL listener.
     // Separate database (ADR-0024 Amendment B), EventBus-driven ingestion,
     // bootstrap from the canonical chain — no wall-clock trigger anywhere.
+    #[cfg(all(feature = "metrics", feature = "indexer", feature = "net"))]
+    let mut metrics_indexer: Option<Arc<strangecoin_indexer::store::IndexerStore>> = None;
     #[cfg(all(feature = "indexer", feature = "net"))]
     if config.indexer.enabled {
         match crate::indexer_bridge::open_indexer_store(&config.indexer.path) {
@@ -1472,6 +1508,10 @@ pub async fn run_async() {
                 );
                 if let Err(err) = service.bootstrap() {
                     error!(target: "indexer", %err, "indexer bootstrap failed; live events still apply");
+                }
+                #[cfg(all(feature = "metrics", feature = "indexer", feature = "net"))]
+                {
+                    metrics_indexer = Some(Arc::clone(&store));
                 }
                 let schema_data = strangecoin_indexer::IndexerSchemaData {
                     store,
@@ -1503,6 +1543,37 @@ pub async fn run_async() {
         }
     }
 
+    #[cfg(feature = "metrics")]
+    {
+        let context = crate::metrics::MetricsContext {
+            blockchain: Arc::clone(&node.blockchain),
+            peers: Arc::clone(&node.peer_manager),
+            storage: node.blockchain.storage_engine(),
+            #[cfg(all(feature = "indexer", feature = "net"))]
+            indexer: metrics_indexer,
+        };
+        node.metrics.attach(context);
+        crate::metrics::spawn_event_bridge(
+            Arc::clone(&node.metrics),
+            Arc::clone(&node.event_bus),
+            Arc::clone(&shutdown),
+        );
+        if config.metrics.enabled {
+            let metrics = Arc::clone(&node.metrics);
+            let shutdown_metrics = Arc::clone(&shutdown);
+            let metrics_addr = config.metrics.listen_addr();
+            let metrics_port = config.metrics.port;
+            tokio::spawn(async move {
+                metrics.serve(metrics_addr, shutdown_metrics).await;
+            });
+            info!(
+                target: "metrics",
+                port = metrics_port,
+                "metrics listener enabled (opt-in)"
+            );
+        }
+    }
+
     // Spawn sync task on the tokio runtime (ADR-0007: polling loop migrated to async)
     let shutdown_sync = Arc::clone(&shutdown);
     let shutdown_sync_node = Arc::clone(&shutdown);
@@ -1518,6 +1589,8 @@ pub async fn run_async() {
     let node_gossip_state = Arc::clone(&node.gossip_state);
     let node_reconciliation_state = Arc::clone(&node.reconciliation_state);
     let node_acp_escrow_contract = node.acp_escrow_contract.clone();
+    #[cfg(feature = "metrics")]
+    let node_metrics_sync = Arc::clone(&node.metrics);
 
     let sync_task_handle = tokio::spawn(async move {
         let mut sync_node = Node {
@@ -1537,6 +1610,8 @@ pub async fn run_async() {
             reconciliation_state: node_reconciliation_state,
             // Sync-task twin never runs `start_server` — no ACP side.
             acp_escrow_contract: node_acp_escrow_contract,
+            #[cfg(feature = "metrics")]
+            metrics: Arc::clone(&node_metrics_sync),
         };
         // Tick at SYNC_TICK for prompt shutdown checks, but only sync every
         // SYNC_TICKS_PER_SYNC ticks to preserve the original ~1s sync period.
@@ -1551,6 +1626,8 @@ pub async fn run_async() {
             ticks += 1;
             if ticks >= SYNC_TICKS_PER_SYNC {
                 ticks = 0;
+                #[cfg(feature = "metrics")]
+                sync_node.metrics.record_sync_round();
                 sync_node.sync_blockchain().await;
             }
         }
@@ -1590,6 +1667,8 @@ pub async fn run_async() {
                     reconciliation_state: Arc::clone(&node.reconciliation_state),
                     // GUI twin never runs `start_server` — no ACP side.
                     acp_escrow_contract: None,
+                    #[cfg(feature = "metrics")]
+                    metrics: Arc::clone(&node.metrics),
                 },
                 data_dir: config.data_dir.clone(),
                 ui: config.ui.clone(),
@@ -1997,6 +2076,8 @@ pub mod test_support {
                 strangecoin_net::ReconciliationState::with_defaults(),
             )),
             acp_escrow_contract: None,
+            #[cfg(feature = "metrics")]
+            metrics: Arc::new(crate::metrics::Metrics::new()),
         };
         (node, peers)
     }
@@ -2026,6 +2107,8 @@ pub mod test_support {
                 strangecoin_net::ReconciliationState::with_defaults(),
             )),
             acp_escrow_contract: None,
+            #[cfg(feature = "metrics")]
+            metrics: Arc::new(crate::metrics::Metrics::new()),
         }
     }
 

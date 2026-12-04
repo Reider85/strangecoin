@@ -135,6 +135,13 @@ pub enum StorageError {
 /// `type_complexity`); the type itself is unchanged.
 pub type KvPair = (Vec<u8>, Vec<u8>);
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheStats {
+    pub capacity: usize,
+    pub hits: u64,
+    pub misses: u64,
+}
+
 /// Engine-agnostic persistence contract over seven column families.
 ///
 /// Contract highlights (ADR-0024 §Decision "Trait surface"):
@@ -174,6 +181,14 @@ pub trait StorageEngine: Send + Sync {
     /// Drain memtables/WAL to stable storage (best effort for in-memory
     /// engines; a durability barrier for disk-backed ones).
     fn flush(&self) -> Result<(), StorageError>;
+
+    fn cache_stats(&self) -> Option<CacheStats> {
+        None
+    }
+
+    fn cf_size_bytes(&self, _cf: Cf) -> Option<u64> {
+        None
+    }
 }
 
 #[cfg(test)]

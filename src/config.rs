@@ -270,6 +270,33 @@ fn default_indexer_max_page() -> usize {
     100
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_metrics_port")]
+    pub port: u16,
+}
+
+fn default_metrics_port() -> u16 {
+    9595
+}
+
+impl Default for MetricsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: default_metrics_port(),
+        }
+    }
+}
+
+impl MetricsConfig {
+    pub fn listen_addr(&self) -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], self.port))
+    }
+}
+
 impl Default for IndexerConfig {
     fn default() -> Self {
         IndexerConfig {
@@ -383,6 +410,8 @@ pub struct Config {
     /// last (TOML `ValueAfterTable` rule above).
     #[serde(default)]
     pub indexer: IndexerConfig,
+    #[serde(default)]
+    pub metrics: MetricsConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -997,6 +1026,16 @@ impl Config {
                 "indexer.path must differ from storage.path (separate database)".into(),
             ));
         }
+        if self.metrics.port == 0
+            || self.metrics.port == self.rpc.http_port
+            || self.metrics.port == self.rpc.ws_port
+            || self.metrics.port == self.explorer.http_port
+            || self.metrics.port == self.indexer.http_port
+        {
+            return Err(StrangecoinError::ConfigError(
+                "metrics.port must be non-zero and distinct from rpc/explorer/indexer ports".into(),
+            ));
+        }
         // AI-P03 (ADR-0030): a configured `[acp] escrow_contract` must be a
         // valid bech32 address on *this* network — a typo'd contract would
         // make every ACP escrow check fail the #24 `Type` comparison
@@ -1140,6 +1179,7 @@ impl Default for Config {
             rpc: RpcConfig::default(),
             explorer: ExplorerConfig::default(),
             indexer: IndexerConfig::default(),
+            metrics: MetricsConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
             allow_grant_blocks: false,
@@ -1970,5 +2010,57 @@ cache_max_age_secs = 60
         cfg.explorer.max_limit = 20;
         cfg.explorer.scan_blocks = 0;
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn metrics_config_defaults_off_and_parses_table() {
+        let cfg = Config::default();
+        assert!(!cfg.metrics.enabled);
+        assert_eq!(cfg.metrics.port, 9595);
+        assert_eq!(cfg.metrics.listen_addr().port(), 9595);
+
+        let parsed: Config = toml::from_str(
+            r#"
+network_id = 3
+log_level = "info"
+data_dir = "./data"
+
+[network]
+listen_addr = "127.0.0.1:8081"
+seeds = []
+max_peers = 50
+
+[storage]
+path = "./data/rocksdb"
+
+[metrics]
+enabled = true
+port = 9600
+"#,
+        )
+        .expect("metrics table");
+        assert!(parsed.metrics.enabled);
+        assert_eq!(parsed.metrics.port, 9600);
+        parsed
+            .validate()
+            .expect("parsed metrics table must validate");
+    }
+
+    #[test]
+    fn metrics_config_rejects_colliding_and_zero_ports() {
+        let mut cfg = Config::default();
+        cfg.metrics.port = 0;
+        assert!(cfg.validate().is_err());
+        cfg.metrics.port = cfg.rpc.http_port;
+        assert!(cfg.validate().is_err());
+        cfg.metrics.port = cfg.rpc.ws_port;
+        assert!(cfg.validate().is_err());
+        cfg.metrics.port = cfg.explorer.http_port;
+        assert!(cfg.validate().is_err());
+        cfg.metrics.port = cfg.indexer.http_port;
+        assert!(cfg.validate().is_err());
+        cfg.metrics.enabled = true;
+        cfg.metrics.port = 9595;
+        cfg.validate().expect("opt-in metrics table must validate");
     }
 }

@@ -555,6 +555,10 @@ impl Default for RpcServerConfig {
     }
 }
 
+pub trait RequestMetrics: Send + Sync {
+    fn record(&self, ok: bool, elapsed: Duration);
+}
+
 /// Shared state of the `eth_*`/`sc_*` server.
 #[derive(Clone)]
 pub struct RpcState {
@@ -566,6 +570,7 @@ pub struct RpcState {
     pub connections: Arc<Semaphore>,
     /// Server limits.
     pub config: Arc<RpcServerConfig>,
+    pub metrics: Option<Arc<dyn RequestMetrics>>,
 }
 
 impl RpcState {
@@ -597,7 +602,13 @@ impl RpcState {
             limiter: Arc::new(Mutex::new(TokenBucketRateLimiter::new(bucket_config))),
             connections: Arc::new(Semaphore::new(permits)),
             config: Arc::new(config),
+            metrics: None,
         }
+    }
+
+    pub fn with_metrics(mut self, metrics: Arc<dyn RequestMetrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 }
 
@@ -617,6 +628,11 @@ impl JsonRpcServer {
     /// Shared state (for in-process tests and wiring).
     pub fn state(&self) -> &RpcState {
         &self.state
+    }
+
+    pub fn with_metrics(mut self, metrics: Arc<dyn RequestMetrics>) -> Self {
+        self.state = self.state.with_metrics(metrics);
+        self
     }
 
     /// HTTP router (usable with `tower::ServiceExt::oneshot`).
@@ -767,6 +783,7 @@ async fn execute_one(
         None => return rpc_error(id, RpcError::InvalidParams("missing method".into())),
     };
     let params = object.get("params").cloned();
+    let started = std::time::Instant::now();
 
     let key = peer.ip().to_string();
     let allowed = state.limiter.lock().await.try_consume(&key);
@@ -792,7 +809,7 @@ async fn execute_one(
     })
     .await;
 
-    match outcome {
+    let response = match outcome {
         Ok(Ok(result)) => serde_json::json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -806,7 +823,11 @@ async fn execute_one(
                 state.config.request_timeout_ms
             )),
         ),
+    };
+    if let Some(metrics) = &state.metrics {
+        metrics.record(response.get("error").is_none(), started.elapsed());
     }
+    response
 }
 
 /// Build an error response with exactly one of `result`/`error` present.

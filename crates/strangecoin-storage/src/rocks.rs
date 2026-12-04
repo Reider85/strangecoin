@@ -214,6 +214,14 @@ impl StorageEngine for RocksDbEngine {
         self.db.flush_cfs_opt(&handles, &FlushOptions::default())?;
         Ok(())
     }
+
+    fn cf_size_bytes(&self, cf: Cf) -> Option<u64> {
+        let handle = self.handle(cf).ok()?;
+        self.db
+            .property_int_value_cf(handle, "rocksdb.estimate-live-data-size")
+            .ok()
+            .flatten()
+    }
 }
 
 impl Drop for RocksDbEngine {

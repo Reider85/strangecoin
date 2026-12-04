@@ -40,11 +40,12 @@
 //! call passes straight through) — the config's "off" switch.
 
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use lru::LruCache;
 
-use crate::engine::{Cf, KvPair, StorageEngine, StorageError, WriteBatchOp};
+use crate::engine::{CacheStats, Cf, KvPair, StorageEngine, StorageError, WriteBatchOp};
 
 /// CFs whose point reads are cacheable (see module docs).
 fn is_cached_cf(cf: Cf) -> bool {
@@ -67,6 +68,8 @@ pub struct CachedEngine<E: StorageEngine> {
     /// `None` ⇔ requested capacity was 0 (config "off" switch): every
     /// call passes through and nothing is ever inserted.
     cache: Option<Mutex<CacheMap>>,
+    hits: AtomicU64,
+    misses: AtomicU64,
 }
 
 impl<E: StorageEngine> CachedEngine<E> {
@@ -76,7 +79,12 @@ impl<E: StorageEngine> CachedEngine<E> {
     /// layer may also skip wrapping entirely — both are equivalent).
     pub fn new(inner: E, capacity: usize) -> Self {
         let cache = NonZeroUsize::new(capacity).map(|cap| Mutex::new(LruCache::new(cap)));
-        Self { inner, cache }
+        Self {
+            inner,
+            cache,
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
+        }
     }
 
     /// The configured entry capacity (0 = disabled).
@@ -103,9 +111,11 @@ impl<E: StorageEngine> StorageEngine for CachedEngine<E> {
             {
                 let mut cache = cache.lock().expect("cached engine lock poisoned");
                 if let Some(hit) = cache.get(&k) {
+                    self.hits.fetch_add(1, Ordering::Relaxed);
                     return Ok(Some(hit.clone()));
                 }
             }
+            self.misses.fetch_add(1, Ordering::Relaxed);
             let value = self.inner.get(cf, key)?;
             if let Some(v) = &value {
                 let mut cache = cache.lock().expect("cached engine lock poisoned");
@@ -115,8 +125,27 @@ impl<E: StorageEngine> StorageEngine for CachedEngine<E> {
             }
             return Ok(value);
         }
-        // capacity == 0: disabled, pure pass-through.
+        self.misses.fetch_add(1, Ordering::Relaxed);
         self.inner.get(cf, key)
+    }
+
+    fn cache_stats(&self) -> Option<CacheStats> {
+        Some(CacheStats {
+            capacity: match &self.cache {
+                Some(cache) => cache
+                    .lock()
+                    .expect("cached engine lock poisoned")
+                    .cap()
+                    .get(),
+                None => 0,
+            },
+            hits: self.hits.load(Ordering::Relaxed),
+            misses: self.misses.load(Ordering::Relaxed),
+        })
+    }
+
+    fn cf_size_bytes(&self, cf: Cf) -> Option<u64> {
+        self.inner.cf_size_bytes(cf)
     }
 
     fn write_batch(&self, ops: Vec<WriteBatchOp>) -> Result<(), StorageError> {
@@ -235,6 +264,19 @@ mod tests {
             Some(b"v1".to_vec()),
             "cache serves the value it holds until invalidated"
         );
+    }
+
+    #[test]
+    fn cache_stats_expose_hits_misses_and_capacity() {
+        let cached = CachedEngine::new(MapEngine::new(), 8);
+        cached.put(Cf::Blocks, b"h1", b"v1").unwrap();
+        let _ = cached.get(Cf::Blocks, b"h1").unwrap();
+        let _ = cached.get(Cf::Blocks, b"h1").unwrap();
+        let _ = cached.get(Cf::Blocks, b"missing").unwrap();
+        let stats = cached.cache_stats().expect("cache stats");
+        assert_eq!(stats.capacity, 8);
+        assert_eq!(stats.hits, 1);
+        assert_eq!(stats.misses, 2);
     }
 
     #[test]

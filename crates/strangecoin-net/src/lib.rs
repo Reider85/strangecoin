@@ -44,9 +44,9 @@ pub mod acp;
 
 #[cfg(feature = "acp")]
 pub use acp::{
-    AcpAccepted, AcpActivity, AcpActivitySink, AcpHandler, AcpHandlerConfig, AcpNonceStore,
-    AcpReject, EscrowAction, EscrowSettlement, MemoryNonceStore, NoopAcpActivitySink,
-    NoopEscrowVault,
+    AcpAccepted, AcpActivity, AcpActivitySink, AcpHandler, AcpHandlerConfig, AcpMetricsSink,
+    AcpNonceStore, AcpReject, EscrowAction, EscrowSettlement, MemoryNonceStore,
+    NoopAcpActivitySink, NoopEscrowVault,
 };
 pub use blockchain_view::BlockchainView;
 pub use error::NetError;

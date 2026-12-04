@@ -39,7 +39,8 @@ pub mod http_sse;
 pub use axum;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -309,10 +310,15 @@ impl RequestCtx {
 
 /// MCP server: JSON-RPC 2.0 dispatcher over an [`McpBackend`], signing every
 /// response with the node's Ed25519 identity (V-43).
+pub trait RequestMetrics: Send + Sync {
+    fn record(&self, ok: bool, elapsed: Duration);
+}
+
 pub struct McpServer {
     backend: Arc<dyn McpBackend>,
     signer: NodeKeypair,
     shutdown: AtomicBool,
+    metrics: OnceLock<Arc<dyn RequestMetrics>>,
 }
 
 impl McpServer {
@@ -321,7 +327,12 @@ impl McpServer {
             backend,
             signer,
             shutdown: AtomicBool::new(false),
+            metrics: OnceLock::new(),
         })
+    }
+
+    pub fn set_metrics(self: &Arc<Self>, metrics: Arc<dyn RequestMetrics>) {
+        let _ = self.metrics.set(metrics);
     }
 
     pub fn backend(&self) -> Arc<dyn McpBackend> {
@@ -340,6 +351,7 @@ impl McpServer {
     /// Dispatch one JSON-RPC message. Returns `None` for notifications (and
     /// for messages that are neither requests nor notifications).
     pub fn handle(&self, request: Value, ctx: &RequestCtx) -> Option<Value> {
+        let started = std::time::Instant::now();
         let id = request.get("id").cloned();
         let Some(method) = request.get("method").and_then(Value::as_str) else {
             // Not a request we can dispatch (a response object or garbage).
@@ -358,10 +370,14 @@ impl McpServer {
             }
         };
 
-        Some(match self.handle_request(&method, &params, ctx) {
+        let response = match self.handle_request(&method, &params, ctx) {
             Ok(result) => self.signed_response(id, result),
             Err(err) => self.signed_error(id, &err),
-        })
+        };
+        if let Some(metrics) = self.metrics.get() {
+            metrics.record(response.get("error").is_none(), started.elapsed());
+        }
+        Some(response)
     }
 
     /// Signed JSON-RPC parse-error response (stdio line failed to decode —

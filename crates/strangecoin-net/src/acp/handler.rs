@@ -45,6 +45,7 @@ use crate::protocol::acp::{AcpEnvelope, AcpKind, AcpMessage, AcpQuote, AgentId};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use secp256k1::ecdsa::Signature;
 use secp256k1::{Message, PublicKey, Secp256k1};
@@ -160,6 +161,11 @@ pub struct AcpHandler {
     quotes: Mutex<HashMap<(AgentId, AgentId), AcpQuote>>,
     /// S4-core-P07: optional observer for accepted activity (indexer export).
     activity_sink: Option<Arc<dyn AcpActivitySink>>,
+    metrics_sink: Option<Arc<dyn AcpMetricsSink>>,
+}
+
+pub trait AcpMetricsSink: Send + Sync {
+    fn record(&self, ok: bool, elapsed: Duration);
 }
 
 impl AcpHandler {
@@ -180,6 +186,7 @@ impl AcpHandler {
             config,
             quotes: Mutex::new(HashMap::new()),
             activity_sink: None,
+            metrics_sink: None,
         }
     }
 
@@ -188,6 +195,11 @@ impl AcpHandler {
     /// rejected message. `NoopAcpActivitySink` is the default.
     pub fn with_activity_sink(mut self, sink: Arc<dyn AcpActivitySink>) -> Self {
         self.activity_sink = Some(sink);
+        self
+    }
+
+    pub fn with_metrics_sink(mut self, sink: Arc<dyn AcpMetricsSink>) -> Self {
+        self.metrics_sink = Some(sink);
         self
     }
 
@@ -210,6 +222,15 @@ impl AcpHandler {
     /// by the connection loop). Every refusal charges the peer exactly per
     /// the variant's scoring class — see [`AcpReject`].
     pub fn handle(&self, payload: &[u8], peer: NodeId) -> Result<AcpAccepted, AcpReject> {
+        let started = Instant::now();
+        let result = self.handle_inner(payload, peer);
+        if let Some(sink) = &self.metrics_sink {
+            sink.record(result.is_ok(), started.elapsed());
+        }
+        result
+    }
+
+    fn handle_inner(&self, payload: &[u8], peer: NodeId) -> Result<AcpAccepted, AcpReject> {
         // 1. Frame decode.
         let envelope = AcpEnvelope::decode_wire(payload)
             .map_err(|err| self.scored(peer, AcpReject::Malformed(err.to_string())))?;

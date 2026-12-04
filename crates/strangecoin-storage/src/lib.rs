@@ -54,7 +54,7 @@ pub mod schema;
 pub mod snapshot;
 
 pub use cache::CachedEngine;
-pub use engine::{Cf, KvPair, StorageEngine, StorageError, WriteBatchOp};
+pub use engine::{CacheStats, Cf, KvPair, StorageEngine, StorageError, WriteBatchOp};
 pub use pruning::{should_sweep, sweep, PruneReport, PruningConfig};
 #[cfg(feature = "rocksdb")]
 pub use rocks::RocksDbEngine;

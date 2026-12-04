@@ -6,9 +6,8 @@
 claimed; Stage 4 core DoD and AI-P05 are still open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-11-27
-**Prompts**: `AI-P01`..`AI-P04`, `UI-P01`..`UI-P05`, `S4-core-P01`,
-`S4-core-P02`, `S4-core-P03`, `S4-core-P04`, `S4-core-P05`, `S4-core-P06` (`analytics/prompt-stage3.md`
-§8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
+**Prompts**: `AI-P01`..`AI-P04`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
+(`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
 
@@ -92,7 +91,16 @@ confirmed by commits).
   launcher owning the auth gate, event receiver and backend wiring.
 - **a11y**: all 5 screens gated in light and dark by
   `cargo test -p strangecoin-ui --features a11y-audit`; manual WCAG review
-  items recorded per screen in `docs/spec/ui_professional.md` §7.4.1.
+   items recorded per screen in `docs/spec/ui_professional.md` §7.4.1.
+- **Indexer** (S4-core-P07, 2026-12-03): `crates/strangecoin-indexer/` —
+  EventBus-driven RocksDB index + GraphQL, reorg rollback, real ACP/batch/faucet
+  activity behind `agent_getActivity`; `docs/spec/indexer.md`.
+- **Metrics** (S4-core-P08, 2026-12-03): opt-in `[metrics]` (`enabled=false`,
+  port 9595) Prometheus `/metrics` exporter with peer/mempool/chain/storage/RPC/
+  MCP/ACP series, EventBus counters, opt-in `metrics-otel` tracing bridge and a
+  Grafana stub; `docs/spec/metrics.md`. Honest markers: `faucet_available=0`
+  (separate process), `tip_lag_available=0`, `indexer_available=0` without the
+  indexer. No consensus path or wall clock was added.
 
 ### Breaking changes (pre-mainnet; после тега `v3.0.0-stage3` — только через SCIP + activation height)
 
@@ -105,10 +113,8 @@ confirmed by commits).
 
 - **AI-P05**: Rust/TS/Python agent SDK, agent devnet/faucet, 3-agent e2e
   (HD wallet keys and pins are provided by S4-core-P02; AI-P05 builds on them).
-- **Stage 4 core**: indexer (S4-core-P07) and metrics remain open
-  (`eth_*` JSON-RPC by S4-core-P01, HD wallet by S4-core-P02, SDK by
-  S4-core-P03, local devnet by S4-core-P04, explorer by S4-core-P05,
-  faucet by S4-core-P06).
+- **Stage 4 core**: all P01..P08 prompts are implemented; remaining Stage 4
+  work is the AI/UI/residual tracks and verification (`S4-VER-P01/P02`).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
   Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
   session registries remain explicitly unavailable in the UI.

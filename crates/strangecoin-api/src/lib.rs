@@ -66,7 +66,8 @@ pub use context::{derive_session_subkey, subkey_address, ApiContext, ChallengeSt
 pub use error::{AgentError, AgentResult, RpcError, RpcResult};
 pub use rate_limit::{TokenBucketConfig, TokenBucketRateLimiter};
 pub use server::{
-    AgentApiServer, JsonRpcServer, RpcServerConfig, RpcState, ServerConfig, ServerState,
+    AgentApiServer, JsonRpcServer, RequestMetrics, RpcServerConfig, RpcState, ServerConfig,
+    ServerState,
 };
 pub use session::{AgentSession, AgentSessionManager};
 

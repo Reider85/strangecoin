@@ -150,6 +150,11 @@ jobs:
       - name: Explorer OpenAPI sync gate (S4-core-P05)
         run: cargo test -p strangecoin-api --features explorer --test explorer_openapi_sync
 
+      - name: Metrics opt-in gate (S4-core-P08)
+        run: |
+          cargo check --features metrics,metrics-otel
+          cargo test --features metrics --test metrics
+
       # Deviation 6: nextest skips doctests; `cargo test --all` used to run
       # them — keep them green without losing coverage.
       - name: Run doctests

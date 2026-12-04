@@ -80,6 +80,26 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
+      - dependency-name: "prometheus"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "opentelemetry"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "opentelemetry_sdk"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "tracing-opentelemetry"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "tracing-subscriber"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
     groups:
       cargo-minor:
         update-types:

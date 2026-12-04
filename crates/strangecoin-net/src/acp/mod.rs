@@ -27,7 +27,7 @@ pub mod handler;
 pub mod nonce;
 
 pub use activity::{AcpActivity, AcpActivitySink, NoopAcpActivitySink};
-pub use handler::{AcpAccepted, AcpHandler, AcpHandlerConfig, AcpReject};
+pub use handler::{AcpAccepted, AcpHandler, AcpHandlerConfig, AcpMetricsSink, AcpReject};
 pub use nonce::{AcpNonceStore, MemoryNonceStore};
 
 /// Outcome of an accepted SETTLE/REVOKE: what the settlement adapter must

@@ -1,0 +1,76 @@
+{
+  "title": "Strangecoin node — S4-core-P08",
+  "uid": "strangecoin-node-metrics",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Tip height",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "targets": [{ "expr": "strangecoin_tip_height", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "title": "Connected peers",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "targets": [{ "expr": "strangecoin_peers_connected", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "title": "Mempool",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "targets": [{ "expr": "strangecoin_mempool_txs", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "title": "Banned peers",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "targets": [{ "expr": "strangecoin_peers_banned", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Blocks applied / rate",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 4 },
+      "targets": [{ "expr": "rate(strangecoin_blocks_applied_total[5m])", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Block timestamp delta",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 4 },
+      "targets": [{ "expr": "strangecoin_block_time_seconds", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "RPC latency p99",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 4 },
+      "targets": [{ "expr": "histogram_quantile(0.99, rate(strangecoin_rpc_request_duration_seconds_bucket[5m]))", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "MCP / ACP request rate",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        { "expr": "rate(strangecoin_mcp_requests_total[5m])", "refId": "A" },
+        { "expr": "rate(strangecoin_acp_accepted_total[5m])", "refId": "B" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Storage CF live size",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "targets": [{ "expr": "strangecoin_storage_cf_*_size_bytes", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "title": "Indexer / faucet / tip-lag availability",
+      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 20 },
+      "targets": [
+        { "expr": "strangecoin_indexer_available", "refId": "A" },
+        { "expr": "strangecoin_faucet_available", "refId": "B" },
+        { "expr": "strangecoin_tip_lag_available", "refId": "C" }
+      ]
+    }
+  ]
+}
