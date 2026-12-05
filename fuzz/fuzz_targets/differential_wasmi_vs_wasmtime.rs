@@ -71,13 +71,14 @@ fn gen_wat(input: &DiffInput) -> String {
         ),
         _ => format!(
             "(module (func (export \"main\") (result i32) \
-             (local $i i32) \
+             (local $i i32) (local $c i32) \
              (local.set $i (i32.const {a})) \
              (block $out \
                (loop $l \
                  (local.set $i (i32.add (local.get $i) (i32.const 1))) \
+                 (local.set $c (i32.add (local.get $c) (i32.const 1))) \
                  (br_if $out (i32.eq (local.get $i) (i32.const {b}))) \
-                 (br_if $out (i32.eq (local.get $i) (i32.const 1000))) \
+                 (br_if $out (i32.ge_u (local.get $c) (i32.const {n}))) \
                  (br $l))) \
              (local.get $i)))"
         ),

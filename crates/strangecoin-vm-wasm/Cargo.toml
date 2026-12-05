@@ -28,4 +28,6 @@ blake3 = "1"
 # production binary never links wasmtime.
 # [GITHUB-P27] 50.0.1 -> 50.0.3: fixes RUSTSEC-2026-0566..0573 (published
 # 2026-11-16, Nightly audit job red since 17 Nov); all 8 patched in >=50.0.2.
-wasmtime = "=50.0.3"
+# [GITHUB-NIGHTLY] 50.0.3 -> 50.0.4: fixes RUSTSEC-2026-0633..0648 (published
+# 2026-12-04; all 15 patched in >=50.0.4, two critical).
+wasmtime = "=50.0.4"

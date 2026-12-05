@@ -61,7 +61,10 @@ version = "=2.0.0"
 features = ["portable-dispatch"]
 
 [dependencies.wasmtime]
-version = "=49.0.3"
+# [GITHUB-NIGHTLY] 49.0.3 -> 50.0.4: the whole 49.x line is in the vulnerable
+# range for RUSTSEC-2026-0633..0648 (and 50.0.0..50.0.3 too); only >=50.0.4 is
+# patched. Keep the fuzz oracle on the same patched major as the workspace.
+version = "=50.0.4"
 
 [[bin]]
 name = "canonical_decode"
