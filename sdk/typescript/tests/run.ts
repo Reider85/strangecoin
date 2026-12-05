@@ -13,10 +13,9 @@ const calls: Array<{ method: string; params: unknown; id: number }> = [];
 const transport: Transport = {
   async post(method, params, id) {
     calls.push({ method, params, id });
-    const result: Record<string, unknown> = {};
-    if (method === 'eth_chainId') result.result = '0x3';
-    if (method === 'eth_getBalance') result.result = '0x64';
-    return { jsonrpc: '2.0', id, result } as JsonRpcResponse;
+    if (method === 'eth_chainId') return { jsonrpc: '2.0', id, result: '0x3' };
+    if (method === 'eth_getBalance') return { jsonrpc: '2.0', id, result: '0x64' };
+    return { jsonrpc: '2.0', id } as JsonRpcResponse;
   },
 };
 
