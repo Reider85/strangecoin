@@ -5,10 +5,12 @@
 Accepted (2026-11-18) — design ratified together with the land of the MCP
 server scaffold in commit `[S4-AI-P02]` (`crates/strangecoin-mcp/`: 7 tools,
 4 resources, stdio + HTTP+SSE transports, deterministic signed output,
-`mcp-cli` round-trip). Originally Proposed (2026-11-04); the acceptance
-gate (scaffold land) closed with that commit. Implementation-level
-deviations from the original text are recorded in
-[Implementation amendments](#implementation-amendments-ai-p02-land) below.
+`mcp-cli` round-trip). Production hardening (determinism audit, pagination,
+EventBus subscriptions, write-tool session auth, V-44 rate limit) ratified
+as amendment 13 with `[AI-P07]` (2026-12-05). Originally Proposed
+(2026-11-04); the acceptance gate (scaffold land) closed with that commit.
+Implementation-level deviations from the original text are recorded in
+[Implementation amendments](#implementation-amendments-ai-p02--ai-p07-land) below.
 
 ## Context
 
@@ -177,7 +179,7 @@ crates/strangecoin-mcp/
 - MCP spec version — pinned to 2024-11-05; spec churn risk documented in ADR
   (amendment required to upgrade).
 
-### Implementation amendments (AI-P02 land)
+### Implementation amendments (AI-P02 + AI-P07 land)
 
 Deviations from the original (2026-11-04) text, recorded per FBP:
 
@@ -240,6 +242,65 @@ Deviations from the original (2026-11-04) text, recorded per FBP:
     `ARCHITECT.md` §19.5/§19.6 extension numbering — distinct from the
     Stage 3 `docs/stage3/INVARIANTS_ENFORCED.md` #23 (schema-version guard)
     and `THREAT_MODEL.md` V-43 (snapshot forging).
+13. **AI-P07 production hardening** — decisions, in order of the hardening
+    prompt (`analytics/prompt-stage4.md` §AI-P07):
+    - **Determinism audit.** All tool/resource outputs remain pure functions
+      of chain state: no `SystemTime::now()`, RNG, or peer jitter on output
+      paths. `BlockHeader.timestamp` is consensus state, not wall clock, and
+      stays. A clock enters only at the rate-limit edge (`try_consume_at`;
+      exhaustion yields a typed `-32029` envelope by design); the only
+      `Instant::now()` is the metrics timing edge.
+      `crates/strangecoin-mcp/tests/determinism.rs` and the nightly
+      `mcp_determinism` fuzz target gain paginated read arms; every response
+      still verifies via `verify_envelope`.
+    - **Pagination as a wire extension.** `resources/read` gains optional
+      `cursor` (transaction index for `chain://block/{h}`) + `limit` params
+      and returns `nextCursor` in `contents`; `subscribe_events` gains
+      `from_height`/`limit` for a bounded height-keyed history replay with an
+      opaque sequence-token cursor. This is a documented superset of MCP
+      `2024-11-05` (precedent: amendment 10's `outputSchema`). `[mcp] max_page`
+      (default 64) bounds every page; oversize outputs produce typed
+      `TooLarge` errors instead of unbounded allocation. The prompt's literal
+      "height cursor" is an FBP: one height cannot index both a block's tx
+      list and a derived-event stream; `from_height` remains the height anchor
+      for history.
+    - **Write-tool auth is fail-closed on every transport.** `submit_tx`
+      (and any future state-changing call) requires a session token in the
+      tool arguments; stdio is no exception — its process-trust model covers
+      transport access, not authority to mutate mempool state. `call_contract`
+      stays anonymous because this node implements it as a `read_only: true`
+      staticcall (spec §2.5); if a state-changing mode is added, it must use the
+      same seam. The MCP crate
+      cannot depend on `strangecoin-api` (that crate already depends on MCP —
+      dependency cycle), so authorization crosses a neutral
+      `SessionAuthorizer` seam implemented by a root adapter over the AI-P06
+      `AgentSessionManager`/`MetaSessionStore`/height clock. Absence of an
+      authorizer (or missing/invalid/expired token) → typed `Rejected`, never
+      a silent allow.
+    - **V-44 rate limit.** A small MCP-owned pure token bucket
+      (`try_consume_at(key, now_ms)`, clock injected at the edge) limits
+      anonymous read tools per session (HTTP) or per transport (stdio). It
+      intentionally mirrors `strangecoin-api/src/rate_limit.rs` rather than
+      importing `strangecoin-net`'s peer-keyed limiter: MCP sessions are
+      string IDs, and importing the API crate would create the cycle above.
+      Exhaustion → typed `RateLimited` (-32029).
+    - **EventBus subscription framing.** `subscribe_events` remains live
+      (backend `NodeEvent::BlockApplied` → derived `McpEvent`s) but frames
+      are folded into batches of at most 64 events; a slow consumer is never
+      allowed to block consensus — `try_send` drops the frame and emits a
+      `notifications/strangecoin/resubscribe` hint carrying `from_height`.
+      The height-keyed bounded history ring buffer makes that hint replayable
+      and deterministic.
+    - **Threat-ID namespace.** This ADR/spec keep the ARCHITECT §19.6 IDs
+      (V-43 = MCP poisoning, V-44 = ACP/MCP spam); `THREAT_MODEL.md` uses
+      V-43/V-44 for Stage 3 snapshots. AI-P07 adds `V-MCP-01`/`V-MCP-02` rows
+      and an explicit collision footnote rather than renumbering existing
+      Stage 3 vectors.
+    - **mcp-cli CI stays env-gated (FBP).** The reference-client round-trip
+      still needs `uvx` (absent from `ci.yml`) plus a PyPI download; the
+      always-on scripted `mcp_lifecycle_mcp_cli_sequence` covers the same
+      wire ordering. Reason recorded in spec §9.1 instead of adding a
+      network-dependent CI step.
 
 ## Consequences
 

@@ -5,8 +5,8 @@
 **Status**: Unreleased / Stage 4 extension closeout — no `v4.0.0-stage4` tag is
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
-**Date**: 2026-12-04
-**Prompts**: `AI-P01`..`AI-P05`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
+**Date**: 2026-12-05
+**Prompts**: `AI-P01`..`AI-P07`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -120,6 +120,16 @@ confirmed by commits).
    estimates and indexer-backed `agent_getActivity` (typed `-32017` without an
    index). All AI-P04 fixture returns removed; `agent_sponsorTx` stays a typed
    Stage 5 stub. ADR-0028 Amendment C; spec v1.2; `tests/agent_rpc.rs`.
+  - **MCP hardening** (`[AI-P07]`, 2026-12-05): production hardening of
+    `crates/strangecoin-mcp/` — cursor pagination for `chain://block/{h}` and
+    `subscribe_events` history (bounded by `[mcp] max_page`, default 64),
+    signed `-32030 TooLarge`/`-32029 RateLimited`, live EventBus frames capped
+    at 64 events with a bounded height-keyed history and resubscribe hints,
+    and fail-closed session auth for `submit_tx` on **both** transports via
+    the AI-P06 `SessionAuthorizer` seam. Determinism audit + extended
+    `mcp_determinism` fuzz arms (`9→11`); `docs/spec/mcp_server.md` v1.2,
+    ADR-0029 amendment 13, threat model v3.4 (`V-MCP-01/02`). The `mcp-cli`
+    reference round-trip remains env-gated — no `uvx` in CI (FBP in spec §9.1).
 
 ### Breaking changes (pre-mainnet; после тега `v3.0.0-stage3` — только через SCIP + activation height)
 
@@ -130,9 +140,12 @@ confirmed by commits).
 
 ### Not in this change
 
-- **Stage 4 core**: all P01..P08 prompts and the AI-P05 extension are
-  implemented; remaining Stage 4 work is the residual and verification tracks
-   (`S4-res-P01..P04`, `S4-VER-P01/P02`) plus later AI-P07..P09.
+- **Stage 4 core**: all P01..P08 prompts and the AI-P05/AI-P06/AI-P07
+  extension are implemented; remaining Stage 4 work is the residual and
+  verification tracks (`S4-res-P01..P04`, `S4-VER-P01/P02`) plus AI-P08/P09.
+- **MCP write tools require a session token on stdio too** (AI-P07) — clients
+  that called `submit_tx` without an AI-P06 session now get a typed `-32002`;
+  `call_contract` stays read-only and anonymous.
 - **Production ACP settlement**: `NoopEscrowVault` remains until AI-P08; the
   3-agent e2e uses a chain-backed test adapter (ADR-0028 Amendment B).
 - **TypeScript SDK locally unverified**: no Node.js/npm on the development

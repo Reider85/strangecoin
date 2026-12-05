@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use crate::{EventFilter, McpBackend, McpError, RequestCtx, TransportKind};
+use crate::{opt_u64, EventFilter, McpError, McpServer, RequestCtx, TransportKind};
 
 pub fn schema() -> Value {
     json!({
@@ -21,7 +21,10 @@ pub fn schema() -> Value {
                         "addresses": {"type": "array", "items": {"type": "string"}},
                         "event_sigs": {"type": "array", "items": {"type": "string"}}
                     }
-                }
+                },
+                "from_height": {"type": "integer", "minimum": 0, "description": "replay history from this block height (inclusive)"},
+                "cursor": {"type": "integer", "minimum": 0, "description": "opaque continuation cursor returned as nextCursor"},
+                "limit": {"type": "integer", "minimum": 1, "description": "history page size, capped by [mcp] max_page"}
             }
         },
         "outputSchema": {
@@ -63,21 +66,39 @@ fn parse_filter(args: &Value) -> Result<EventFilter, McpError> {
     )
 }
 
-pub fn call(backend: &dyn McpBackend, ctx: &RequestCtx, args: &Value) -> Result<Value, McpError> {
+pub fn call(server: &McpServer, ctx: &RequestCtx, args: &Value) -> Result<Value, McpError> {
     let filter = parse_filter(args)?;
-    match ctx.transport {
-        TransportKind::Stdio => {
-            // The serve loop drains this after writing the ack, so the
-            // subscription never races the response (spec §4.1).
-            ctx.set_subscription(filter);
-            let _ = backend; // subscription is created by the serve loop
-            Ok(json!({ "subscribed": true }))
+    let from_height = opt_u64(args, "from_height")?;
+    let cursor = opt_u64(args, "cursor")?;
+    let limit = match opt_u64(args, "limit")? {
+        Some(limit) if limit > server.limits().max_page as u64 => {
+            return Err(McpError::TooLarge(format!(
+                "requested history page exceeds [mcp] max_page {}",
+                server.limits().max_page
+            )))
         }
-        TransportKind::HttpSse => Ok(json!({
+        Some(limit) => limit as usize,
+        None => server.limits().max_page,
+    };
+    let replay_requested = from_height.is_some() || cursor.is_some() || args.get("limit").is_some();
+    let mut output = match ctx.transport {
+        TransportKind::Stdio => {
+            ctx.set_subscription(filter);
+            json!({ "subscribed": true })
+        }
+        TransportKind::HttpSse => json!({
             "subscribed": true,
             "stream": "/mcp/events",
             "note": "connect GET /mcp/events with your SSE session id; \
                      filter via ?types=&addresses=&event_sigs= query params"
-        })),
+        }),
+    };
+    if replay_requested {
+        let (events, next_cursor) = server.history().page(from_height, cursor, limit);
+        output["events"] = json!(events);
+        if let Some(next) = next_cursor {
+            output["nextCursor"] = json!(next);
+        }
     }
+    Ok(output)
 }

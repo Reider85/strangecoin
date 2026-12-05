@@ -21,9 +21,14 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use strangecoin::events::NodeEvent;
 use strangecoin::BlockchainFacade;
+use strangecoin_core::types::BlockHeader;
 use strangecoin_mcp::auth;
 use strangecoin_mcp::axum;
-use strangecoin_mcp::{signing, McpBackend, McpServer, RequestCtx, TransportKind};
+use strangecoin_mcp::limits::McpLimits;
+use strangecoin_mcp::{
+    signing, CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, RequestCtx,
+    TransportKind, TxRecord,
+};
 use strangecoin_net::protocol::{decrypt_frame, encrypt_frame};
 use strangecoin_net::NodeKeypair;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -794,4 +799,501 @@ async fn mcp_cli_reference_compat() {
             "mcp-cli listing misses `{tool}`\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
     }
+}
+
+// ------------------------------------------------ AI-P07: hardening КГ
+
+fn server_with_limits(bc: &BlockchainFacade, limits: McpLimits) -> Arc<McpServer> {
+    let backend: Arc<dyn McpBackend> = Arc::new(bc.clone());
+    McpServer::with_limits(backend, server_identity(), limits).expect("limits validate")
+}
+
+#[tokio::test]
+async fn mcp_pagination_determinism() {
+    let (_dir, source, _alice, _bob) = seed_chain("mcp_pagination");
+    let chain = source.chain_snapshot();
+    let nodes = adopt_nodes(&chain, "mcp_pagination");
+    let mut results: Vec<(Value, Value)> = Vec::new();
+    for (_, bc) in &nodes {
+        let server = server_for(bc);
+        let ctx = RequestCtx::new(TransportKind::Stdio);
+        let first = server
+            .handle(
+                json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+                       "params":{"uri":"chain://block/2","cursor":0,"limit":1}}),
+                &ctx,
+            )
+            .expect("paginated resource read");
+        signing::verify_envelope(&first).expect("signed envelope");
+        let cursor = first["result"]["nextCursor"]
+            .as_u64()
+            .expect("more transactions remain");
+        let second = server
+            .handle(
+                json!({"jsonrpc":"2.0","id":2,"method":"resources/read",
+                       "params":{"uri":"chain://block/2","cursor":cursor,"limit":1}}),
+                &ctx,
+            )
+            .expect("continuation read");
+        signing::verify_envelope(&second).expect("signed envelope");
+        let page: Value = serde_json::from_str(
+            first["result"]["contents"][0]["text"]
+                .as_str()
+                .expect("resource text"),
+        )
+        .expect("page JSON");
+        assert_eq!(page["totalItems"], 2, "block 2 carries two transactions");
+        assert_eq!(page["txs"].as_array().map(Vec::len), Some(1));
+        results.push((first, second));
+    }
+    for (first, second) in &results[1..] {
+        assert_eq!(
+            serde_json::to_vec(&results[0].0).unwrap(),
+            serde_json::to_vec(first).unwrap(),
+            "first page byte-identical across nodes"
+        );
+        assert_eq!(
+            serde_json::to_vec(&results[0].1).unwrap(),
+            serde_json::to_vec(second).unwrap(),
+            "second page byte-identical across nodes"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mcp_write_tool_auth_fail_closed() {
+    let (_dir, bc, _alice, _bob) = seed_chain("mcp_write_auth");
+    let server = server_for(&bc);
+    let ctx = RequestCtx::new(TransportKind::Stdio);
+    for arguments in [json!({}), json!({"session_token": "forged"})] {
+        let response = server
+            .handle(
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                       "params":{"name":"submit_tx","arguments":arguments}}),
+                &ctx,
+            )
+            .expect("typed error envelope");
+        signing::verify_envelope(&response).expect("auth error is signed");
+        assert_eq!(response["error"]["code"], -32002, "typed Rejected error");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("session_token")
+                || response["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("authorizer"),
+            "reason names the missing authorization"
+        );
+    }
+
+    // HTTP+SSE: transport auth succeeds, but the write tool still fails
+    // closed at the tool layer — the "every transport" КГ is literal.
+    let router = strangecoin_mcp::http_sse::router(Arc::clone(&server), server_identity());
+    let (session, mut transport) = http_handshake(&router, "rpc").await;
+    let request = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+        "params":{"name":"submit_tx","arguments":{}}});
+    let mut frame = Vec::new();
+    encrypt_frame(
+        &mut transport,
+        &serde_json::to_vec(&request).expect("request encodes"),
+        &mut frame,
+    )
+    .expect("seal request");
+    let resp = router
+        .clone()
+        .oneshot(post_plain("/mcp", &b64(&frame), Some(&session)))
+        .await
+        .expect("authenticated write request");
+    let body = to_bytes(resp).await;
+    let plaintext = decrypt_frame(
+        &mut transport,
+        &b64d(std::str::from_utf8(&body).expect("b64 body")),
+    )
+    .expect("response decrypts");
+    let response: Value = serde_json::from_slice(&plaintext).expect("response JSON");
+    signing::verify_envelope(&response).expect("HTTP auth error is signed");
+    assert_eq!(
+        response["error"]["code"], -32002,
+        "HTTP+SSE write tool is fail-closed without a session token"
+    );
+}
+
+#[tokio::test]
+async fn mcp_resource_size_caps() {
+    let (_dir, bc, _alice, _bob) = seed_chain("mcp_caps");
+    let server = server_for(&bc);
+    let ctx = RequestCtx::new(TransportKind::Stdio);
+    let response = server
+        .handle(
+            json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+                   "params":{"uri":"chain://block/2","limit":99999}}),
+            &ctx,
+        )
+        .expect("over-page request produces an error");
+    assert_eq!(response["error"]["code"], -32030, "typed TooLarge error");
+
+    let tiny = server_with_limits(
+        &bc,
+        McpLimits {
+            max_resource_bytes: 32,
+            ..Default::default()
+        },
+    );
+    let response = tiny
+        .handle(
+            json!({"jsonrpc":"2.0","id":2,"method":"resources/read",
+                   "params":{"uri":"chain://tip"}}),
+            &ctx,
+        )
+        .expect("oversized resource produces an error");
+    assert_eq!(response["error"]["code"], -32030, "byte cap enforced");
+}
+
+#[tokio::test]
+async fn mcp_eventsubscription_frame_bounded() {
+    let (_dir, bc, _alice, _bob) = seed_chain("mcp_frame");
+    let tip_height = bc.tip().expect("tip").index;
+    let server = server_for(&bc);
+    let router = strangecoin_mcp::http_sse::router(Arc::clone(&server), server_identity());
+    let (session, mut transport) = http_handshake(&router, "sse").await;
+    let resp = router
+        .clone()
+        .oneshot(get_uri(&format!("/mcp/events?session={session}")))
+        .await
+        .expect("SSE opens");
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+
+    for offset in 1..=80u64 {
+        bc.event_bus().publish(NodeEvent::BlockApplied {
+            height: tip_height + offset,
+            hash: format!("{:064x}", tip_height + offset),
+        });
+    }
+
+    let mut body = resp.into_body();
+    let mut buffer = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let data = loop {
+        let frame = tokio::time::timeout_at(deadline, body.frame())
+            .await
+            .expect("first event frame within 5s")
+            .expect("body stays open")
+            .expect("frame decodes");
+        let chunk = frame.into_data().expect("data frame");
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        if let Some(start) = buffer.find("data: ") {
+            if let Some(end) = buffer[start + "data: ".len()..].find('\n') {
+                break buffer[start + "data: ".len()..start + "data: ".len() + end]
+                    .trim_end_matches('\r')
+                    .to_string();
+            }
+        }
+    };
+    let plaintext = decrypt_frame(&mut transport, &b64d(&data)).expect("event frame decrypts");
+    let notification: Value = serde_json::from_slice(&plaintext).expect("notification JSON");
+    let params = &notification["params"];
+    let events = params["events"].as_array().expect("batched frame");
+    assert!(!events.is_empty(), "frame carries events");
+    assert!(events.len() <= 64, "frame is bounded to 64 events");
+    assert!(
+        params["event"].is_object(),
+        "single-event compat field kept"
+    );
+    signing::verify(
+        params["signer"].as_str().unwrap(),
+        &params["event"],
+        params["signature"].as_str().unwrap(),
+    )
+    .expect("compat signature verifies");
+    signing::verify(
+        params["signer"].as_str().unwrap(),
+        &json!({ "events": params["events"].clone() }),
+        params["frameSignature"].as_str().unwrap(),
+    )
+    .expect("frame signature verifies");
+
+    let (rpc_session, mut rpc_transport) = http_handshake(&router, "rpc").await;
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"subscribe_events",
+                  "arguments":{"from_height":tip_height + 1,"limit":4}}});
+    let mut frame = Vec::new();
+    encrypt_frame(
+        &mut rpc_transport,
+        &serde_json::to_vec(&request).unwrap(),
+        &mut frame,
+    )
+    .expect("seal request");
+    let resp = router
+        .clone()
+        .oneshot(post_plain("/mcp", &b64(&frame), Some(&rpc_session)))
+        .await
+        .expect("history request");
+    let body = to_bytes(resp).await;
+    let plaintext = decrypt_frame(
+        &mut rpc_transport,
+        &b64d(std::str::from_utf8(&body).expect("b64 body")),
+    )
+    .expect("history response decrypts");
+    let response: Value = serde_json::from_slice(&plaintext).expect("response JSON");
+    let payload: Value = serde_json::from_str(
+        response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("tool text"),
+    )
+    .expect("tool payload");
+    assert_eq!(payload["events"].as_array().map(Vec::len), Some(4));
+    assert!(payload["nextCursor"].as_u64().is_some(), "history is paged");
+}
+
+// ----------------------------------------- AI-P07: added protocol coverage
+
+/// A valid AI-P06 height-based session authorizes the write tool; the
+/// malformed tx bytes then fail at decode, proving authorization ran first.
+#[cfg(feature = "rpc")]
+#[tokio::test]
+async fn mcp_write_tool_real_session_authorization() {
+    use strangecoin_api::auth::AgentAuth;
+    use strangecoin_api::session::{SessionMetadata, SessionPermission};
+    use strangecoin_api::{AgentSessionManager, AgentSessionStore, HeightNow};
+    use strangecoin_core::types::AgentId;
+
+    let (_dir, bc, _alice, _bob) = seed_chain("mcp_write_session");
+    let facade = bc.clone();
+    let height_now: HeightNow = Arc::new(move || facade.tip().map(|b| b.index).unwrap_or(0));
+    let manager = Arc::new(AgentSessionManager::new_height_based(
+        Arc::new(strangecoin::storage::MetaSessionStore::new(
+            bc.storage_engine(),
+        )) as Arc<dyn AgentSessionStore>,
+        AgentAuth::new(),
+        10,
+        10,
+        height_now,
+    ));
+    let session = manager
+        .create_session_with_id(
+            "mcp-it-session".to_string(),
+            AgentId([7u8; 33]),
+            vec![SessionPermission::SubmitTransaction],
+            SessionMetadata::default(),
+        )
+        .await
+        .expect("session persisted in the AI-P06 store");
+
+    let server = server_for(&bc);
+    server.set_authorizer(Arc::new(
+        strangecoin::mcp_authorizer::McpSessionAuthorizer::from_manager(manager),
+    ));
+    let ctx = RequestCtx::new(TransportKind::Stdio);
+    let response = server
+        .handle(
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                   "params":{"name":"submit_tx","arguments":{
+                       "session_token":session.session_id,
+                       "signed_tx_bytes":"00"}}}),
+            &ctx,
+        )
+        .expect("typed response");
+    signing::verify_envelope(&response).expect("response signed");
+    assert_ne!(
+        response["error"]["code"], -32002,
+        "a real AI-P06 session passes the write-tool authorizer"
+    );
+    assert_eq!(
+        response["error"]["code"], -32602,
+        "only the malformed tx bytes are rejected, after authorization"
+    );
+}
+
+/// Synthetic 200-tx block: one page must stay far smaller than the whole
+/// resource (КГ #2 "большой блок не уводит память" — bounded response).
+struct LargeBlockBackend {
+    block: strangecoin::Block,
+}
+
+impl McpBackend for LargeBlockBackend {
+    fn tip_header(&self) -> Option<BlockHeader> {
+        Some(self.block.header())
+    }
+
+    fn block_by_height(&self, height: u64) -> Option<strangecoin::Block> {
+        (height == self.block.index).then(|| self.block.clone())
+    }
+
+    fn block_by_hash(&self, hash_hex: &str) -> Option<strangecoin::Block> {
+        (hash_hex == self.block.hash).then(|| self.block.clone())
+    }
+
+    fn get_balance(&self, _address: &str) -> u64 {
+        0
+    }
+
+    fn get_nonce(&self, _address: &str) -> u64 {
+        0
+    }
+
+    fn pending_balance(&self, _address: &str) -> u64 {
+        0
+    }
+
+    fn submit_tx(&self, _tx: strangecoin::Transaction) -> Result<[u8; 32], McpError> {
+        Err(McpError::Rejected("mock backend rejects txs".into()))
+    }
+
+    fn call_contract(
+        &self,
+        _address: &str,
+        _calldata: Vec<u8>,
+        _gas_limit: u64,
+    ) -> Result<CallOutcome, McpError> {
+        Err(McpError::NotFound("mock has no contracts".into()))
+    }
+
+    fn get_tx_with_receipt(&self, _txid_hex: &str) -> Result<TxRecord, McpError> {
+        Err(McpError::NotFound("mock has no txs".into()))
+    }
+
+    fn contract_info(&self, _address: &str) -> Result<ContractInfo, McpError> {
+        Err(McpError::NotFound("mock has no contracts".into()))
+    }
+
+    fn subscribe_events(&self) -> tokio::sync::mpsc::Receiver<McpEvent> {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        drop(tx);
+        rx
+    }
+}
+
+#[test]
+fn mcp_large_block_page_is_bounded() {
+    let transactions = (0..200u64)
+        .map(|i| {
+            strangecoin::Transaction::coinbase(
+                "coinbase",
+                &format!("rsc1-large-{i}"),
+                i,
+                strangecoin::consensus::CHAIN_ID_REGTEST,
+            )
+        })
+        .collect();
+    let block = strangecoin::Block {
+        index: 1,
+        timestamp: 1_700_000_000,
+        transactions,
+        previous_hash: "0".repeat(64),
+        hash: "11".repeat(32),
+        nonce: 0,
+        target: "ff".repeat(32),
+        consensus_version: 1,
+        state_root: [0u8; 32],
+        tx_root: [0u8; 32],
+        receipts_root: [0u8; 32],
+    };
+    let backend: Arc<dyn McpBackend> = Arc::new(LargeBlockBackend { block });
+    let server = McpServer::new(backend, server_identity());
+    let ctx = RequestCtx::new(TransportKind::Stdio);
+    let full = server
+        .handle(
+            json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+                   "params":{"uri":"chain://block/1"}}),
+            &ctx,
+        )
+        .expect("whole block read");
+    let page = server
+        .handle(
+            json!({"jsonrpc":"2.0","id":2,"method":"resources/read",
+                   "params":{"uri":"chain://block/1","cursor":0,"limit":1}}),
+            &ctx,
+        )
+        .expect("one-page read");
+    signing::verify_envelope(&page).expect("page response signed");
+    let full_text = full["result"]["contents"][0]["text"]
+        .as_str()
+        .expect("whole block text");
+    let page_text = page["result"]["contents"][0]["text"]
+        .as_str()
+        .expect("page text");
+    assert!(
+        page_text.len() * 10 < full_text.len(),
+        "one page must stay far below the whole block ({} vs {} bytes)",
+        page_text.len(),
+        full_text.len()
+    );
+    let payload: Value = serde_json::from_str(page_text).expect("page JSON");
+    assert_eq!(payload["totalItems"], 200, "full count is reported");
+    assert_eq!(payload["txs"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        page["result"]["nextCursor"], 1,
+        "cursor points at the next tx"
+    );
+}
+
+/// КГ #3: a real applied block yields one signed MCP frame. The mining
+/// worker itself is exercised by the node suite; here the BlockApplied
+/// event carries the height/hash of a block actually committed to the
+/// facade (never fabricated), published on the same node EventBus.
+#[tokio::test]
+async fn mcp_applied_block_notification_is_one_bounded_frame() {
+    let (_dir, bc, _alice, _bob) = seed_chain("mcp_applied_block");
+    let server = server_for(&bc);
+    let router = strangecoin_mcp::http_sse::router(Arc::clone(&server), server_identity());
+    let (session, mut transport) = http_handshake(&router, "sse").await;
+    let resp = router
+        .clone()
+        .oneshot(get_uri(&format!("/mcp/events?session={session}")))
+        .await
+        .expect("SSE opens");
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+
+    strangecoin::test_support::advance_height(&bc);
+    let tip = bc.tip().expect("applied child tip");
+    bc.event_bus().publish(NodeEvent::BlockApplied {
+        height: tip.index,
+        hash: tip.hash.clone(),
+    });
+
+    let mut body = resp.into_body();
+    let mut buffer = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let data = loop {
+        let frame = tokio::time::timeout_at(deadline, body.frame())
+            .await
+            .expect("applied-block frame within 5s")
+            .expect("body stays open")
+            .expect("frame decodes");
+        let chunk = frame.into_data().expect("data frame");
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        if let Some(start) = buffer.find("data: ") {
+            let rest = &buffer[start + "data: ".len()..];
+            if let Some(end) = rest.find('\n') {
+                break rest[..end].trim_end_matches('\r').to_string();
+            }
+        }
+    };
+    let plaintext = decrypt_frame(&mut transport, &b64d(&data)).expect("event decrypts");
+    let notification: Value = serde_json::from_slice(&plaintext).expect("notification JSON");
+    assert_eq!(
+        notification["method"].as_str(),
+        Some("notifications/strangecoin/event")
+    );
+    let params = &notification["params"];
+    let events = params["events"].as_array().expect("batched frame");
+    assert_eq!(events.len(), 1, "one applied block folds into one event");
+    assert!(events.len() <= 64, "frame stays bounded");
+    assert_eq!(events[0]["event_type"], "BlockApplied");
+    assert_eq!(events[0]["height"], tip.index);
+    assert_eq!(events[0]["hash"], tip.hash);
+    signing::verify(
+        params["signer"].as_str().unwrap(),
+        &params["event"],
+        params["signature"].as_str().unwrap(),
+    )
+    .expect("per-event signature verifies");
+    signing::verify(
+        params["signer"].as_str().unwrap(),
+        &json!({ "events": params["events"].clone() }),
+        params["frameSignature"].as_str().unwrap(),
+    )
+    .expect("frame signature verifies");
 }

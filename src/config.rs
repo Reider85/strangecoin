@@ -54,6 +54,10 @@ pub struct McpConfig {
     /// Bind address of the HTTP+SSE listener (spec §4.2 example).
     #[serde(default = "default_mcp_listen")]
     pub http_listen: String,
+    /// Maximum page size for paginated resources/history (AI-P07, ADR-0029
+    /// amendment 13). Bounded at load: larger requests get a typed error.
+    #[serde(default = "default_mcp_max_page")]
+    pub max_page: usize,
 }
 
 fn default_mcp_transport() -> String {
@@ -64,12 +68,17 @@ fn default_mcp_listen() -> String {
     "127.0.0.1:9001".into()
 }
 
+fn default_mcp_max_page() -> usize {
+    64
+}
+
 impl Default for McpConfig {
     fn default() -> Self {
         Self {
             enabled: false,
             transport: default_mcp_transport(),
             http_listen: default_mcp_listen(),
+            max_page: default_mcp_max_page(),
         }
     }
 }
@@ -991,6 +1000,12 @@ impl Config {
             return Err(StrangecoinError::ConfigError(format!(
                 "mcp.http_listen must be a socket address (ip:port), got {:?}",
                 self.mcp.http_listen
+            )));
+        }
+        if !(1..=4096).contains(&self.mcp.max_page) {
+            return Err(StrangecoinError::ConfigError(format!(
+                "mcp.max_page must be in 1..=4096, got {}",
+                self.mcp.max_page
             )));
         }
         // S4-core-P01: `[rpc]` sanity — fail at config load, not at bind.
@@ -2153,5 +2168,52 @@ port = 9600
         cfg.metrics.enabled = true;
         cfg.metrics.port = 9595;
         cfg.validate().expect("opt-in metrics table must validate");
+    }
+
+    #[test]
+    fn mcp_max_page_defaults_to_64_and_parses_table() {
+        let cfg = Config::default();
+        assert_eq!(cfg.mcp.max_page, 64);
+        cfg.validate().expect("default [mcp] table must validate");
+
+        let parsed: Config = toml::from_str(
+            r#"
+network_id = 3
+log_level = "info"
+data_dir = "./data"
+
+[network]
+listen_addr = "127.0.0.1:8081"
+seeds = []
+max_peers = 50
+
+[storage]
+path = "./data/rocksdb"
+
+[mcp]
+enabled = true
+transport = "http-sse"
+http_listen = "127.0.0.1:9001"
+max_page = 128
+"#,
+        )
+        .expect("mcp table");
+        assert_eq!(parsed.mcp.max_page, 128);
+        parsed.validate().expect("parsed [mcp] table must validate");
+    }
+
+    #[test]
+    fn mcp_max_page_zero_and_oversize_are_rejected() {
+        for max_page in [0usize, 4097] {
+            let cfg = Config {
+                mcp: McpConfig {
+                    max_page,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let err = cfg.validate().expect_err("max_page must be bounded");
+            assert!(err.to_string().contains("mcp.max_page"), "{err:?}");
+        }
     }
 }

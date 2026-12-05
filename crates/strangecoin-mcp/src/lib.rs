@@ -25,7 +25,10 @@
 //!    signing `signer` pubkey; clients verify before trusting the payload.
 
 pub mod auth;
+pub mod history;
+pub mod limits;
 pub mod resources;
+pub mod session;
 pub mod signing;
 pub mod stdio;
 pub mod tools;
@@ -47,6 +50,10 @@ use serde_json::{json, Value};
 use strangecoin_core::types::{Block, BlockHeader, Transaction};
 use strangecoin_core::vm::{Log, Receipt, TxStatus};
 use strangecoin_net::NodeKeypair;
+
+use crate::history::EventHistory;
+use crate::limits::{McpLimits, TokenBucketLimiter};
+use crate::session::{NoSessionAuthorizer, SessionAuthorizer};
 
 /// MCP spec version this server is pinned to (ADR-0029: upgrading requires
 /// an ADR amendment).
@@ -78,6 +85,10 @@ pub enum McpError {
     Internal(String),
     #[error("transport error: {0}")]
     Transport(String),
+    #[error("rate limit exceeded: {0}")]
+    RateLimited(String),
+    #[error("resource exceeds configured size cap: {0}")]
+    TooLarge(String),
 }
 
 impl McpError {
@@ -91,6 +102,8 @@ impl McpError {
             McpError::Rejected(_) => -32002,
             McpError::Unsupported(_) => -32003,
             McpError::Internal(_) | McpError::Transport(_) => -32603,
+            McpError::RateLimited(_) => -32029,
+            McpError::TooLarge(_) => -32030,
         }
     }
 }
@@ -286,15 +299,21 @@ pub enum TransportKind {
 /// Per-connection request context threaded through dispatch.
 pub struct RequestCtx {
     pub transport: TransportKind,
-    /// Set by `subscribe_events` on the stdio transport; the serve loop
-    /// drains it after the ack line is written and spawns the push task.
+    /// Rate-limit key: the Noise session id on HTTP, a fixed transport key
+    /// on stdio (the parent process is trusted but still budgeted).
+    pub client_key: String,
     pending_subscription: std::sync::Mutex<Option<EventFilter>>,
 }
 
 impl RequestCtx {
     pub fn new(transport: TransportKind) -> Self {
+        Self::new_with_key(transport, "stdio".to_string())
+    }
+
+    pub fn new_with_key(transport: TransportKind, client_key: String) -> Self {
         Self {
             transport,
+            client_key,
             pending_subscription: std::sync::Mutex::new(None),
         }
     }
@@ -319,20 +338,73 @@ pub struct McpServer {
     signer: NodeKeypair,
     shutdown: AtomicBool,
     metrics: OnceLock<Arc<dyn RequestMetrics>>,
+    limits: McpLimits,
+    rate: TokenBucketLimiter,
+    history: Arc<EventHistory>,
+    authorizer: OnceLock<Arc<dyn SessionAuthorizer>>,
 }
 
 impl McpServer {
     pub fn new(backend: Arc<dyn McpBackend>, signer: NodeKeypair) -> Arc<Self> {
-        Arc::new(Self {
+        Self::with_limits(backend, signer, McpLimits::default())
+            .expect("default MCP limits are valid")
+    }
+
+    pub fn with_limits(
+        backend: Arc<dyn McpBackend>,
+        signer: NodeKeypair,
+        limits: McpLimits,
+    ) -> Result<Arc<Self>, McpError> {
+        limits.validate()?;
+        let read_bucket = limits.read_bucket;
+        let history_cap = limits.event_history_cap;
+        Ok(Arc::new(Self {
             backend,
             signer,
             shutdown: AtomicBool::new(false),
             metrics: OnceLock::new(),
-        })
+            limits,
+            rate: TokenBucketLimiter::new(read_bucket),
+            history: Arc::new(EventHistory::new(history_cap)),
+            authorizer: OnceLock::new(),
+        }))
     }
 
     pub fn set_metrics(self: &Arc<Self>, metrics: Arc<dyn RequestMetrics>) {
         let _ = self.metrics.set(metrics);
+    }
+
+    pub fn set_authorizer(self: &Arc<Self>, authorizer: Arc<dyn SessionAuthorizer>) {
+        let _ = self.authorizer.set(authorizer);
+    }
+
+    pub fn limits(&self) -> McpLimits {
+        self.limits
+    }
+
+    pub fn history(&self) -> Arc<EventHistory> {
+        Arc::clone(&self.history)
+    }
+
+    pub fn authorizer(&self) -> &dyn SessionAuthorizer {
+        self.authorizer
+            .get()
+            .map(|a| a.as_ref())
+            .unwrap_or(&NoSessionAuthorizer)
+    }
+
+    fn consume_request(&self, key: &str) -> Result<(), McpError> {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        if self.rate.try_consume_at(key, now_ms) {
+            Ok(())
+        } else {
+            Err(McpError::RateLimited(format!(
+                "request budget exhausted for `{key}`"
+            )))
+        }
     }
 
     pub fn backend(&self) -> Arc<dyn McpBackend> {
@@ -415,7 +487,7 @@ impl McpServer {
             "resources/templates/list" => Ok(json!({
                 "resourceTemplates": resources::templates()
             })),
-            "resources/read" => self.resources_read(params),
+            "resources/read" => self.resources_read(params, ctx),
             other => Err(McpError::Unsupported(format!("unknown method `{other}`"))),
         }
     }
@@ -449,6 +521,7 @@ impl McpServer {
     }
 
     fn tools_call(&self, params: &Value, ctx: &RequestCtx) -> Result<Value, McpError> {
+        self.consume_request(&ctx.client_key)?;
         let name = params
             .get("name")
             .and_then(Value::as_str)
@@ -460,23 +533,49 @@ impl McpServer {
         match tools::call(self, ctx, name, &args) {
             Ok(output) => Ok(call_tool_result(&output, false)),
             Err(McpError::InvalidParams(msg)) => Err(McpError::InvalidParams(msg)),
-            // Tool execution failures are results with isError (MCP), so the
-            // LLM sees the reason instead of a bare protocol error.
+            Err(err @ McpError::Rejected(_))
+            | Err(err @ McpError::RateLimited(_))
+            | Err(err @ McpError::TooLarge(_)) => Err(err),
             Err(err) => Ok(call_tool_result(&json!(err.to_string()), true)),
         }
     }
 
-    fn resources_read(&self, params: &Value) -> Result<Value, McpError> {
+    fn resources_read(&self, params: &Value, ctx: &RequestCtx) -> Result<Value, McpError> {
+        self.consume_request(&ctx.client_key)?;
         let uri = params
             .get("uri")
             .and_then(Value::as_str)
             .ok_or_else(|| McpError::InvalidParams("missing resource `uri`".into()))?;
+        let cursor = opt_u64(params, "cursor")?;
+        let limit = match opt_u64(params, "limit")? {
+            Some(limit) if limit > self.limits.max_page as u64 => {
+                return Err(McpError::TooLarge(format!(
+                    "requested page {limit} exceeds [mcp] max_page {}",
+                    self.limits.max_page
+                )))
+            }
+            Some(limit) => limit as usize,
+            None => self.limits.max_page,
+        };
         let (mime, value) = resources::read(self.backend.as_ref(), uri)?;
+        let (value, next_cursor) = paginate_resource(value, cursor, limit)?;
         let text = String::from_utf8(signing::canonical_json(&value))
             .map_err(|err| McpError::Internal(err.to_string()))?;
-        Ok(json!({
+        if text.len() > self.limits.max_resource_bytes {
+            return Err(McpError::TooLarge(format!(
+                "resource {} is {} bytes, cap is {}",
+                uri,
+                text.len(),
+                self.limits.max_resource_bytes
+            )));
+        }
+        let mut result = json!({
             "contents": [{ "uri": uri, "mimeType": mime, "text": text }]
-        }))
+        });
+        if let Some(next) = next_cursor {
+            result["nextCursor"] = json!(next);
+        }
+        Ok(result)
     }
 
     /// Envelope a successful result with its Ed25519 signature (V-43).
@@ -521,6 +620,95 @@ fn call_tool_result(output: &Value, is_error: bool) -> Value {
     json!({
         "content": [{ "type": "text", "text": text }],
         "isError": is_error,
+    })
+}
+
+pub(crate) fn opt_u64(params: &Value, key: &str) -> Result<Option<u64>, McpError> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| McpError::InvalidParams(format!("`{key}` must be an unsigned integer"))),
+        Some(_) => Err(McpError::InvalidParams(format!(
+            "`{key}` must be an unsigned integer"
+        ))),
+    }
+}
+
+fn paginate_resource(
+    mut value: Value,
+    cursor: Option<u64>,
+    limit: usize,
+) -> Result<(Value, Option<u64>), McpError> {
+    if cursor.is_none() && value.get("txs").is_none() {
+        return Ok((value, None));
+    }
+    let Some(txs) = value.get_mut("txs").and_then(Value::as_array_mut) else {
+        return Err(McpError::InvalidParams(
+            "cursor/limit are only valid for block resources".into(),
+        ));
+    };
+    let total = txs.len() as u64;
+    let start = cursor.unwrap_or(0).min(total) as usize;
+    let end = (start + limit).min(total as usize);
+    let page = txs[start..end].to_vec();
+    *txs = page;
+    value["totalItems"] = json!(total);
+    let next_cursor = if (end as u64) < total {
+        Some(end as u64)
+    } else {
+        None
+    };
+    Ok((value, next_cursor))
+}
+
+pub async fn collect_frame(
+    events: &mut tokio::sync::mpsc::Receiver<McpEvent>,
+    cap: usize,
+) -> Option<Vec<McpEvent>> {
+    let first = events.recv().await?;
+    let mut batch = Vec::with_capacity(cap);
+    batch.push(first);
+    while batch.len() < cap {
+        match events.try_recv() {
+            Ok(event) => batch.push(event),
+            Err(_) => break,
+        }
+    }
+    Some(batch)
+}
+
+pub fn event_notification(signer: &NodeKeypair, events: &[McpEvent]) -> Value {
+    let first = serde_json::to_value(&events[0]).unwrap_or(Value::Null);
+    let frames: Vec<Value> = events
+        .iter()
+        .map(|event| serde_json::to_value(event).unwrap_or(Value::Null))
+        .collect();
+    let frame = json!({ "events": frames });
+    json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/strangecoin/event",
+        "params": {
+            "event": first.clone(),
+            "signature": signing::sign(signer, &first),
+            "events": frames,
+            "frameSignature": signing::sign(signer, &frame),
+            "signer": hex::encode(signer.public_key()),
+        }
+    })
+}
+
+pub fn resubscribe_notification(signer: &NodeKeypair, from_height: u64) -> Value {
+    let hint = json!({ "fromHeight": from_height });
+    json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/strangecoin/resubscribe",
+        "params": {
+            "hint": hint.clone(),
+            "signature": signing::sign(signer, &hint),
+            "signer": hex::encode(signer.public_key()),
+        }
     })
 }
 
@@ -622,5 +810,92 @@ mod tests {
         let hash_at = text.find("\"hash\"").unwrap();
         let height_at = text.find("\"height\"").unwrap();
         assert!(hash_at < height_at, "keys must be sorted: {text}");
+    }
+
+    #[test]
+    fn resource_pagination_is_deterministic_and_bounded() {
+        let mut block = block_json(&Block {
+            index: 9,
+            timestamp: 42,
+            transactions: vec![],
+            previous_hash: "00".repeat(32),
+            hash: "11".repeat(32),
+            nonce: 0,
+            target: "ff".repeat(32),
+            consensus_version: 1,
+            state_root: [1u8; 32],
+            tx_root: [2u8; 32],
+            receipts_root: [3u8; 32],
+        });
+        block["txs"] = json!([1, 2, 3, 4, 5]);
+        let (first, next) = paginate_resource(block.clone(), None, 2).unwrap();
+        assert_eq!(first["txs"], json!([1, 2]));
+        assert_eq!(first["totalItems"], 5);
+        let cursor = next.unwrap();
+        let (second, next) = paginate_resource(block, Some(cursor), 2).unwrap();
+        assert_eq!(second["txs"], json!([3, 4]));
+        assert_eq!(next, Some(4));
+        let (again, _) = paginate_resource(
+            {
+                let mut block = block_json(&Block {
+                    index: 9,
+                    timestamp: 42,
+                    transactions: vec![],
+                    previous_hash: "00".repeat(32),
+                    hash: "11".repeat(32),
+                    nonce: 0,
+                    target: "ff".repeat(32),
+                    consensus_version: 1,
+                    state_root: [1u8; 32],
+                    tx_root: [2u8; 32],
+                    receipts_root: [3u8; 32],
+                });
+                block["txs"] = json!([1, 2, 3, 4, 5]);
+                block
+            },
+            None,
+            2,
+        )
+        .unwrap();
+        assert_eq!(
+            signing::canonical_json(&first),
+            signing::canonical_json(&again)
+        );
+    }
+
+    #[test]
+    fn cursor_is_rejected_on_non_block_resources() {
+        let err = paginate_resource(json!({ "height": 1 }), Some(0), 2).unwrap_err();
+        assert!(matches!(err, McpError::InvalidParams(_)));
+    }
+
+    #[test]
+    fn framed_notifications_keep_the_single_event_signature() {
+        let signer = NodeKeypair::from_seed([7u8; 32]);
+        let events = vec![
+            McpEvent::BlockApplied {
+                height: 1,
+                hash: "aa".into(),
+            },
+            McpEvent::BlockApplied {
+                height: 2,
+                hash: "bb".into(),
+            },
+        ];
+        let notification = event_notification(&signer, &events);
+        let params = &notification["params"];
+        assert_eq!(params["events"].as_array().map(Vec::len), Some(2));
+        signing::verify(
+            params["signer"].as_str().unwrap(),
+            &params["event"],
+            params["signature"].as_str().unwrap(),
+        )
+        .unwrap();
+        signing::verify(
+            params["signer"].as_str().unwrap(),
+            &json!({ "events": params["events"].clone() }),
+            params["frameSignature"].as_str().unwrap(),
+        )
+        .unwrap();
     }
 }

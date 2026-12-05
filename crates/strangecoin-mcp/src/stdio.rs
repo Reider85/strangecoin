@@ -10,8 +10,10 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
+use crate::history::event_height;
 use crate::{
-    signing, EventFilter, McpError, McpServer, RequestCtx, TransportKind, MAX_MESSAGE_BYTES,
+    collect_frame, event_notification, resubscribe_notification, EventFilter, McpError, McpServer,
+    RequestCtx, TransportKind, MAX_MESSAGE_BYTES,
 };
 
 /// Serve MCP over `reader`/`writer` until EOF or a `shutdown` request.
@@ -86,15 +88,19 @@ async fn write_line<W: AsyncWrite + Unpin>(
     bytes: &[u8],
 ) -> Result<(), McpError> {
     let mut guard = writer.lock().await;
-    guard
+    write_bytes(&mut *guard, bytes).await
+}
+
+async fn write_bytes<W: AsyncWrite + Unpin>(writer: &mut W, bytes: &[u8]) -> Result<(), McpError> {
+    writer
         .write_all(bytes)
         .await
         .map_err(|err| McpError::Transport(format!("stdout write failed: {err}")))?;
-    guard
+    writer
         .write_all(b"\n")
         .await
         .map_err(|err| McpError::Transport(format!("stdout write failed: {err}")))?;
-    guard
+    writer
         .flush()
         .await
         .map_err(|err| McpError::Transport(format!("stdout flush failed: {err}")))?;
@@ -109,29 +115,40 @@ async fn push_events<W: AsyncWrite + Unpin + Send + 'static>(
     writer: Arc<tokio::sync::Mutex<W>>,
 ) {
     let mut events = server.backend().subscribe_events();
-    while let Some(event) = events.recv().await {
-        if !filter.matches(&event) {
+    let frame_cap = server.limits().event_frame_cap;
+    let history = server.history();
+    let mut pending_hint: Option<u64> = None;
+    while let Some(batch) = collect_frame(&mut events, frame_cap).await {
+        history.push_many(&batch);
+        let filtered: Vec<_> = batch
+            .into_iter()
+            .filter(|event| filter.matches(event))
+            .collect();
+        if filtered.is_empty() {
             continue;
         }
-        let event_value = match serde_json::to_value(&event) {
-            Ok(value) => value,
-            Err(_) => continue,
-        };
-        let signature = signing::sign(server.signer(), &event_value);
-        let notification = serde_json::json!({
-            "jsonrpc": "2.0",
-            "method": "notifications/strangecoin/event",
-            "params": {
-                "event": event_value,
-                "signature": signature,
-                "signer": hex::encode(server.signer().public_key()),
-            }
-        });
+        let resume_height = event_height(filtered.last().expect("non-empty frame")) + 1;
+        let notification = event_notification(server.signer(), &filtered);
         let Ok(bytes) = serde_json::to_vec(&notification) else {
             continue;
         };
-        if write_line(&writer, &bytes).await.is_err() {
-            break; // Client disconnected — stop pushing.
+        let mut guard = match writer.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                pending_hint = Some(resume_height);
+                continue;
+            }
+        };
+        if let Some(height) = pending_hint.take() {
+            let hint = resubscribe_notification(server.signer(), height);
+            if let Ok(hint_bytes) = serde_json::to_vec(&hint) {
+                if write_bytes(&mut *guard, &hint_bytes).await.is_err() {
+                    break;
+                }
+            }
+        }
+        if write_bytes(&mut *guard, &bytes).await.is_err() {
+            break;
         }
     }
 }

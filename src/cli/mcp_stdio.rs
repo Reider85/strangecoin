@@ -61,8 +61,18 @@ pub async fn run(args: &[String], config: &Config) -> Result<(), StrangecoinErro
     facade.set_pruning(config.pruning_config());
 
     let identity = crate::wallet::load_or_create_node_keypair(&data_dir)?;
-    let backend: Arc<dyn strangecoin_mcp::McpBackend> = Arc::new(facade);
-    let server = strangecoin_mcp::McpServer::new(backend, identity);
+    let backend: Arc<dyn strangecoin_mcp::McpBackend> = Arc::new(facade.clone());
+    let mcp_limits = strangecoin_mcp::limits::McpLimits {
+        max_page: config.mcp.max_page,
+        ..Default::default()
+    };
+    let server = strangecoin_mcp::McpServer::with_limits(backend, identity, mcp_limits)
+        .map_err(|err| StrangecoinError::Mcp(err.to_string()))?;
+    #[cfg(feature = "rpc")]
+    server.set_authorizer(Arc::new(crate::mcp_authorizer::McpSessionAuthorizer::new(
+        Arc::new(facade),
+        config.rpc.agent_ttl_blocks,
+    )));
 
     tracing::info!(
         target: "mcp",

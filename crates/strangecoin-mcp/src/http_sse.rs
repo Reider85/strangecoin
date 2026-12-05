@@ -34,8 +34,10 @@ use strangecoin_net::protocol::{decrypt_frame, encrypt_frame};
 use strangecoin_net::{NodeKeypair, NoiseTransport};
 
 use crate::auth::{self, ResponderHandshake};
+use crate::history::event_height;
 use crate::{
-    signing, EventFilter, McpError, McpServer, RequestCtx, TransportKind, MAX_MESSAGE_BYTES,
+    collect_frame, event_notification, resubscribe_notification, EventFilter, McpError, McpServer,
+    RequestCtx, TransportKind, MAX_MESSAGE_BYTES,
 };
 
 const B64: base64::engine::general_purpose::GeneralPurpose =
@@ -286,7 +288,7 @@ async fn rpc(State(state): State<Arc<HttpState>>, headers: HeaderMap, body: Byte
         Err(err) => return bad_request(format!("payload is not valid JSON: {err}")),
     };
 
-    let ctx = RequestCtx::new(TransportKind::HttpSse);
+    let ctx = RequestCtx::new_with_key(TransportKind::HttpSse, session_id.clone());
     let Some(response) = state.server.handle(request, &ctx) else {
         // Notification — nothing to frame back.
         return StatusCode::ACCEPTED.into_response();
@@ -343,45 +345,64 @@ async fn events(
 
     let mut events_rx = state.server.backend().subscribe_events();
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(16);
+    let server = Arc::clone(&state.server);
     let signer = state.identity().clone();
+    let history = server.history();
+    let frame_cap = server.limits().event_frame_cap;
 
     tokio::spawn(async move {
-        while let Some(event) = events_rx.recv().await {
-            if !filter.matches(&event) {
+        let mut pending_hint: Option<u64> = None;
+        while let Some(batch) = collect_frame(&mut events_rx, frame_cap).await {
+            history.push_many(&batch);
+            if let Some(height) = pending_hint {
+                if tx.capacity() == 0 {
+                    continue;
+                }
+                let hint = resubscribe_notification(&signer, height);
+                let Ok(bytes) = serde_json::to_vec(&hint) else {
+                    break;
+                };
+                let Some(sealed) = seal_frame(&session, &bytes).await else {
+                    break;
+                };
+                match tx.try_send(Ok(Event::default().data(sealed))) {
+                    Ok(()) => pending_hint = None,
+                    Err(_) => break,
+                }
+            }
+            let filtered: Vec<_> = batch
+                .into_iter()
+                .filter(|event| filter.matches(event))
+                .collect();
+            if filtered.is_empty() {
                 continue;
             }
-            let Ok(event_value) = serde_json::to_value(&event) else {
+            let resume_height = event_height(filtered.last().expect("non-empty frame")) + 1;
+            if tx.capacity() == 0 {
+                pending_hint = Some(resume_height);
                 continue;
-            };
-            let signature = signing::sign(&signer, &event_value);
-            let notification = json!({
-                "jsonrpc": "2.0",
-                "method": "notifications/strangecoin/event",
-                "params": {
-                    "event": event_value,
-                    "signature": signature,
-                    "signer": hex::encode(signer.public_key()),
-                }
-            });
+            }
+            let notification = event_notification(&signer, &filtered);
             let Ok(bytes) = serde_json::to_vec(&notification) else {
                 continue;
             };
-            // Seal inside the task (async lock), never inside Stream::poll.
-            let sealed = {
-                let mut transport = session.transport.lock().await;
-                let mut frame = Vec::new();
-                match encrypt_frame(&mut transport, &bytes, &mut frame) {
-                    Ok(()) => b64_encode(&frame),
-                    Err(_) => break, // Session unusable — end the stream.
-                }
+            let Some(sealed) = seal_frame(&session, &bytes).await else {
+                break;
             };
-            if tx.send(Ok(Event::default().data(sealed))).await.is_err() {
-                break; // Client disconnected.
+            if tx.try_send(Ok(Event::default().data(sealed))).is_err() {
+                break;
             }
         }
     });
 
     Sse::new(EventStream { rx }).into_response()
+}
+
+async fn seal_frame(session: &Session, bytes: &[u8]) -> Option<String> {
+    let mut transport = session.transport.lock().await;
+    let mut frame = Vec::new();
+    encrypt_frame(&mut transport, bytes, &mut frame).ok()?;
+    Some(b64_encode(&frame))
 }
 
 fn filter_from_query(query: &HashMap<String, String>) -> Result<EventFilter, McpError> {

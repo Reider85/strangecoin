@@ -1,13 +1,17 @@
 # Strangecoin MCP (Model Context Protocol) Server Spec
 
-**Status:** Implemented (2026-11-18, commit `[S4-AI-P02]` — deviations in §12)
-**Implementation prompt:** `analytics/prompt-stage3.md` §9 `AI-P02`
+**Status:** Implemented (2026-11-18 `[S4-AI-P02]`; hardened 2026-12-05 `[AI-P07]`
+— implementation notes in §11)
+**Implementation prompts:** `analytics/prompt-stage3.md` §9 `AI-P02`,
+`analytics/prompt-stage4.md` §AI-P07
 **Authoritative ADR:** [ADR-0029](../ADR/0029-mcp-server.md) (Accepted)
 **Related specs:** [agent_integration.md](agent_integration.md), [acp_messages.md](acp_messages.md)
 **Invariants enforced:** #23 (MCP tool output determinism — ARCHITECT §19.5 numbering)
-**Threat vectors mitigated:** V-43 (MCP tool poisoning), V-46 (Agent key theft via stdio pipe) — ARCHITECT §19.6 numbering
+**Threat vectors mitigated:** V-43 (MCP tool poisoning), V-44 (MCP rate
+limit) — ARCHITECT §19.6 numbering; see the namespace note in §11 and
+`THREAT_MODEL.md` rows `V-MCP-01/02`. V-46 (agent key theft via stdio pipe).
 **MCP spec version:** 2024-11-05 (pinned; upgrade requires ADR amendment)
-**Spec version:** 1.1
+**Spec version:** 1.2
 
 ---
 
@@ -226,7 +230,10 @@ Same `height` → byte-identical JSON on every node at the same chain tip.
           "addresses": {"type": "array", "items": {"type": "string"}},
           "event_sigs": {"type": "array", "items": {"type": "string"}}
         }
-      }
+      },
+      "from_height": {"type": "integer", "minimum": 0, "description": "replay history from this height (inclusive)"},
+      "cursor": {"type": "integer", "minimum": 0, "description": "opaque continuation cursor (nextCursor)"},
+      "limit": {"type": "integer", "minimum": 1, "description": "history page size, capped by [mcp] max_page"}
     }
   },
   "outputSchema": {
@@ -240,8 +247,17 @@ Same `height` → byte-identical JSON on every node at the same chain tip.
 }
 ```
 
-- Returns an SSE stream (HTTP+SSE transport only).
+- Returns an SSE stream on both transports (stdio pushes signed notifications
+  on stdout; HTTP uses a second session on `GET /mcp/events`).
+- `from_height`/`cursor`/`limit` request a bounded height-keyed history page
+  in the ack (`events` + optional `nextCursor`). The cursor is an opaque
+  sequence token derived from event ordering; `from_height` is inclusive and
+  deterministic (AI-P07).
 - Event content per event is deterministic; timing is not (event-driven).
+- Frames carry at most 64 events (`params.events`); `params.event` +
+  `params.signature` keep the single-event shape for existing clients, and
+  `params.frameSignature` covers the whole batched frame. A slow consumer gets
+  a signed `notifications/strangecoin/resubscribe` with `fromHeight`.
 - `BlockApplied` — fires on every new block applied to chain.
 - `TxConfirmed` — fires when a tx is included in a block.
 - `EventLog` — fires on contract event logs (filtered by `event_sigs` and
@@ -263,6 +279,12 @@ only — no txs).
 
 Returns a full block (header + txs). `{height_or_hash}` is either an
 integer height or a 64-char hex hash.
+
+`resources/read` accepts optional `cursor` (tx index, default 0) and `limit`
+(default/capped by `[mcp] max_page`, 64). The returned `txs` array is the
+requested page; `totalItems` reports the full count and a `nextCursor` is
+included at the top level while more transactions remain. Other resources do
+not accept `cursor`/`limit` → `-32602`. Oversized pages → typed `-32030`.
 
 ### 3.3. `chain://tx/{txid}`
 
@@ -465,7 +487,7 @@ crates/strangecoin-mcp/
 `tests/mcp_server.rs` (root crate — facade-based tests cannot live in the
 mcp crate, ADR-0029 amendment 3):
 
-| Test | What it verifies | Status (AI-P02) |
+| Test | What it verifies | Status (AI-P02 + AI-P07) |
 |------|------------------|-----------------|
 | `mcp_stdio_get_block_round_trip` | stdio transport, `tools/call get_block(1)` → JSON response, byte-identical across N=3 nodes (#23) | ✅ green (adopt-pattern chain, shared signing seed → whole envelope byte-identical) |
 | `mcp_http_sse_auth` | HTTP+SSE requires Noise-XX; reject unauthenticated | ✅ green (401 no/unknown session, 400 kind-mismatch, encrypted+signed round-trip after handshake) |
@@ -475,6 +497,13 @@ mcp crate, ADR-0029 amendment 3):
 | `mcp_determinism_3_nodes` | N=3 nodes from the same snapshot; `get_block`/`get_balance`/`estimate_fee`/`chain://tip` byte-identical | ✅ green |
 | `mcp_subscribe_events_sse` | `GET /mcp/events` delivers encrypted, signed `BlockApplied` notifications | ✅ green |
 | `mcp_resource_chain_tip` | `resources/read chain://tip` returns the latest block header | ✅ green |
+| `mcp_pagination_determinism` | cursor pages of `chain://block/{h}` byte-identical across N=3 | ✅ green (AI-P07) |
+| `mcp_write_tool_auth_fail_closed` | `submit_tx` without a valid session → signed `-32002` on stdio **and** HTTP+SSE | ✅ green (AI-P07) |
+| `mcp_write_tool_real_session_authorization` | real AI-P06 height-based session passes the authorizer (gated by `rpc`) | ✅ green (AI-P07 extra) |
+| `mcp_resource_size_caps` | `limit > max_page` and oversized resource body → signed `-32030` | ✅ green (AI-P07) |
+| `mcp_large_block_page_is_bounded` | 200-tx block: one page ≪ whole resource, `totalItems`/`nextCursor` | ✅ green (AI-P07 extra) |
+| `mcp_eventsubscription_frame_bounded` | SSE frame ≤64 events, frame/compat signatures, height-keyed history page | ✅ green (AI-P07) |
+| `mcp_applied_block_notification_is_one_bounded_frame` | real committed block → one signed event frame (height/hash from the applied block) | ✅ green (AI-P07 extra) |
 
 Crate-level (`crates/strangecoin-mcp/`):
 
@@ -510,6 +539,12 @@ releases ignore a pre-subcommand `--config-file`) and asserts all 7 tool
 names come back. Without the env var the test skips (CI stays offline);
 everything it exercises is covered by
 `mcp_lifecycle_mcp_cli_sequence`.
+
+**AI-P07 FBP:** the reference round-trip remains env-gated. `ci.yml` has no
+`uv`/`uvx` setup step and the first `uvx mcp-cli` run needs PyPI network
+access; adding that to the hard-gate matrix would make local/CI runs
+network-dependent. The prompt explicitly allows documenting the reason here
+instead (КГ #5). Always-on scripted lifecycle coverage is the substitute.
 
 ---
 
@@ -570,6 +605,47 @@ ADR-0029 «Implementation amendments»):
   spawns the HTTP listener from `[mcp] enabled/transport/http_listen`
   (`enabled = false` by default — opt-in port). `transport = "stdio"` in
   config.toml only documents intent; stdio is flag-driven.
+
+### AI-P07 hardening notes (ADR-0029 amendment 13)
+
+- **Determinism audit (КГ #1).** No `SystemTime::now()`/RNG in chain-derived
+  tool or resource output; `BlockHeader.timestamp` is consensus state. A clock
+  enters only at the rate-limit edge (`try_consume_at`; exhaustion yields a
+  typed `-32029` envelope by design); the only `Instant::now()` is the metrics
+  timing edge. `tests/determinism.rs` and
+  `fuzz/fuzz_targets/mcp_determinism.rs` cover paginated reads and history
+  arms with N=3 byte-equality + `verify_envelope`.
+- **Cursor semantics (FBP).** The prompt's literal "height cursor" is split:
+  `chain://block/{h}` pages transactions by tx index (`cursor` = next tx
+  index), while history paging uses an opaque sequence token with
+  `from_height` as the inclusive height anchor. One height cannot index both
+  a block's tx list and a derived-event stream; `totalItems`/`nextCursor`
+  keep both deterministic.
+- **Limits.** `[mcp] max_page` (default 64, load-validated 1..=4096) caps
+  pages; `max_resource_bytes` (1 MiB) caps canonical JSON bodies. New signed
+  codes: `-32029` `RateLimited`, `-32030` `TooLarge` (auth rejection reuses
+  `-32002` `Rejected`).
+- **V-44 token bucket.** `crates/strangecoin-mcp/src/limits.rs` holds a pure
+  `try_consume_at(key, now_ms)` (fixed-point, clock injected at the edge,
+  fail-closed when `max_keys` is exhausted). It mirrors
+  `strangecoin-api/src/rate_limit.rs` because `strangecoin-api` already
+  depends on this crate (cycle) and its peer-keyed net limiter does not fit
+  MCP session IDs. Read tools and `resources/read` consume one token.
+- **Write auth (КГ #3).** `submit_tx` needs `session_token`; the neutral
+  `SessionAuthorizer` seam is implemented in the root crate by
+  `src/mcp_authorizer.rs` over AI-P06's height-based `AgentSessionManager` +
+  `MetaSessionStore`. Missing authorizer/token/permission → signed `Rejected`.
+  `call_contract` is read-only (`read_only: true`) and stays anonymous; a
+  future state-changing mode must use the same seam.
+- **Subscriptions (КГ #2).** Both transports drain the live EventBus path in
+  frames of ≤64 events, push to a bounded height-keyed history ring buffer,
+  and use `try_send`/`try_lock` so a slow consumer cannot block consensus;
+  a dropped frame is followed by a signed resubscribe hint. SSE capacity is
+  bounded to 16 frames; the RPC session is separate from the SSE session
+  (Noise nonce discipline).
+- **Threat namespace.** This spec/ADR use ARCHITECT §19.6 V-43/V-44;
+  `THREAT_MODEL.md` v3.4 records the same MCP vectors as `V-MCP-01/02` to
+  avoid colliding with Stage 3 snapshot V-43/V-44.
 
 ## 12. References
 

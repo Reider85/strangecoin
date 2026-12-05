@@ -52,10 +52,10 @@ pub fn call(
         "get_block" => get_block::call(backend, args),
         "get_balance" => get_balance::call(backend, args),
         "get_nonce" => get_nonce::call(backend, args),
-        "submit_tx" => submit_tx::call(backend, args),
+        "submit_tx" => submit_tx::call(backend, args, server.authorizer()),
         "call_contract" => call_contract::call(backend, args),
         "estimate_fee" => estimate_fee::call(backend, args),
-        "subscribe_events" => subscribe_events::call(backend, ctx, args),
+        "subscribe_events" => subscribe_events::call(server, ctx, args),
         other => Err(McpError::NotFound(format!("unknown tool `{other}`"))),
     }
 }

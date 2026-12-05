@@ -7,8 +7,9 @@ use serde_json::{json, Value};
 
 use strangecoin_core::serialize::{deserialize_transaction_signed, txid};
 
-use super::decode_hex;
-use crate::{McpBackend, McpError};
+use super::{decode_hex, opt_str};
+use crate::session::SessionPermission;
+use crate::{McpBackend, McpError, SessionAuthorizer};
 
 pub fn schema() -> Value {
     json!({
@@ -17,9 +18,10 @@ pub fn schema() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "signed_tx_bytes": {"type": "string", "description": "hex-encoded canonical signed tx bytes"}
+                "signed_tx_bytes": {"type": "string", "description": "hex-encoded canonical signed tx bytes"},
+                "session_token": {"type": "string", "description": "AI-P06 session token; required on every transport (ADR-0029 amendment 13)"}
             },
-            "required": ["signed_tx_bytes"]
+            "required": ["signed_tx_bytes", "session_token"]
         },
         "outputSchema": {
             "type": "object",
@@ -32,7 +34,17 @@ pub fn schema() -> Value {
     })
 }
 
-pub fn call(backend: &dyn McpBackend, args: &Value) -> Result<Value, McpError> {
+pub fn call(
+    backend: &dyn McpBackend,
+    args: &Value,
+    authorizer: &dyn SessionAuthorizer,
+) -> Result<Value, McpError> {
+    let token = opt_str(args, "session_token").ok_or_else(|| {
+        McpError::Rejected(
+            "submit_tx requires a `session_token` (fail-closed on all transports)".into(),
+        )
+    })?;
+    authorizer.authorize(token, SessionPermission::SubmitTransaction)?;
     let raw_hex = super::req_str(args, "signed_tx_bytes")?;
     let bytes = decode_hex("signed_tx_bytes", raw_hex)?;
     let tx = deserialize_transaction_signed(&bytes)

@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
-use strangecoin_core::types::{Block, BlockHeader, Transaction};
+use strangecoin_core::types::{Block, BlockHeader, Transaction, TransferTx};
 use strangecoin_mcp::{
     CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, RequestCtx,
     TransportKind, TxRecord,
@@ -29,7 +29,20 @@ fn mock_blocks() -> Vec<Block> {
     let make = |index: u64, prev: &str| Block {
         index,
         timestamp: 1_700_000_000 + index,
-        transactions: vec![],
+        transactions: (0..3u64)
+            .map(|i| {
+                Transaction::Transfer(TransferTx {
+                    from: format!("sc1-from-{index}-{i}"),
+                    to: format!("sc1-to-{index}-{i}"),
+                    amount: 100 + i,
+                    fee: 1,
+                    nonce: i,
+                    chain_id: 3,
+                    signature: vec![index as u8, i as u8],
+                    is_coinbase: false,
+                })
+            })
+            .collect(),
         previous_hash: prev.to_string(),
         hash: format!("{index:064x}"),
         nonce: index,
@@ -142,7 +155,7 @@ fn run_case(data: &[u8]) {
 fn build_request(data: &[u8]) -> Value {
     let pick = data.first().copied().unwrap_or(0);
     let rest = data.get(1..).unwrap_or(&[]);
-    match pick % 9 {
+    match pick % 11 {
         0 => json!({"jsonrpc":"2.0","id":1,"method":"initialize",
                      "params":{"protocolVersion":"2024-11-05"}}),
         1 => json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
@@ -168,8 +181,19 @@ fn build_request(data: &[u8]) -> Value {
                    "params":{"name":"estimate_fee","arguments":{"tx":{"type":kind}}}})
         }
         7 => json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
-                     "params":{"name":"subscribe_events","arguments":{}}}),
-        _ => {
+                    "params":{"name":"subscribe_events","arguments":{}}}),
+        9 => {
+            let cursor = rest.first().copied().unwrap_or(0) as u64;
+            json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+                   "params":{"uri":"chain://block/1","cursor":cursor,"limit":2}})
+        }
+        10 => {
+            let from_height = rest.first().copied().unwrap_or(0) as u64;
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                   "params":{"name":"subscribe_events",
+                             "arguments":{"from_height":from_height,"limit":2}}})
+        }
+         _ => {
             // Malformed method / raw fuzz text — must produce a signed
             // error envelope, never a panic.
             json!({"jsonrpc":"2.0","id":1,"method":String::from_utf8_lossy(rest).to_string()})

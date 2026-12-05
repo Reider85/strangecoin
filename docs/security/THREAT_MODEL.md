@@ -1,9 +1,9 @@
 # THREAT_MODEL.md — Strangecoin Threat Model (STRIDE)
 
-**Версия:** 3.3 (S3-P14)
-**Дата:** 2026-11-16
-**Статус:** Stage 3 — актуализирован в S3-P14 (Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
-**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3)
+**Версия:** 3.4 (AI-P07)
+**Дата:** 2026-12-05
+**Статус:** Stage 4 — MCP-векторы `V-MCP-01/02` добавлены в AI-P07 (Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
+**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c)
 **Связанные документы:** `INCIDENT_RESPONSE.md`, `ARCHITECT3.md`, `ROADMAP3.md`, `docs/stage1/INVARIANTS_ENFORCED.md`, `docs/stage1.5/INVARIANTS_ENFORCED.md`, `docs/stage1.5/THREAT_MODEL_STAGE1_5.md`, `docs/stage2/INVARIANTS_ENFORCED.md`, `docs/stage2/THREAT_MODEL_STAGE2.md`, `docs/stage2/RESIDUAL_RISKS_STAGE3_PLUS.md`, `docs/stage3/INVARIANTS_ENFORCED.md`, `docs/stage3/THREAT_MODEL_STAGE3.md`, `docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md`, `fuzz/README.md`
 
 ---
@@ -949,6 +949,47 @@ Reproducible builds + cosign signatures для верификации бинар
 
 ---
 
+## 5c. MCP-Specific Vectors (добавлено AI-P07)
+
+**Namespace.** В `ARCHITECT.md` §19.6 и `docs/spec/mcp_server.md` используются
+ID V-43 (MCP tool poisoning) и V-44 (ACP/MCP spam). В §5b этого документа
+те же номера заняты Stage 3 snapshot-векторами (forging/withholding;
+ADR-0029 amendment 12 фиксирует коллизию). Чтобы не перезаписывать
+существующие строки, MCP-векторы регистрируются здесь как `V-MCP-01/02` —
+это те же угрозы, что ARCHITECT V-43/V-44, но с однозначным namespace.
+
+#### V-MCP-01: MCP Tool Poisoning / Unauthorized Write Tool
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-MCP-01 (= ARCHITECT §19.6 V-43) |
+| **Название** | MCP Tool Poisoning / вызов state-changing tool без авторизации |
+| **STRIDE** | Spoofing / Elevation of Privilege / Tampering |
+| **Описание** | Враждебный MCP-клиент или скомпрометированный LLM-агент вызывает `submit_tx` и мутирует mempool, минуя permission-матрицу AI-P06; подменяет tool-ответ (unsigned envelope) или выдаёт недетерминированный вывод за канонический. |
+| **AI-P07 Mitigation** | **Mitigated (fail-closed).** Каждый JSON-RPC ответ и каждое событие подписаны Ed25519 node-ключом над canonical JSON (`signing::verify_envelope`); `SessionAuthorizer` seam (`crates/strangecoin-mcp/src/session.rs`) + root-адаптер `src/mcp_authorizer.rs` требуют AI-P06 height-based сессию с правом `SubmitTransaction` **на обоих транспортах**, включая stdio. Отсутствие токена/авторизатора/права → подписанный `-32002 Rejected`. Детерминизм вывода (#23) покрыт N=3 byte-equality + fuzz `mcp_determinism`. |
+| **Stage** | AI-P07 (Stage 4), ADR-0029 amendment 13 |
+| **Residual Risk** | Низкий. `call_contract` — read-only staticcall и остаётся анонимным (документировано); будущий state-changing режим обязан использовать тот же seam. Ключ подписи — node identity, ротация — ops-задача Stage 6. |
+| **Monitoring** | Счётчики MCP request/error (`RequestMetrics`), reject-счётчики `-32002`, alert на всплеск от одного `client_key`. |
+| **Код** | `crates/strangecoin-mcp/src/{lib,signing,session,tools/submit_tx}.rs`, `src/mcp_authorizer.rs`, `src/storage/agent_session.rs` |
+| **Тест** | `tests/mcp_server.rs::{mcp_response_signature,mcp_write_tool_auth_fail_closed,mcp_determinism_3_nodes,mcp_pagination_determinism}`, `crates/strangecoin-mcp/tests/determinism.rs` |
+
+#### V-MCP-02: MCP Resource Exhaustion / Slow Consumer
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-MCP-02 (= ARCHITECT §19.6 V-44) |
+| **Название** | MCP flood / неограниченные ресурсы / блокировка consensus медленным потребителем |
+| **STRIDE** | Denial of Service |
+| **Описание** | Клиент запрашивает блок с огромным `txs`, бесконечную историю событий или заваливает read-tools запросами; медленный SSE/stdio-потребитель держит lock и может заблокировать EventBus/consensus. |
+| **AI-P07 Mitigation** | **Mitigated (bounded).** `[mcp] max_page` (default 64, validation 1..=4096), `max_resource_bytes` 1 MiB → подписанный `-32030 TooLarge`; height-keyed history ring buffer с ёмкостью; SSE channel 16, stdio writer `try_lock`, SSE `try_send` + signed `notifications/strangecoin/resubscribe` с `fromHeight`; event-кадры ≤64; консумация токенов pure bucket `try_consume_at` → `-32029 RateLimited`. |
+| **Stage** | AI-P07 (Stage 4), ADR-0029 amendment 13 |
+| **Residual Risk** | Низкий. stdio доверяет родительскому процессу на транспортном уровне, но теперь также лимитирован. Global per-IP лимит HTTP — ops/reverse-proxy задача (порт loopback по умолчанию). |
+| **Monitoring** | `strangecoin_mcp_requests_total`/`errors_total`/latency (S4-core-P08), resub-hint счётчики, `max_page` reject-ы. |
+| **Код** | `crates/strangecoin-mcp/src/{limits,history,stdio,http_sse}.rs`, `src/config.rs` (`[mcp] max_page`) |
+| **Тест** | `tests/mcp_server.rs::{mcp_resource_size_caps,mcp_eventsubscription_frame_bounded}`, unit `limits.rs`/`history.rs` |
+
+---
+
 ## 6. Mitigations Map
 
 ### 6.1 Prompt → Vector Mapping (Stage 0)
@@ -1037,6 +1078,7 @@ Reproducible builds + cosign signatures для верификации бинар
 | **S3-P12** | V-47 (height-window boundary, archival no-op, expiry markers — инвариант #26) |
 | **S3-P13** | V-43 (snapshot commitment verify + NotFreshDatabase), V-44 (replay-fallback документирован) |
 | **S3-P14** | V-43..V-47 (документирование митигаций этого раздела; regression 26 инвариантов — `docs/stage3/INVARIANTS_ENFORCED.md`) |
+| **AI-P07** | V-MCP-01/02 (= ARCHITECT V-43/V-44): подпись+сессия на write-tools, rate-limit/pagination/caps, bounded EventBus-кадры (§5c) |
 
 ### 6.3 Coverage Matrix
 
@@ -1099,6 +1141,8 @@ Reproducible builds + cosign signatures для верификации бинар
 | V-42 (HRP confusion) | core address (bech32) | core `src/address.rs::test_round_trip`, `::test_checksum_error`, `::test_hrp_validation`, `::test_network_id_hrp_mapping`; `tests/two_clients.rs::bech32_address_transfer`; `tests/address_migration.rs::legacy_base64_balances_migrate_to_bech32_on_open` | ✅ S1-P15 |
 | V-43 (Snapshot forging) | storage snapshot (`verify_file`/`import`) + CLI | `tests/snapshot_sync.rs` (4 negative + `import_requires_fresh_db`), unit `snapshot.rs` (7 incl. `forged_state_root_is_rejected`) | ✅ **S3-P13** |
 | V-44 (Snapshot withholding) | storage snapshot (file-based, no P2P transport) | `tests/snapshot_sync.rs::snapshot_node_catches_up_via_direct_blocks` (replay-fallback); availability residual — mirrors (Stage 4 ops) | ✅ mitigated / ⚠️ availability residual (ADR-0026) |
+| V-MCP-01 (= ARCHITECT V-43) | `McpServer` signing + `SessionAuthorizer` + `submit_tx` token gate | `tests/mcp_server.rs::{mcp_response_signature,mcp_write_tool_auth_fail_closed,mcp_determinism_3_nodes}`, `tests/determinism.rs` | green — **AI-P07** |
+| V-MCP-02 (= ARCHITECT V-44) | `limits.rs` bucket/caps + `history.rs` + framed transports | `tests/mcp_server.rs::{mcp_resource_size_caps,mcp_eventsubscription_frame_bounded}`, `limits.rs`/`history.rs` unit | green — **AI-P07** |
 | V-45 (Witness forgery) | core witness codec + facade verify path | core `tests/witness.rs` (22 incl. golden/negative/proptest), `tests/stateless_light_client.rs` (3) | ✅ S1-P07 + **S3-P11** |
 | V-46 (RocksDB crash divergence) | storage rocks.rs (WriteBatch/WAL/schema guard) + migrations | `crates/strangecoin-storage/tests/crash_recovery.rs` (5), `tests/rocks_engine.rs` (guard + crash smoke + batch atomicity), `tests/leveldb_migration.rs` (4) | ✅ **S3-P06/S3-P08/S3-P10** |
 | V-47 (Pruning replay weakness) | storage pruning (boundary) + config archival | `tests/pruning.rs` (6), unit `pruning.rs` (7 incl. determinism) | ✅ **S3-P12** (state expiry — SCIP residual) |

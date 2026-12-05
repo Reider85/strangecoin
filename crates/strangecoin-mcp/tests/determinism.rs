@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::json;
-use strangecoin_core::types::{Block, BlockHeader, Transaction};
+use strangecoin_core::types::{Block, BlockHeader, Transaction, TransferTx};
 use strangecoin_mcp::{
     CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, RequestCtx,
     TransportKind, TxRecord,
@@ -22,7 +22,20 @@ fn mock_block(index: u64) -> Block {
     Block {
         index,
         timestamp: 1_700_000_000 + index,
-        transactions: vec![],
+        transactions: (0..3u64)
+            .map(|i| {
+                Transaction::Transfer(TransferTx {
+                    from: format!("sc1-from-{index}-{i}"),
+                    to: format!("sc1-to-{index}-{i}"),
+                    amount: 100 + i,
+                    fee: 1,
+                    nonce: i,
+                    chain_id: 3,
+                    signature: vec![index as u8, i as u8],
+                    is_coinbase: false,
+                })
+            })
+            .collect(),
         previous_hash: if index == 0 {
             "0".repeat(64)
         } else {
@@ -130,6 +143,18 @@ fn all_dispatch_arms_are_byte_identical_across_three_nodes() {
                "params":{"name":"estimate_fee","arguments":{"tx":{"type":"transfer"}}}}),
         json!({"jsonrpc":"2.0","id":12,"method":"tools/call",
                "params":{"name":"subscribe_events","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":17,"method":"resources/read",
+               "params":{"uri":"chain://block/2","cursor":0,"limit":2}}),
+        json!({"jsonrpc":"2.0","id":18,"method":"resources/read",
+               "params":{"uri":"chain://block/2","cursor":2,"limit":2}}),
+        json!({"jsonrpc":"2.0","id":19,"method":"resources/read",
+               "params":{"uri":"chain://tip","cursor":0,"limit":2}}),
+        json!({"jsonrpc":"2.0","id":20,"method":"resources/read",
+               "params":{"uri":"chain://block/2","limit":99999}}),
+        json!({"jsonrpc":"2.0","id":21,"method":"tools/call",
+               "params":{"name":"subscribe_events","arguments":{"from_height":1,"limit":2}}}),
+        json!({"jsonrpc":"2.0","id":22,"method":"tools/call",
+               "params":{"name":"subscribe_events","arguments":{"cursor":3,"limit":2}}}),
         json!({"jsonrpc":"2.0","id":13,"method":"tools/call",
                "params":{"name":"no_such_tool","arguments":{}}}),
         json!({"jsonrpc":"2.0","id":14,"method":"shutdown"}),

@@ -29,6 +29,8 @@ pub mod governance;
 pub mod gui;
 #[cfg(all(feature = "indexer", feature = "net"))]
 pub mod indexer_bridge;
+#[cfg(all(feature = "mcp", feature = "rpc"))]
+pub mod mcp_authorizer;
 
 #[cfg(feature = "gui")]
 pub use gui::run_strangler_gui;
@@ -1417,7 +1419,21 @@ pub async fn run_async() {
             .parse()
             .expect("mcp.http_listen validated at config load");
         let identity = mcp_identity;
-        let mcp_server = strangecoin_mcp::McpServer::new(node.blockchain.clone(), identity.clone());
+        let mcp_limits = strangecoin_mcp::limits::McpLimits {
+            max_page: config.mcp.max_page,
+            ..Default::default()
+        };
+        let mcp_server = strangecoin_mcp::McpServer::with_limits(
+            node.blockchain.clone(),
+            identity.clone(),
+            mcp_limits,
+        )
+        .expect("[mcp] max_page validated at config load");
+        #[cfg(feature = "rpc")]
+        mcp_server.set_authorizer(Arc::new(crate::mcp_authorizer::McpSessionAuthorizer::new(
+            Arc::clone(&node.blockchain),
+            config.rpc.agent_ttl_blocks,
+        )));
         #[cfg(feature = "metrics")]
         mcp_server
             .set_metrics(Arc::clone(&node.metrics) as Arc<dyn strangecoin_mcp::RequestMetrics>);
