@@ -12,6 +12,7 @@ use tracing::{debug, error, info, warn, Instrument};
 
 use crate::network::sync_engine::{Inbox, Incoming};
 
+pub mod acp;
 pub mod address;
 pub mod api;
 pub mod blockchain;
@@ -112,6 +113,11 @@ pub struct Node {
     /// address for ACP escrow verification (#24); `None` = escrow ACP
     /// messages reject locally (not scored).
     pub acp_escrow_contract: Option<String>,
+    /// AI-P08: height cadence for the automatic timeout sweep (`[acp]
+    /// lifecycle_sweep_every_blocks`, 0 = disabled).
+    pub acp_lifecycle_sweep_every_blocks: u64,
+    /// AI-P08: seed for the deterministic escrow relayer subkey.
+    pub acp_submitter_seed: [u8; 32],
     #[cfg(feature = "metrics")]
     pub metrics: Arc<crate::metrics::Metrics>,
 }
@@ -140,6 +146,8 @@ impl Node {
         peer_manager: Arc<strangecoin_net::PeerManager>,
         storage: crate::config::StorageConfig,
         acp_escrow_contract: Option<String>,
+        acp_lifecycle_sweep_every_blocks: u64,
+        acp_submitter_seed: [u8; 32],
     ) -> Self {
         let blockchain = Arc::new(BlockchainFacade::with_event_bus(
             port,
@@ -171,6 +179,8 @@ impl Node {
             gossip_state: gossip_state.clone(),
             reconciliation_state: reconciliation_state.clone(),
             acp_escrow_contract,
+            acp_lifecycle_sweep_every_blocks,
+            acp_submitter_seed,
             #[cfg(feature = "metrics")]
             metrics: Arc::new(crate::metrics::Metrics::new()),
         };
@@ -333,11 +343,30 @@ impl Node {
             .inbox
             .clone()
             .expect("SyncEngine inbox must be spawned before the server starts");
-        // AI-P03 (ADR-0030): one ACP handler shared by the accept-side and
-        // dial-side connection loops. Replay nonces persist in the `meta`
-        // CF (restart survival, invariant #25); settlement is the Noop
-        // adapter until AI-P04 session signing lands (ADR amendment — the
-        // operator wallet key must never sign agent actions, #26).
+        // AI-P08 (ADR-0030 Amendment A): one ACP handler shared by the
+        // accept-side and dial-side connection loops. Replay nonces and the
+        // lifecycle state machine persist in the `meta` CF (restart
+        // survival); settlement is a real on-chain EscrowVault adapter when
+        // configured. `NoopEscrowVault` is now test/fuzz-only (the operator
+        // wallet and agent keys never sign relayer calls, invariant #26).
+        let (settlement, timeout_refund): (
+            Arc<dyn strangecoin_net::EscrowSettlement>,
+            Arc<dyn strangecoin_net::AcpTimeoutRefund>,
+        ) = match self.acp_escrow_contract.clone() {
+            Some(vault) => {
+                let vault = Arc::new(crate::acp::RealEscrowVault::new(
+                    Arc::clone(&blockchain),
+                    vault,
+                    self.network_id,
+                    self.acp_submitter_seed,
+                ));
+                (vault.clone(), vault)
+            }
+            None => {
+                let vault = Arc::new(crate::acp::UnconfiguredEscrowVault);
+                (vault.clone(), vault)
+            }
+        };
         #[allow(unused_mut)] // mutated only when the `indexer` feature attaches the ACP sink
         let mut acp_builder = strangecoin_net::AcpHandler::new(
             // Plain `clone()` for the unsized coercion at the argument
@@ -346,7 +375,7 @@ impl Node {
             Arc::new(crate::storage::MetaNonceStore::new(
                 blockchain.storage_engine(),
             )),
-            Arc::new(strangecoin_net::NoopEscrowVault),
+            settlement,
             Arc::clone(&peer_manager),
             strangecoin_net::AcpHandlerConfig {
                 network_id: self.network_id,
@@ -368,12 +397,44 @@ impl Node {
                 Arc::clone(&self.metrics) as Arc<dyn strangecoin_net::AcpMetricsSink>
             );
         }
+        acp_builder = acp_builder.with_lifecycle(
+            Arc::new(crate::storage::MetaLifecycleStore::new(
+                blockchain.storage_engine(),
+            )),
+            timeout_refund,
+        );
         let acp = Arc::new(acp_builder);
         // Both async blocks are `move`: hand each its own handle so `acp`
         // itself is never captured (and never moved out from under the
         // other spawn).
         let acp_accept = Arc::clone(&acp);
         let acp_dial = Arc::clone(&acp);
+        // AI-P08: timeout sweep is height-driven (`height % cadence`), not
+        // wall-clock-driven. The interval only wakes the task; the sweep
+        // itself is a pure function of the persisted records + block height.
+        let acp_sweep = Arc::clone(&acp);
+        let sweep_shutdown = Arc::clone(&self.shutdown);
+        let sweep_chain = Arc::clone(&blockchain);
+        let sweep_cadence = self.acp_lifecycle_sweep_every_blocks;
+        if sweep_cadence > 0 {
+            tokio::spawn(
+                async move {
+                    let mut ticker = tokio::time::interval(DIAL_INTERVAL);
+                    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        ticker.tick().await;
+                        if sweep_shutdown.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let height = sweep_chain.chain_len().saturating_sub(1) as u64;
+                        if let Err(err) = acp_sweep.sweep_timeouts_at(height, sweep_cadence) {
+                            warn!(target = "net::acp", %err, "lifecycle timeout sweep failed");
+                        }
+                    }
+                }
+                .instrument(tracing::info_span!("net::acp_sweep")),
+            );
+        }
         let address = format!("0.0.0.0:{}", port);
         let listener = TcpListener::bind(&address)
             .await
@@ -1022,6 +1083,8 @@ async fn mining_worker_loop(
                 reconciliation_state: reconciliation_state.clone(),
                 // Temp sync node — never runs `start_server`, no ACP side.
                 acp_escrow_contract: None,
+                acp_lifecycle_sweep_every_blocks: 0,
+                acp_submitter_seed: [0u8; 32],
                 #[cfg(feature = "metrics")]
                 metrics: Arc::new(crate::metrics::Metrics::new()),
             };
@@ -1367,6 +1430,9 @@ pub async fn run_async() {
     // persists next to the legacy network.json (known_peers/banned_peers).
     let node_identity = wallet::load_or_create_node_keypair(&config.data_dir)
         .expect("Не удалось загрузить или создать Ed25519 node keypair");
+    // AI-P08: a separate domain of the same node seed derives the escrow
+    // relayer key (never an agent key, never the operator wallet key).
+    let escrow_identity = node_identity.clone();
     // AI-P02 (ADR-0029): the MCP listener signs responses with the same
     // node identity the P2P layer authenticates with (V-43 binding:
     // node_id = blake3(signer)).
@@ -1398,6 +1464,8 @@ pub async fn run_async() {
         // AI-P03: `[acp] escrow_contract` — `None` means "no vault
         // configured" (handler rejects escrow ACP messages locally).
         config.acp.contract_option(),
+        config.acp.lifecycle_sweep_every_blocks,
+        escrow_identity.agent_subkey_seed(),
     );
     node.blockchain
         .set_allow_grant_blocks(config.allow_grant_blocks);
@@ -1731,6 +1799,8 @@ pub async fn run_async() {
             reconciliation_state: node_reconciliation_state,
             // Sync-task twin never runs `start_server` — no ACP side.
             acp_escrow_contract: node_acp_escrow_contract,
+            acp_lifecycle_sweep_every_blocks: 0,
+            acp_submitter_seed: [0u8; 32],
             #[cfg(feature = "metrics")]
             metrics: Arc::clone(&node_metrics_sync),
         };
@@ -1788,6 +1858,8 @@ pub async fn run_async() {
                     reconciliation_state: Arc::clone(&node.reconciliation_state),
                     // GUI twin never runs `start_server` — no ACP side.
                     acp_escrow_contract: None,
+                    acp_lifecycle_sweep_every_blocks: 0,
+                    acp_submitter_seed: [0u8; 32],
                     #[cfg(feature = "metrics")]
                     metrics: Arc::clone(&node.metrics),
                 },
@@ -2197,6 +2269,8 @@ pub mod test_support {
                 strangecoin_net::ReconciliationState::with_defaults(),
             )),
             acp_escrow_contract: None,
+            acp_lifecycle_sweep_every_blocks: 0,
+            acp_submitter_seed: [0u8; 32],
             #[cfg(feature = "metrics")]
             metrics: Arc::new(crate::metrics::Metrics::new()),
         };
@@ -2228,6 +2302,8 @@ pub mod test_support {
                 strangecoin_net::ReconciliationState::with_defaults(),
             )),
             acp_escrow_contract: None,
+            acp_lifecycle_sweep_every_blocks: 0,
+            acp_submitter_seed: [0u8; 32],
             #[cfg(feature = "metrics")]
             metrics: Arc::new(crate::metrics::Metrics::new()),
         }

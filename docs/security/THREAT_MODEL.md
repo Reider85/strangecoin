@@ -1146,6 +1146,7 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | V-45 (Witness forgery) | core witness codec + facade verify path | core `tests/witness.rs` (22 incl. golden/negative/proptest), `tests/stateless_light_client.rs` (3) | ✅ S1-P07 + **S3-P11** |
 | V-46 (RocksDB crash divergence) | storage rocks.rs (WriteBatch/WAL/schema guard) + migrations | `crates/strangecoin-storage/tests/crash_recovery.rs` (5), `tests/rocks_engine.rs` (guard + crash smoke + batch atomicity), `tests/leveldb_migration.rs` (4) | ✅ **S3-P06/S3-P08/S3-P10** |
 | V-47 (Pruning replay weakness) | storage pruning (boundary) + config archival | `tests/pruning.rs` (6), unit `pruning.rs` (7 incl. determinism) | ✅ **S3-P12** (state expiry — SCIP residual) |
+| V-ACP-01 (= ARCHITECT V-44 spam / V-45 escrow fraud; **not** Stage-3 V-44/V-45) | AI-P08 real `EscrowVault`: receipt-checked settlement, write-ahead lifecycle store, height-only timeout, ACP rate-limit sub-buckets, relayer subkey isolated from agent/operator keys | `tests/acp_settlement.rs` (3: balance movement + typed failures + restart/timeout), `tests/acp_messages.rs` (8), `crates/strangecoin-net/src/acp/lifecycle.rs` unit (3), `src/storage/acp_lifecycle.rs` unit (2), `fuzz/{acp_settlement_decoder,acp_lifecycle}` (CI-only) | green — **AI-P08**; namespace collision with Stage-3 V-44/V-45 is explicit (see §namespace note) |
 
 **Итого gaps:** 2 вектора без полных тестов (V-03, V-28). Из них:
 - V-03, V-28 — требуют интеграционных/unit-тестов (не закрыты Stage 1/1.5/2)

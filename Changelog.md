@@ -6,19 +6,25 @@
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-12-05
-**Prompts**: `AI-P01`..`AI-P07`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
+**Prompts**: `AI-P01`..`AI-P08`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
 
-- **ADRs**: ADR-0028 (agent vision + account model), ADR-0029 (MCP server),
-  ADR-0030 (ACP transport), ADR-0031 (professional UI, Amendments A–E).
+- **ADRs**: ADR-0028 (agent vision + account model, Amendments A–C), ADR-0029
+  (MCP server), ADR-0030 (ACP transport + Amendment A: real settlement),
+  ADR-0031 (professional UI, Amendments A–E).
 - **MCP** (AI-P02): `crates/strangecoin-mcp/` — 7 tools, 4 resources, JSON-RPC
   2.0 with Ed25519-signed responses, stdio + Noise-XX-over-HTTP/SSE; in-process
   `[mcp]` surface and `--mcp-stdio` mode.
-- **ACP** (AI-P03): 4 signed wire messages (`0x0E..=0x11`), escrow calldata
-  codec + `EscrowVault` WAT example, replay protection, `NoopEscrowVault`
-  production stub until escrow settlement lands.
+- **ACP** (AI-P03 + AI-P08): 4 signed wire messages (`0x0E..=0x11`), escrow
+  calldata codec + `EscrowVault` WAT example, replay protection. AI-P08
+  replaces the production stub with `RealEscrowVault` (receipt-checked
+  on-chain release/refund), adds a persistent ACP lifecycle state machine
+  (`NEGOTIATED → TASKED → SETTLED | REVOKED | TIMEOUT`) in the `meta` CF, a
+  height-driven automatic timeout refund (`refund_timeout` selector), a
+  deterministic relayer subkey derived from the node seed, and the
+  `--deploy-escrow` devnet flag. `NoopEscrowVault` remains test/fuzz-only.
 - **JSON-RPC server** (S4-core-P01): production `eth_*`/`sc_*` surface wired
   into the node — HTTP `/rpc` + WS `/ws` on axum, `ChainBackend` over
   `BlockchainFacade`, EventBus-driven subscriptions, opt-in `[rpc]` config and

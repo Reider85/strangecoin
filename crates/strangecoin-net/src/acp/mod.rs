@@ -14,20 +14,26 @@
 //! V-44). No new handshake, no new crypto: envelopes are secp256k1-signed
 //! application messages *inside* the encrypted channel.
 //!
-//! **Settlement wiring (deviation recorded in ADR-0030 amendments)**: the
-//! handler validates fully but hands the release/refund to an injected
-//! [`EscrowSettlement`]. Production wires [`NoopEscrowVault`] until AI-P04
-//! provides session-scoped agent keys (`agent_signAndSubmitBatch`) — using
-//! the operator wallet key would violate invariant #26 (agent/Operator key
-//! isolation). Tests inject a chain-backed adapter that submits the real
-//! `EscrowVault` call transaction.
+//! **Settlement wiring (ADR-0030 Amendment A, AI-P08)**: the handler
+//! validates fully and hands release/refund to an injected
+//! [`EscrowSettlement`]; the production node wires `RealEscrowVault`
+//! (deterministic relayer subkey from the node seed — agent and operator
+//! keys stay isolated, invariant #26). [`NoopEscrowVault`] stays available
+//! for tests/fuzz only. Lifecycle transitions are persisted by the node
+//! through [`AcpLifecycleStore`] and swept by height through
+//! [`AcpTimeoutRefund`].
 
 pub mod activity;
 pub mod handler;
+pub mod lifecycle;
 pub mod nonce;
 
 pub use activity::{AcpActivity, AcpActivitySink, NoopAcpActivitySink};
 pub use handler::{AcpAccepted, AcpHandler, AcpHandlerConfig, AcpMetricsSink, AcpReject};
+pub use lifecycle::{
+    task_hash, transition, AcpLifecycleStore, AcpTimeoutRefund, LifecycleError, LifecycleEvent,
+    LifecycleKey, LifecycleRecord, LifecycleState, LIFECYCLE_VERSION,
+};
 pub use nonce::{AcpNonceStore, MemoryNonceStore};
 
 /// Outcome of an accepted SETTLE/REVOKE: what the settlement adapter must
@@ -76,29 +82,18 @@ pub trait EscrowSettlement: Send + Sync {
     fn refund(&self, action: &EscrowAction) -> Result<(), String>;
 }
 
-/// Production adapter until AI-P04 (ADR-0030 amendment): accepts nothing,
-/// every call errs with the pointer to the landing prompt. Valid SETTLE /
-/// REVOKE messages still pass handler validation — they surface as
-/// [`AcpReject::Settlement`] locally and the escrow waits for AI-P04
-/// session signing (or the deadline + ACP_REVOKE, per the ADR «ACP message
-/// loss → escrow lock» consequence).
+/// Test/fuzz mock (AI-P08 removed it from the production path): accepts
+/// nothing; valid SETTLE / REVOKE messages still pass handler validation
+/// but surface as [`AcpReject::Settlement`] locally.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoopEscrowVault;
 
 impl EscrowSettlement for NoopEscrowVault {
     fn release(&self, _action: &EscrowAction) -> Result<(), String> {
-        Err(
-            "EscrowVault.release not wired until AI-P04 (agent session signing \
-             via agent_signAndSubmitBatch)"
-                .to_string(),
-        )
+        Err("EscrowVault.release is not wired (mock EscrowSettlement in tests/fuzz)".to_string())
     }
 
     fn refund(&self, _action: &EscrowAction) -> Result<(), String> {
-        Err(
-            "EscrowVault.refund not wired until AI-P04 (agent session signing \
-             via agent_signAndSubmitBatch)"
-                .to_string(),
-        )
+        Err("EscrowVault.refund is not wired (mock EscrowSettlement in tests/fuzz)".to_string())
     }
 }

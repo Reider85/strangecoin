@@ -357,7 +357,7 @@ impl Default for IndexerConfig {
 
 /// ACP (Agent Communication Protocol) operator surface — AI-P03, ADR-0030
 /// `[acp]` table.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AcpConfig {
     /// Deployed `EscrowVault` address (bech32 on this network). Empty =
     /// escrow-referencing ACP messages (`ACP_TASK`/`ACP_SETTLE`/
@@ -367,6 +367,24 @@ pub struct AcpConfig {
     /// `network_id`.
     #[serde(default)]
     pub escrow_contract: String,
+    /// Height cadence of the AI-P08 timeout sweep: the net handler runs
+    /// `sweep_timeouts_at(tip, cadence)` and only acts when
+    /// `tip % cadence == 0`. Zero disables the sweep (honest no-op).
+    #[serde(default = "default_acp_lifecycle_sweep_every_blocks")]
+    pub lifecycle_sweep_every_blocks: u64,
+}
+
+fn default_acp_lifecycle_sweep_every_blocks() -> u64 {
+    10
+}
+
+impl Default for AcpConfig {
+    fn default() -> Self {
+        Self {
+            escrow_contract: String::new(),
+            lifecycle_sweep_every_blocks: default_acp_lifecycle_sweep_every_blocks(),
+        }
+    }
 }
 
 impl AcpConfig {
@@ -1978,6 +1996,22 @@ locale = "ru"
         cfg.ui.theme = "dark".into();
         cfg.ui.locale = "fr".into();
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn acp_lifecycle_sweep_defaults_and_table_parse() {
+        let cfg = Config::default();
+        assert_eq!(cfg.acp.lifecycle_sweep_every_blocks, 10);
+        assert_eq!(cfg.acp.contract_option(), None);
+        let base = "network_id = 3\nlog_level = \"info\"\ndata_dir = \"./data\"\n[network]\nlisten_addr = \"127.0.0.1:8081\"\nseeds = []\nmax_peers = 50\n[storage]\npath = \"./data/rocksdb\"\n";
+        let parsed: Config =
+            toml::from_str(&format!("{base}[acp]\nlifecycle_sweep_every_blocks = 25\n"))
+                .expect("[acp] must parse");
+        assert_eq!(parsed.acp.lifecycle_sweep_every_blocks, 25);
+        let legacy: Config =
+            toml::from_str(&format!("{base}[acp]\nescrow_contract = \"rsc1test\"\n"))
+                .expect("legacy [acp] tables without the new key still parse");
+        assert_eq!(legacy.acp.lifecycle_sweep_every_blocks, 10);
     }
 
     #[test]

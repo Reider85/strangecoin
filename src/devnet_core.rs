@@ -17,6 +17,14 @@ use strangecoin_core::types::Transaction;
 use strangecoin_wallet::{derive_secret_key, encode_address, DerivationPath, Language, Mnemonic};
 use tracing::info;
 
+/// AI-P08: the real EscrowVault WAT source has one home (the vm-wasm
+/// example); the devnet deploy flag and the e2e suites include the same
+/// module. No wasm32 toolchain is involved.
+#[cfg(feature = "vm-wasm")]
+#[allow(dead_code)]
+#[path = "../crates/strangecoin-vm-wasm/examples/escrow_vault.rs"]
+mod escrow_vault;
+
 /// Regtest is the only chain a devnet may run on (invariant #10 + DEV-key
 /// isolation KГ of S4-core-P04).
 pub const DEVNET_CHAIN_ID: u32 = CHAIN_ID_REGTEST;
@@ -79,6 +87,48 @@ pub fn prefund_devnet(facade: &BlockchainFacade) -> Result<(), StrangecoinError>
     )?;
     facade.save_state();
     Ok(())
+}
+
+/// AI-P08: deploy the real `EscrowVault` on a fresh devnet with a crafted
+/// block (`0`-based pre-state nonce — the mempool/`collect_block_codes`
+/// off-by-one makes a 1-based `Create` miskey the code registry). The
+/// deterministic DEV account 0 is the deployer; the derived address is
+/// returned for `[acp] escrow_contract`. No genesis hash changes (FBP in
+/// ADR-0030 Amendment A: the literal "genesis-option" is a start flag).
+#[cfg(feature = "vm-wasm")]
+pub fn deploy_escrow_vault(facade: &BlockchainFacade) -> Result<String, StrangecoinError> {
+    use strangecoin_core::address::derive_contract_address;
+
+    if facade.chain_id() != DEVNET_CHAIN_ID {
+        return Err(StrangecoinError::ConfigError(
+            "EscrowVault devnet deployment is regtest-only (chain_id 3)".into(),
+        ));
+    }
+    let deployer = dev_account_address(0)?;
+    let secret = dev_account_secret(0)?;
+    let pre_nonce = facade.get_nonce(&deployer);
+    let mut create = Transaction::create(
+        &deployer,
+        escrow_vault::escrow_vault_wat().into_bytes(),
+        Vec::new(),
+        0,
+        pre_nonce,
+        DEVNET_CHAIN_ID,
+    );
+    crate::test_support::sign_transaction(&mut create, &secret);
+    crate::test_support::craft_block_with(facade, vec![create]);
+    let vault = derive_contract_address(&deployer, pre_nonce, DEVNET_CHAIN_ID)
+        .map_err(|err| StrangecoinError::ConfigError(format!("vault address: {err}")))?;
+    if !facade
+        .get_account(&vault)
+        .is_some_and(|account| account.is_contract())
+    {
+        return Err(StrangecoinError::ConfigError(
+            "EscrowVault code missing after deployment".into(),
+        ));
+    }
+    facade.save_state();
+    Ok(vault)
 }
 
 /// Bootstrap a devnet from an S3-P13 snapshot file (ADR-0026).

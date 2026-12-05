@@ -24,7 +24,7 @@ No P2P, sync, PoW loop, GUI, or `EventBus` consumer other than WS subscriptions.
 
 | Command | Behavior |
 |---------|----------|
-| `start [--data-dir D] [--rpc-port P] [--ws-port W]` | fresh devnet: genesis + prefund block at height 1, RPC ready line, Ctrl-C to stop |
+| `start [--data-dir D] [--rpc-port P] [--ws-port W] [--deploy-escrow]` | fresh devnet: genesis + prefund block at height 1, optional real `EscrowVault` deploy in a crafted block (AI-P08), RPC ready line, Ctrl-C to stop |
 | `start --fork-from-snapshot F` | commitment-verified snapshot import (network_id 3 only), no prefund |
 | `mine N [--rpc-port P]` | posts `sc_devnetMine(["0xN"])`; preflights `eth_chainId == 3` |
 | `fork F` | alias for `start --fork-from-snapshot F` |
@@ -96,6 +96,12 @@ connection budget `-32046`, request timeout `-32603`).
    transfers, to keep the wall clock out of the height-1 timestamp.
 7. **`tools/devnet/docker-compose.yml`** is illustrative/unverified (no Docker
    daemon on the dev host); no claim of a working image.
+8. **AI-P08 pre-deploy**: the literal "genesis-option for EscrowVault" is
+   implemented as `sc devnet start --deploy-escrow` (plus
+   `cargo run --example deploy_escrow -- --data-dir D` for an existing
+   chain), deploying via a crafted block with the 0-based create nonce.
+   `genesis.json` and its golden hash stay unchanged; the printed address
+   must be copied into `[acp] escrow_contract` to enable settlement.
 
 ## 8. Verification evidence
 

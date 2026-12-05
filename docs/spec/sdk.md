@@ -231,10 +231,11 @@ settlement adapter; final balances are read from the real facade.
 
 ### 11.6 Fixed deviations (AI-P05)
 
-1. **Gate §3 #4 (AI-P08 → AI-P05) is consciously deferred** (operator
-   decision, ADR-0028 Amendment B): the production settlement adapter stays
-   `NoopEscrowVault`; the e2e uses the `ChainEscrowVault` test adapter that
-   really mines release calls. No fake success.
+1. **Gate §3 #4 (AI-P08 → AI-P05) was consciously deferred** (operator
+   decision, ADR-0028 Amendment B) and is now closed by `[AI-P08]`: the
+   production node wires `RealEscrowVault` with real on-chain release/refund;
+   the e2e keeps its explicitly mock-labelled `ChainEscrowVault` test adapter,
+   which really mines release calls. No fake success.
 2. **One chain, N agents**: S4-core-P04 devnet nodes are isolated RPC-only
    processes; an N-node P2P devnet is Stage 5+. The one-command devnet
    bootstraps N agent identities on one chain.

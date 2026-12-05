@@ -162,4 +162,20 @@ test = false
 doc = false
 bench = false
 
+# AI-P08: escrow settlement calldata (incl. the new signature-free timeout
+# frame) and ACP lifecycle transition table.
+[[bin]]
+name = "acp_settlement_decoder"
+path = "fuzz_targets/acp_settlement_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "acp_lifecycle"
+path = "fuzz_targets/acp_lifecycle.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

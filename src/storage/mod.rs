@@ -26,6 +26,7 @@
 //!
 //! [`migrations`]: migrations
 
+pub mod acp_lifecycle;
 pub mod acp_nonce;
 #[cfg(feature = "rpc")]
 pub mod agent_session;
@@ -34,6 +35,7 @@ pub mod codec;
 pub mod migrations;
 pub mod upgrade;
 
+pub use acp_lifecycle::MetaLifecycleStore;
 pub use acp_nonce::MetaNonceStore;
 #[cfg(feature = "rpc")]
 pub use agent_session::{MetaBatchStore, MetaChallengeSink, MetaSessionStore};

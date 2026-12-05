@@ -29,6 +29,8 @@ pub struct DevnetArgs {
     pub ws_port: u16,
     pub snapshot: Option<PathBuf>,
     pub blocks: u64,
+    /// AI-P08: deploy the real EscrowVault in a crafted block on start.
+    pub deploy_escrow: bool,
 }
 
 fn flag(args: &[String], name: &str) -> Result<Option<String>, String> {
@@ -80,7 +82,12 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         if let Some(name) = arg.strip_prefix("--") {
             if !matches!(
                 name,
-                "data-dir" | "rpc-port" | "ws-port" | "fork-from-snapshot" | "blocks"
+                "data-dir"
+                    | "rpc-port"
+                    | "ws-port"
+                    | "fork-from-snapshot"
+                    | "blocks"
+                    | "deploy-escrow"
             ) {
                 return Err(format!("unknown devnet flag `--{name}`"));
             }
@@ -126,6 +133,16 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
     if action == DevnetAction::Mine && snapshot.is_some() {
         return Err("--fork-from-snapshot is only valid with `devnet start`".into());
     }
+    let deploy_escrow = rest
+        .iter()
+        .filter(|arg| arg.as_str() == "--deploy-escrow")
+        .count();
+    if deploy_escrow > 1 {
+        return Err("duplicate flag `--deploy-escrow`".into());
+    }
+    if deploy_escrow == 1 && action != DevnetAction::Start {
+        return Err("--deploy-escrow is only valid with `devnet start`".into());
+    }
 
     Ok(DevnetArgs {
         action,
@@ -134,6 +151,7 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         ws_port,
         snapshot,
         blocks,
+        deploy_escrow: deploy_escrow == 1,
     })
 }
 
@@ -281,6 +299,19 @@ async fn command_start(args: &DevnetArgs) -> Result<(), String> {
             "devnet pre-funded (DEVNET ONLY — not for real funds)"
         );
     }
+    if args.deploy_escrow {
+        #[cfg(feature = "vm-wasm")]
+        {
+            let vault =
+                crate::devnet_core::deploy_escrow_vault(&facade).map_err(|err| err.to_string())?;
+            println!(
+                "EscrowVault deployed at {vault} — set [acp] escrow_contract = \"{vault}\" in config.toml to enable ACP settlement"
+            );
+            info!(%vault, "EscrowVault deployed on devnet (AI-P08)");
+        }
+        #[cfg(not(feature = "vm-wasm"))]
+        return Err("--deploy-escrow requires the `vm-wasm` feature".into());
+    }
 
     let config = RpcServerConfig {
         http_addr: std::net::SocketAddr::from(([127, 0, 0, 1], args.rpc_port)),
@@ -328,6 +359,9 @@ mod tests {
         assert_eq!(parsed.ws_port, 8546);
         assert_eq!(parsed.data_dir, PathBuf::from("./devnet"));
         assert_eq!(parsed.blocks, 1);
+        assert!(!parsed.deploy_escrow);
+        let with_vault = parse_args(&args(&["start", "--deploy-escrow"])).unwrap();
+        assert!(with_vault.deploy_escrow);
     }
 
     #[test]

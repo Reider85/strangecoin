@@ -1,7 +1,7 @@
 # Strangecoin ACP (Agent Communication Protocol) Messages Spec
 
-**Status:** Implemented v1.1 (2026-11-19, `[S4-AI-P03]`) — original
-Proposed v1.0 of 2026-11-04
+**Status:** Implemented v1.2 (2026-12-05, `[AI-P08]`) — v1.1
+(2026-11-19, `[S4-AI-P03]`) — original Proposed v1.0 of 2026-11-04
 **Implementation prompt:** `analytics/prompt-stage3.md` §9 `AI-P03`
 **Authoritative ADR:** [ADR-0030](../ADR/0030-acp-agent-communication-protocol.md)
 (superseded-in-part by its *Implementation amendments* section — deviations
@@ -9,7 +9,7 @@ are listed there, mirrored in §11.1 below)
 **Related specs:** [agent_integration.md](agent_integration.md), [mcp_server.md](mcp_server.md)
 **Invariants enforced:** #24 (ACP escrow txid real), #25 (ACP replay protection)
 **Threat vectors mitigated:** V-44 (ACP spam), V-45 (ACP escrow fraud)
-**Spec version:** 1.1
+**Spec version:** 1.2
 
 ---
 
@@ -507,13 +507,48 @@ CI gates:
    "valid +0.01" row is not modeled (ADR-0022 has no positive channel).
    Rate-limit drops already cost exactly −0.05 per refusal through
    `record_rate_violation`.
-8. **§8 caller**: production `EscrowSettlement` = Noop until AI-P04
-   session keys; the e2e suite injects a chain-backed adapter (ADR-0030
-   amendment 2).
+8. **§8 caller (v1.2)**: production `EscrowSettlement` is now
+   `RealEscrowVault` (`src/acp/settlement.rs`) when `[acp]
+   escrow_contract` is set; it submits the real `release`/`refund` Call
+   with agent signatures in calldata, mines one block and requires a
+   `Success` receipt. `NoopEscrowVault` is test/fuzz-only (ADR-0030
+   Amendment A supersedes implementation amendment 2). The old e2e
+   chain-backed adapters are explicitly mock-labelled.
 9. **§10 crate structure**: as built, plus `strangecoin_core::escrow`
-   (shared codec) and `src/storage/acp_nonce.rs` (monolith nonce store);
-   the contract example doubles as the WAT source pulled into the e2e via
-   `#[path]`.
+   (shared codec), `src/storage/acp_nonce.rs` and
+   `src/storage/acp_lifecycle.rs` (monolith `meta` CF stores),
+   `crates/strangecoin-net/src/acp/lifecycle.rs` (pure transitions) and
+   `src/acp/settlement.rs` (real adapter); the contract example doubles
+   as the WAT source pulled into the e2e via `#[path]`.
+10. **v1.2 deltas — lifecycle / timeout (AI-P08).**
+    - States `NEGOTIATED → TASKED → SETTLED | REVOKED | TIMEOUT`; key
+      `(agent_id_a, agent_id_b, blake3(canonical_json(task_spec)))` with
+      a `(escrow_txid → key)` index. Both records are written in one
+      atomic `meta` CF batch and recovered after restart.
+    - SETTLE/REVOKE name only the deposit txid; the reverse index supplies
+      the task hash. A missing task, a foreign escrow id / txid, a double
+      settle or an unreachable transition produce typed `AcpReject::Lifecycle`
+      errors, which are deliberately **not peer-scored** (a peer may have a
+      different view of which messages arrived). Missing deposit txids keep
+      the scored `AcpViolation::MissingEscrowTx` class.
+    - Timeout is height-based only: `sweep_timeouts_at(tip, cadence)` runs
+      when `tip % [acp] lifecycle_sweep_every_blocks == 0`; a `TASKED`
+      record past its on-chain deadline is marked `TIMEOUT` (write-ahead)
+      and the on-chain `refund_timeout` call is submitted with compensation
+      on local failure. No wall clock, no RNG.
+    - ABI extension: `refund_timeout(uint64 escrow_id)` (12 B, selector
+      from `method_selector`), signature-free by construction — the only
+      possible payee is the recorded `addr_a`; the contract re-checks
+      `height > deadline_block`. The WAT is generated from Rust; a compiled
+      `.wasm` artifact is not produced here (no wasm32 target — FBP in
+      ADR-0030 Amendment A).
+    - `sc devnet start --deploy-escrow` (or `cargo run --example
+      deploy_escrow -- --data-dir …`) deploys the real contract in a
+      crafted block and prints the address for `[acp] escrow_contract`;
+      `genesis.json` and its golden hash are unchanged (FBP).
+    - Honesty: v1 has no dispute/challenge window; an accepted settle is
+      final on-chain. Auto-mining of the relayer tx is regtest/devnet
+      semantics until mainnet (FBP in ADR-0030 Amendment A).
 
 ## 12. Anti-goals
 

@@ -54,6 +54,13 @@ and the AI-P08 gate deviation.**
    `docs/SLIP44-registration.md` stays Draft / "not submitted". No PR link is
    invented here (FBP08/FBP11 precedent).
 
+**Gate closure (2026-12-05, [AI-P08]).** The FBP above is now closed: the
+production node wires `RealEscrowVault` (ADR-0030 Amendment A), so the
+`NoopEscrowVault` deferral no longer applies to the node. The historical
+deviation stays recorded verbatim — the SDK still accepts caller-supplied
+settlement adapters, and the 3-agent e2e keeps its explicit chain-backed
+mock adapter (honesty rule).
+
 **Amendment C (2026-12-04, AI-P06) — live `agent_*` semantics, height-based
 sessions, signer modes and the honest stub boundary.** The 12 AI-P04 method
 registrations plus two spec-named methods (`agent_estimateTaskCost`,

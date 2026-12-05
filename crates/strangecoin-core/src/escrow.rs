@@ -12,7 +12,8 @@
 //! no production call site — the ADR-0029 amendment record), so selector
 //! dispatch always falls back to the `main` export. The contract therefore
 //! self-dispatches inside `main` on [`deposit_selector`] /
-//! [`release_selector`] / [`refund_selector`] — computed with the regular
+//! [`release_selector`] / [`refund_selector`] / [`refund_timeout_selector`] —
+//! computed with the regular
 //! `method_selector` blake3 prefix, so a future ABI-doc registry stays
 //! compatible — and reads a flat layout a WAT function can parse with plain
 //! `i32.load`s.
@@ -35,6 +36,9 @@
 //!
 //! refund(calldata): selector | id | sig_a  (76 B, timeout mode)
 //!                    + sig_b             (140 B, mutual mode)
+//!
+//! refund_timeout(calldata): selector | id (12 B, height-gated, no agent sig
+//!                    — AI-P08 automatic sweep; pays only the recorded addr_a)
 //!
 //! EscrowVault storage record (245 B under key = id_bytes || 0*24):
 //!   [0..8) amount | [8..16) deadline | [16] status | [17] len_a | [18] len_b
@@ -104,6 +108,16 @@ pub fn refund_selector() -> [u8; 4] {
             AbiParam::new("signature_a", AbiType::Bytes),
             AbiParam::new("signature_b", AbiType::Bytes),
         ],
+    )
+}
+
+/// `refund_timeout(escrow_id: uint64)` — AI-P08, ADR-0030 Amendment A. The
+/// only possible payee is the recorded `addr_a`, so no agent signature is
+/// needed; the contract re-checks `height > deadline_block` in the record.
+pub fn refund_timeout_selector() -> [u8; 4] {
+    method_selector(
+        "refund_timeout",
+        &[AbiParam::new("escrow_id", AbiType::Uint(64))],
     )
 }
 
@@ -398,6 +412,28 @@ pub fn decode_refund(calldata: &[u8]) -> Result<EscrowActionData, EscrowCodecErr
     decode_action(calldata, refund_selector())
 }
 
+/// Build the AI-P08 automatic-timeout refund frame (selector ‖ 8-byte id).
+pub fn encode_refund_timeout(id_bytes: &[u8; 8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12);
+    out.extend_from_slice(&refund_timeout_selector());
+    out.extend_from_slice(id_bytes);
+    out
+}
+
+/// Parse the AI-P08 automatic-timeout refund frame. Strict length: trailing
+/// bytes and the 76/140-byte signed refund forms are rejected.
+pub fn decode_refund_timeout(calldata: &[u8]) -> Result<[u8; 8], EscrowCodecError> {
+    if calldata.len() < 4 || calldata[..4] != refund_timeout_selector() {
+        return Err(EscrowCodecError::BadSelector);
+    }
+    if calldata.len() != 12 {
+        return Err(EscrowCodecError::BadLength);
+    }
+    calldata[4..12]
+        .try_into()
+        .map_err(|_| EscrowCodecError::Truncated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,11 +579,46 @@ mod tests {
     }
 
     #[test]
+    fn refund_timeout_roundtrip_and_strict_decode() {
+        let deposit = encode_deposit(&params("tsc1qa", "tsc1qb")).unwrap();
+        let id = escrow_id_bytes(&deposit);
+        let frame = encode_refund_timeout(&id);
+        assert_eq!(frame.len(), 12);
+        assert_eq!(decode_refund_timeout(&frame), Ok(id));
+        assert_eq!(
+            decode_refund_timeout(&frame[..11]),
+            Err(EscrowCodecError::BadLength)
+        );
+        let mut trailing = frame.clone();
+        trailing.push(0);
+        assert_eq!(
+            decode_refund_timeout(&trailing),
+            Err(EscrowCodecError::BadLength)
+        );
+        // The signed forms are a different action, not a timeout frame.
+        assert_eq!(
+            decode_refund_timeout(&encode_refund(&id, &[0xAA; 64], None)),
+            Err(EscrowCodecError::BadSelector)
+        );
+        assert_eq!(
+            decode_refund(&frame),
+            Err(EscrowCodecError::BadSelector),
+            "automatic timeout frame is not a signed refund"
+        );
+        assert_eq!(
+            decode_refund_timeout(&[]),
+            Err(EscrowCodecError::BadSelector)
+        );
+    }
+
+    #[test]
     fn selectors_are_stable_golden_bytes() {
         // Pin the dispatch constants: a drift here silently breaks every
         // deployed EscrowVault against a new node build (wire-format break).
         assert_ne!(deposit_selector(), release_selector());
         assert_ne!(release_selector(), refund_selector());
+        assert_ne!(refund_selector(), refund_timeout_selector());
+        assert_ne!(deposit_selector(), refund_timeout_selector());
         assert_eq!(
             deposit_selector(),
             method_selector(

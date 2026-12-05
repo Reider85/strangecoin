@@ -22,6 +22,8 @@
 //! refund   — timeout mode (76-byte calldata): height > deadline plus
 //!            signature A; mutual mode (140-byte): both signatures, no
 //!            height constraint. Pays agent A.
+//! refund_timeout — AI-P08 height sweep (12-byte): signature-free,
+//!            height > deadline, pays only the recorded agent A.
 //!
 //! Failure = `unreachable` trap (the engine turns it into a failed
 //! execution and discards every staged write *and* the entry value — the
@@ -82,6 +84,7 @@ pub fn escrow_vault_wat() -> String {
     let deposit = sel(escrow::deposit_selector());
     let release = sel(escrow::release_selector());
     let refund = sel(escrow::refund_selector());
+    let refund_timeout = sel(escrow::refund_timeout_selector());
     format!(
         r#"(module
   (import "sc" "input_read" (func $input_read (param i32 i32) (result i32)))
@@ -233,6 +236,28 @@ pub fn escrow_vault_wat() -> String {
     (drop (call $event (i32.const 3) (i32.const 8)))
     (i32.const 1))
 
+  ;; AI-P08 automatic height sweep: no agent signature — the only payee is
+  ;; the addr_a fixed at deposit, and the deadline is re-checked on-chain.
+  (func $refund_timeout (param $len i32) (result i32)
+    (local $la i32) (local $amount i64)
+    (if (i32.ne (local.get $len) (i32.const 12)) (then (unreachable)))
+    (call $zero_key (i32.const 4))
+    (if (i32.eqz (call $load_record)) (then (unreachable)))
+    (if (i32.load8_u (i32.const 560)) (then (unreachable)))
+    (drop (call $block_context (i32.const 864) (i32.const 128)))
+    (if (i64.le_u (i64.load (i32.const 864)) (i64.load (i32.const 552)))
+        (then (unreachable)))
+    (local.set $la (i32.load8_u (i32.const 561)))
+    (local.set $amount (i64.load (i32.const 544)))
+    (if (call $call (i32.const 563) (local.get $la) (local.get $amount)
+                    (i32.const 0) (i32.const 0) (i32.const 1152) (i32.const 8))
+        (then (unreachable)))
+    (i32.store8 (i32.const 560) (i32.const 2))
+    (if (i32.eqz (call $store_record)) (then (unreachable)))
+    (i64.store (i32.const 896) (i64.load (i32.const 4)))
+    (drop (call $event (i32.const 3) (i32.const 8)))
+    (i32.const 1))
+
   (func (export "main") (result i32)
     (local $len i32) (local $sel i32)
     (local.set $len (call $input_read (i32.const 0) (i32.const 512)))
@@ -244,10 +269,13 @@ pub fn escrow_vault_wat() -> String {
         (then (return (call $release (local.get $len)))))
     (if (i32.eq (local.get $sel) (i32.const {refund}))
         (then (return (call $refund (local.get $len)))))
+    (if (i32.eq (local.get $sel) (i32.const {refund_timeout}))
+        (then (return (call $refund_timeout (local.get $len)))))
     (unreachable)))"#,
         deposit = deposit,
         release = release,
         refund = refund,
+        refund_timeout = refund_timeout,
         max_address = MAX_ADDRESS_LEN,
     )
 }
@@ -663,6 +691,48 @@ mod tests {
             &frame(refund, 0, 200, 0, storage),
         );
         assert!(again.is_err(), "double refund must trap");
+    }
+
+    #[test]
+    fn refund_timeout_auto_sweep_needs_no_agent_signature() {
+        let executor = WasmiExecutor::new();
+        let calldata = deposit_calldata(50, 100);
+        let id = escrow_id_bytes(&calldata);
+        let storage = seeded_storage(&calldata, 50);
+        let sk_a = keypair(SK_A);
+        let frame_data = escrow::encode_refund_timeout(&id);
+        assert_eq!(frame_data.len(), 12, "signature-free sweep frame");
+
+        // Height is the only authority: at the deadline the sweep must trap.
+        let premature = executor.execute_wasm(
+            escrow_vault_wat().as_bytes(),
+            &frame(frame_data.clone(), 0, 100, 50, Arc::clone(&storage)),
+        );
+        assert!(premature.is_err(), "sweep before deadline must trap");
+
+        let result = executor
+            .execute_wasm(
+                escrow_vault_wat().as_bytes(),
+                &frame(frame_data.clone(), 0, 101, 50, Arc::clone(&storage)),
+            )
+            .expect("automatic timeout refund executes");
+        assert_eq!(result.status, TxStatus::Success);
+        assert!(
+            result
+                .value_transfers
+                .iter()
+                .any(|t| t.from == VAULT && t.to == address(&sk_a) && t.amount == 50),
+            "automatic refund must pay only the recorded assigner"
+        );
+        assert_eq!(result.logs[0].topics[0][0], 3, "EscrowRefunded tag");
+        commit_overlay(&storage, result.storage_overlay);
+        assert_eq!(record_of(&storage, &id).unwrap()[16], 2, "status=refunded");
+
+        let again = executor.execute_wasm(
+            escrow_vault_wat().as_bytes(),
+            &frame(frame_data, 0, 200, 0, storage),
+        );
+        assert!(again.is_err(), "a second automatic refund must trap");
     }
 
     #[test]

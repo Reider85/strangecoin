@@ -35,6 +35,10 @@
 //! never happens here.
 
 use super::activity::{AcpActivity, AcpActivitySink};
+use super::lifecycle::{
+    task_hash, transition, AcpLifecycleStore, AcpTimeoutRefund, LifecycleEvent, LifecycleKey,
+    LifecycleRecord, LifecycleState,
+};
 use super::nonce::AcpNonceStore;
 use super::{EscrowAction, EscrowSettlement};
 use crate::blockchain_view::BlockchainView;
@@ -98,6 +102,11 @@ pub enum AcpReject {
     Settlement(String),
     /// Local internal fault (address derivation, …) — **not scored**.
     Local(String),
+    /// ACP lifecycle state-machine failure (AI-P08: double settle, a task
+    /// hash / escrow belonging to another task, store fault) — **not
+    /// scored**: a peer may simply have a different view of which messages
+    /// arrived at this node.
+    Lifecycle(String),
 }
 
 impl fmt::Display for AcpReject {
@@ -114,6 +123,7 @@ impl fmt::Display for AcpReject {
             AcpReject::Escrow(v) => write!(f, "acp escrow verification: {v:?}"),
             AcpReject::Settlement(err) => write!(f, "acp settlement submit: {err}"),
             AcpReject::Local(err) => write!(f, "acp local error: {err}"),
+            AcpReject::Lifecycle(err) => write!(f, "acp lifecycle: {err}"),
         }
     }
 }
@@ -162,6 +172,13 @@ pub struct AcpHandler {
     /// S4-core-P07: optional observer for accepted activity (indexer export).
     activity_sink: Option<Arc<dyn AcpActivitySink>>,
     metrics_sink: Option<Arc<dyn AcpMetricsSink>>,
+    /// AI-P08: persisted lifecycle state machine (absent = legacy behaviour,
+    /// used by existing tests that do not wire node storage).
+    lifecycle: Option<Arc<dyn AcpLifecycleStore>>,
+    timeout_refund: Option<Arc<dyn AcpTimeoutRefund>>,
+    /// Serialises lifecycle read → transition → on-chain call → write per
+    /// handler instance (two connections may deliver SETTLE concurrently).
+    lifecycle_guard: Mutex<()>,
 }
 
 pub trait AcpMetricsSink: Send + Sync {
@@ -187,7 +204,23 @@ impl AcpHandler {
             quotes: Mutex::new(HashMap::new()),
             activity_sink: None,
             metrics_sink: None,
+            lifecycle: None,
+            timeout_refund: None,
+            lifecycle_guard: Mutex::new(()),
         }
+    }
+
+    /// Attach the persistent lifecycle store and the automatic timeout-refund
+    /// adapter (AI-P08, ADR-0030 Amendment A). Without this pair the handler
+    /// keeps the AI-P03 behaviour (validation + injected settlement only).
+    pub fn with_lifecycle(
+        mut self,
+        store: Arc<dyn AcpLifecycleStore>,
+        timeout_refund: Arc<dyn AcpTimeoutRefund>,
+    ) -> Self {
+        self.lifecycle = Some(store);
+        self.timeout_refund = Some(timeout_refund);
+        self
     }
 
     /// Attach an activity observer (S4-core-P07). The sink is called only
@@ -216,6 +249,127 @@ impl AcpHandler {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&(agent_id_a, agent_id_b))
             .cloned()
+    }
+
+    fn tip_height(&self) -> u64 {
+        self.view.chain_len().saturating_sub(1) as u64
+    }
+
+    fn lifecycle_transition(
+        &self,
+        key: &LifecycleKey,
+        event: LifecycleEvent,
+    ) -> Result<Option<LifecycleRecord>, AcpReject> {
+        let Some(store) = &self.lifecycle else {
+            return Ok(None);
+        };
+        let current = store
+            .get(key)
+            .map_err(|err| AcpReject::Lifecycle(err.to_string()))?;
+        let next = transition(current.as_ref(), key, event)
+            .map_err(|err| AcpReject::Lifecycle(err.to_string()))?;
+        store
+            .put(&next)
+            .map_err(|err| AcpReject::Lifecycle(err.to_string()))?;
+        Ok(Some(next))
+    }
+
+    /// Resolve the task a SETTLE/REVOKE refers to. These messages name only
+    /// the escrow txid, so the persisted txid index supplies the task hash.
+    fn lifecycle_record_for(
+        &self,
+        txid: &[u8; 32],
+        agent_id_a: AgentId,
+        agent_id_b: AgentId,
+    ) -> Result<Option<LifecycleRecord>, AcpReject> {
+        match &self.lifecycle {
+            None => Ok(Some(LifecycleRecord {
+                key: LifecycleKey::new(agent_id_a, agent_id_b, [0u8; 32]),
+                state: LifecycleState::Tasked,
+                escrow_txid: Some(*txid),
+                id_bytes: None,
+                deadline_block: 0,
+                created_height: 0,
+                updated_height: 0,
+            })),
+            Some(store) => match store.get_by_txid(txid) {
+                Ok(Some(record)) => Ok(Some(record)),
+                Ok(None) => Err(AcpReject::Lifecycle(
+                    "no TASKED record for this escrow txid".to_string(),
+                )),
+                Err(err) => Err(AcpReject::Lifecycle(err)),
+            },
+        }
+    }
+
+    fn lifecycle_settle(
+        &self,
+        previous: &LifecycleRecord,
+        event: LifecycleEvent,
+        on_chain: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), AcpReject> {
+        if self.lifecycle.is_none() {
+            // Legacy wiring (tests/tooling without node storage): validation
+            // + injected settlement only, no state-machine transition.
+            return on_chain().map_err(AcpReject::Settlement);
+        }
+        let next = transition(Some(previous), &previous.key, event)
+            .map_err(|err| AcpReject::Lifecycle(err.to_string()))?;
+        if let Some(store) = &self.lifecycle {
+            store
+                .put(&next)
+                .map_err(|err| AcpReject::Lifecycle(err.to_string()))?;
+        }
+        if let Err(err) = on_chain() {
+            if let Some(store) = &self.lifecycle {
+                let _ = store.put(previous);
+            }
+            return Err(AcpReject::Settlement(err));
+        }
+        Ok(())
+    }
+
+    /// Height-driven timeout sweep (ADR-0030 Amendment A). Called by the
+    /// node tick with the current block height; no wall clock, no RNG.
+    /// Returns the number of tasks whose automatic refund succeeded.
+    pub fn sweep_timeouts_at(&self, height: u64, cadence: u64) -> Result<usize, String> {
+        if cadence == 0 || height % cadence != 0 {
+            return Ok(0);
+        }
+        let (Some(store), Some(refund)) = (&self.lifecycle, &self.timeout_refund) else {
+            return Ok(0);
+        };
+        let candidates = store.timed_out_candidates(height)?;
+        let mut settled = 0usize;
+        for candidate in candidates {
+            let _guard = self
+                .lifecycle_guard
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let current = match store.get(&candidate.key)? {
+                Some(record) if record.state == LifecycleState::Tasked => record,
+                _ => continue,
+            };
+            let next = transition(
+                Some(&current),
+                &current.key,
+                LifecycleEvent::TimedOut {
+                    escrow_txid: current
+                        .escrow_txid
+                        .ok_or_else(|| "timed-out record has no escrow txid".to_string())?,
+                    height,
+                },
+            )
+            .map_err(|err| err.to_string())?;
+            store.put(&next)?;
+            if let Err(err) = refund.refund_timeout(&next) {
+                tracing::warn!(target = "net::acp", err = %err, "automatic timeout refund failed");
+                store.put(&current)?;
+                continue;
+            }
+            settled += 1;
+        }
+        Ok(settled)
     }
 
     /// Process one inbound ACP frame (full `[tag][json]` payload as received
@@ -263,6 +417,13 @@ impl AcpHandler {
         self.admit_nonce(sender, counterparty, message.nonce())
             .map_err(|reject| self.scored(peer, reject))?;
 
+        // AI-P08: serialise lifecycle read → transition → on-chain call →
+        // compensating write. Held only for this synchronous validation.
+        let _lifecycle_guard = self
+            .lifecycle_guard
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
         // 5. Body validation + (6) settlement.
         // Nonce and height are captured before the message is consumed by the
         // match below (both are chain/message-derived — never wall clock).
@@ -275,6 +436,13 @@ impl AcpHandler {
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .insert((m.agent_id_a, m.agent_id_b), quote);
                 }
+                let key = LifecycleKey::new(m.agent_id_a, m.agent_id_b, task_hash(&m.task_spec));
+                self.lifecycle_transition(
+                    &key,
+                    LifecycleEvent::Negotiated {
+                        height: self.tip_height(),
+                    },
+                )?;
                 Ok(AcpAccepted {
                     kind: AcpKind::Negotiate,
                     sender,
@@ -293,6 +461,16 @@ impl AcpHandler {
                     // mismatched deadline would desync revoke rights).
                     return Err(self.scored(peer, AcpReject::Escrow(AcpViolation::EscrowDeadline)));
                 }
+                let key = LifecycleKey::new(m.agent_id_a, m.agent_id_b, task_hash(&m.task_spec));
+                self.lifecycle_transition(
+                    &key,
+                    LifecycleEvent::Tasked {
+                        escrow_txid: m.escrow_txid,
+                        id_bytes: facts.id_bytes,
+                        deadline_block: m.deadline_block,
+                        height: facts.tip_height,
+                    },
+                )?;
                 Ok(AcpAccepted {
                     kind: AcpKind::Task,
                     sender,
@@ -321,9 +499,20 @@ impl AcpHandler {
                     signature_a: m.settle_signature_a,
                     signature_b: m.settle_signature_b,
                 };
-                self.settlement
-                    .release(&action)
-                    .map_err(|err| self.scored(peer, AcpReject::Settlement(err)))?;
+                let previous = self
+                    .lifecycle_record_for(&m.escrow_txid, m.agent_id_a, m.agent_id_b)?
+                    .ok_or_else(|| AcpReject::Lifecycle("missing task record".to_string()))?;
+                let settlement = &self.settlement;
+                self.lifecycle_settle(
+                    &previous,
+                    LifecycleEvent::Settled {
+                        escrow_txid: m.escrow_txid,
+                        id_bytes: facts.id_bytes,
+                        height: facts.tip_height,
+                    },
+                    || settlement.release(&action),
+                )
+                .map_err(|reject| self.scored(peer, reject))?;
                 Ok(AcpAccepted {
                     kind: AcpKind::Settle,
                     sender,
@@ -377,9 +566,20 @@ impl AcpHandler {
                     // takes the deadline-checked 76-byte form.
                     signature_b: if timeout_mode { None } else { signature_b },
                 };
-                self.settlement
-                    .refund(&action)
-                    .map_err(|err| self.scored(peer, AcpReject::Settlement(err)))?;
+                let previous = self
+                    .lifecycle_record_for(&m.escrow_txid, m.agent_id_a, m.agent_id_b)?
+                    .ok_or_else(|| AcpReject::Lifecycle("missing task record".to_string()))?;
+                let settlement = &self.settlement;
+                self.lifecycle_settle(
+                    &previous,
+                    LifecycleEvent::Revoked {
+                        escrow_txid: m.escrow_txid,
+                        id_bytes: facts.id_bytes,
+                        height: facts.tip_height,
+                    },
+                    || settlement.refund(&action),
+                )
+                .map_err(|reject| self.scored(peer, reject))?;
                 Ok(AcpAccepted {
                     kind: AcpKind::Revoke,
                     sender,
@@ -403,7 +603,8 @@ impl AcpHandler {
 
     /// Charge the peer according to the reject class, then hand the reject
     /// back for `Err` propagation. Local faults (`NonceStore`,
-    /// `NotConfigured`, `Settlement`, `Local`) never touch the score.
+    /// `NotConfigured`, `Settlement`, `Local`, `Lifecycle`) never touch the
+    /// score.
     fn scored(&self, peer: NodeId, reject: AcpReject) -> AcpReject {
         match &reject {
             AcpReject::Malformed(_)
@@ -418,7 +619,8 @@ impl AcpHandler {
             AcpReject::NonceStore(_)
             | AcpReject::NotConfigured(_)
             | AcpReject::Settlement(_)
-            | AcpReject::Local(_) => {}
+            | AcpReject::Local(_)
+            | AcpReject::Lifecycle(_) => {}
         }
         reject
     }

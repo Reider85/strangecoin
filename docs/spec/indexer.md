@@ -129,9 +129,12 @@ Config validation fails at load on port collisions, `max_page ∉ 1..=1000`, or
    the node keeps a clone of `IndexerStore`, passes `IndexerActivityClient` as
    `ActivityIndex` to `AgentApiServer`, and returns a typed `IndexerUnavailable`
    error (`-32017`) when `[indexer]` is off. No fixture rows are substituted.
-6. **`NoopEscrowVault` remains in production** (AI-P08) — ACP SETTLE/REVOKE
-   activity rows record the escrow txid verified by the handler; they do not
-   claim that on-chain settlement succeeded.
+6. **Escrow activity is now backed by real on-chain settlement** (AI-P08):
+   ACP SETTLE/REVOKE/timeout rows record the escrow txid verified by the
+   handler; with `[acp] escrow_contract` configured the production adapter
+   submits the real `release`/`refund` call and requires a `Success`
+   receipt. When no vault is configured the handler rejects escrow messages
+   locally (`NotConfigured`) and the indexer emits no fabricated activity.
 7. **Index values use JSON (serde struct field order)** — derived/API-layer
    data, not consensus wire formats; byte-identical for identical rows.
 8. **Bootstrap from genesis is O(chain length)** on first run — no snapshot

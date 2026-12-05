@@ -58,7 +58,7 @@ pub const MAX_ACP_ENVELOPE: usize = 64 * 1024;
 
 /// Compressed secp256k1 agent identity (33 bytes, hex on the wire —
 /// ADR-0028: agent identity = wallet identity, no on-chain registry).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AgentId(pub [u8; 33]);
 
 impl AgentId {
