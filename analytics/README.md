@@ -1,593 +1,326 @@
 # Strangecoin
 
-**A production-grade Layer-1 blockchain written from scratch in Rust — a cryptocurrency for AI agents — PoW today, PoS-bound, with WASM smart contracts, a Noise-encrypted P2P layer, and a perpetual emission curve. Built MCP-first (chain state served as tools), ACP-native (agent-to-agent payments and task coordination), with an agent-native JSON-RPC surface.**
+**Production-grade Layer-1 blockchain in Rust for AI agents — MCP-native, ACP-native, Noise-encrypted P2P, WASM smart contracts, Erlay, JSON-RPC, HD wallet, devnet, indexer, faucet, professional UI.**
 
-> **AI-agent orientation.** Strangecoin is engineered for autonomous economic agents: wallets are first-class agent identities (programmable key derivation, batched/sponsored txs, gasless UX via paymasters in Stage 5), the node exposes itself as an **MCP server** (tools: `get_block`, `get_balance`, `submit_tx`, `call_contract`, `subscribe_events`), and the protocol supports **ACP** (Agent Communication Protocol) messages so agents can negotiate, settle, and route payments peer-to-peer without a centralized coordinator. See [ADR-0028](docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md), [ADR-0029](docs/ADR/0029-mcp-server.md), [ADR-0030](docs/ADR/0030-acp-agent-communication-protocol.md), and the extension prompts in [`analytics/prompt-stage3.md`](analytics/prompt-stage3.md) §8.
+> **Full documentation lives here.** The repository root [`README.md`](../README.md) is a short landing page; this file is the complete, prompt-verified documentation.
 
-[![CI](https://github.com/Reider85/strangecoin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Reider85/strangecoin/actions/workflows/ci.yml)
+![Strangecoin node session — professional UI (30 s demo)](../assets/strangecoin-demo.gif)
+
+*30-second demo of the Stage 4 professional UI (`strangecoin-ui`): auth gate → node dashboard (live blocks, BIP-152 compact blocks, Erlay reconciliation) → wallet send → tx detail with witness proof → indexed ACP agent activity → settings with dark/light themes. A full-quality version: [`assets/strangecoin-demo.mp4`](../assets/strangecoin-demo.mp4).*
+
+[![CI](https://github.com/Reider85/strangecoin/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Reider85/strangecoin/actions/workflows/ci.yml)
 [![Release](https://github.com/Reider85/strangecoin/actions/workflows/release.yml/badge.svg)](https://github.com/Reider85/strangecoin/actions/workflows/release.yml)
+[![Nightly](https://github.com/Reider85/strangecoin/actions/workflows/nightly.yml/badge.svg?branch=master)](https://github.com/Reider85/strangecoin/actions/workflows/nightly.yml)
 [![GitHub release](https://img.shields.io/github/v/release/Reider85/strangecoin?include_prereleases&label=version)](https://github.com/Reider85/strangecoin/releases)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.74%2B-orange.svg)](https://www.rust-lang.org)
-[![Rust Edition](https://img.shields.io/badge/rust-2021-orange.svg)](https://www.rust-lang.org/)
-[![Release](https://img.shields.io/badge/release-v2.0.0--stage2-yellow.svg)](https://github.com/Reider85/strangecoin/releases)
-[![Lines of Rust](https://img.shields.io/badge/rust-99.3%25-lightgrey.svg)](https://github.com/Reider85/strangecoin/search?l=rust)
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-green.svg)](#prerequisites)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-green.svg)](#quick-start)
+[![Testnet Only](https://img.shields.io/badge/status-testnet--only-FFB347)](../docs/SCIP/scip-0001-genesis-key-replacement.md)
+[![AI-Agent Ready](https://img.shields.io/badge/AI--agent-MCP%20%7C%20ACP%20%7C%20JSON--RPC-blueviolet)](../docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md)
 [![GitHub stars](https://img.shields.io/github/stars/Reider85/strangecoin?style=social)](https://github.com/Reider85/strangecoin/stargazers)
 [![GitHub downloads](https://img.shields.io/github/downloads/Reider85/strangecoin/total?label=downloads)](https://github.com/Reider85/strangecoin/releases)
-[![Testnet Only](https://img.shields.io/badge/status-testnet--only-FFB347)](docs/SCIP/scip-0001-genesis-key-replacement.md)
-[![AI-Agent Ready](https://img.shields.io/badge/AI--agent-MCP%20%7C%20ACP%20%7C%20JSON--RPC-blueviolet)](docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
 
 ---
 
-![Strangecoin node session](assets/strangecoin-demo.gif)
-
-> *Clone, build, run — block #4187 mined, BIP-152 compact block broadcast to 8 Noise-authenticated peers, Erlay reconciliation saved 78% of INV bandwidth.*
-
----
-
-[Introduction](#introduction) · [Quick Start](#quick-start) · [Testing](#testing) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Contributing](#contributing)
-
----
-
-> **TESTNET-ONLY — BURNED GENESIS KEY** (`BUG-S0-015` / `SCIP-0001`)
+> **TESTNET-ONLY — BURNED GENESIS KEY** (`BUG-S0-015` / [SCIP-0001](../docs/SCIP/scip-0001-genesis-key-replacement.md))
 >
-> Strangecoin is currently **testnet-only**. The genesis allocation (1e9 SC) was historically controlled by a key derived from a **public** seed string — that key is **burned**. Anyone knowing the seed (or reading old git history) controls the genesis allocation.
->
-> **Do not send real value.** Mainnet is impossible until [SCIP-0001](docs/SCIP/scip-0001-genesis-key-replacement.md) replaces the genesis key with an offline-generated one.
+> Strangecoin is currently **testnet-only**. The genesis allocation was historically controlled by a key derived from a **public** seed string — that key is **burned**. Do not send real value. Mainnet is impossible until SCIP-0001 replaces the genesis key with an offline-generated one.
 
 ---
 
-## Introduction
+## Table of contents
 
-### What is Strangecoin?
-
-Strangecoin is a **full cryptocurrency written from scratch in Rust** — and, starting with the Stage 4 design track, **a cryptocurrency for AI agents**. It is not a fork of any existing coin — the address format (`rsc1` bech32), chain IDs, genesis block, consensus parameters, network protocol and improvement process are all native to this project.
-
-**Built for AI agents.** Strangecoin is engineered so that autonomous economic agents are first-class participants, not bolted-on consumers of a human wallet:
-
-- **MCP (Model Context Protocol) server** — the node exposes itself as an [MCP](https://modelcontextprotocol.io) server over stdio + HTTP+SSE, serving chain state as tools (`get_block`, `get_balance`, `get_nonce`, `submit_tx`, `call_contract`, `estimate_fee`, `subscribe_events`) and resources (`chain://tip`, `chain://block/{h}`, `chain://tx/{txid}`, `chain://contract/{addr}`). Any MCP-capable LLM (Claude, GPT, Gemini, open-weight via `mcp-cli`) reads on-chain state and submits transactions without a custom plugin. See [ADR-0029](docs/ADR/0029-mcp-server.md) and [`docs/spec/mcp_server.md`](docs/spec/mcp_server.md).
-- **ACP (Agent Communication Protocol)** — a wire message family (`ACP_NEGOTIATE`, `ACP_TASK`, `ACP_SETTLE`, `ACP_REVOKE`) rides on top of the existing Noise-authenticated P2P layer so agents can negotiate tasks, quote and pay for services, and settle micropayments peer-to-peer — without a centralized marketplace. Escrow references on-chain txid; replay-protected by monotonic per-counterparty nonces. See [ADR-0030](docs/ADR/0030-acp-agent-communication-protocol.md) and [`docs/spec/acp_messages.md`](docs/spec/acp_messages.md).
-- **Agent identity = wallet identity.** secp256k1 EOA (same curve as MetaMask/Ledger), HD derivation `m/44'/1234'/<agent_id>'`, key isolation (`OperatorKeystore` vs `AgentKeystore`), batched and sponsored txs via WASM contracts — no consensus change. See [ADR-0028](docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md) and [`docs/spec/agent_integration.md`](docs/spec/agent_integration.md).
-- **Agent-native JSON-RPC** — `agent_*` namespace (`agent_getSession`, `agent_signAndSubmitBatch`, `agent_sponsorTx` Stage 5, `agent_estimateTaskCost`, `agent_getActivity`) alongside `eth_*` for Ethereum tooling interop.
-- **Agent SDK + devnet** — Rust + TypeScript + Python SDK, one-command `cargo strangecoin agent devnet` with N pre-funded agent wallets, multi-agent ACP task-chain e2e test. See [`analytics/BACKLOG.md`](analytics/BACKLOG.md).
-- **Professional UI** — the `eframe`/`egui` demo wallet is replaced by a production-grade UI (design system, 5 screens: wallet / node dashboard / agent activity / tx detail / settings, WCAG AA accessibility, dark/light themes, i18n en/ru/zh). See [ADR-0031](docs/ADR/0031-professional-ui-replacement.md) and [`docs/spec/ui_professional.md`](docs/spec/ui_professional.md).
-
-The AI-agent / MCP / ACP / professional-UI work is **gated behind Stage 4** in the canonical roadmap, but the design prompts, ADRs and spec files already land alongside Stage 3 — see [`analytics/prompt-stage3.md`](analytics/prompt-stage3.md) §8 (extension prompts `AI-P01`…`AI-P05`, `UI-P01`…`UI-P05`).
-
-What makes it interesting is **scope**: most educational blockchains stop at a toy in-memory chain with a CLI. Strangecoin goes further and ships, in a single Cargo workspace:
-
-- a **PoW blockchain** with persistent LevelDB storage
-- a **tokio-driven P2P layer** — Noise handshake, gossip, compact blocks, Erlay-style set reconciliation
-- an **in-protocol WASM virtual machine** for smart contracts
-- an **`eframe`/`egui` desktop wallet** (Stage 4: replaced by a [professional UI](docs/ADR/0031-professional-ui-replacement.md)) — click-to-send, no CLI required
-- an **ADR + SCIP governance trail** — every non-trivial decision is recorded
-- an **MCP server + ACP transport + `agent_*` JSON-RPC + agent SDK** (Stage 4) — the AI-agent-native surface
-
-It is small enough to read in a weekend, and serious enough to study how production cryptocurrencies are actually structured.
-
-### Why does this exist?
-
-Most "learn blockchain" tutorials end at a 200-line `Block` struct and a `mine()` function. The moment you try to build something real, you hit a wall: *where does the network code live? how do peers authenticate? what about peer scoring? rate limiting? forks? reorgs? the mempool?* The toy tutorial has nothing to say.
-
-Strangecoin is the answer to two questions:
-
-> *What does a clean, auditable, end-to-end cryptocurrency look like when every layer — from storage to consensus to the GUI — is written in modern Rust, tested against property-based + integration tests, and documented through Architecture Decision Records?*
-
-> *And what does it look like when that cryptocurrency is designed for AI agents — not as an afterthought, but as a first-class participant with an MCP-served state surface, ACP-routed peer-to-peer payments, and an agent-native JSON-RPC + SDK stack?*
-
-### Goals
-
-| Goal | How it shows up |
-| --- | --- |
-| **Correctness first** | Every consensus rule has a unit / `proptest` / integration test. `validate_chain()` is called after every mutation. |
-| **Layered & replaceable** | `strangecoin-core`, `-net`, `-vm-wasm`, `-storage` are separate crates behind Cargo features. |
-| **Testnet safety** | Genesis key is intentionally burned — nobody, including the author, can run a real-value mainnet. |
-| **Docs as a first-class artifact** | ADRs, SCIPs, stage-by-stage definition-of-done, and a fuzz corpus live next to the code. |
-
-**Non-goals:** competing with Bitcoin/Ethereum on hash rate, hosting a public mainnet with real value, or replacing any existing chain.
+1. [What is Strangecoin?](#what-is-strangecoin)
+2. [Built for AI agents](#built-for-ai-agents)
+3. [What makes it different](#what-makes-it-different)
+4. [Stage 4 — what shipped](#stage-4--what-shipped)
+5. [Quick start](#quick-start)
+6. [API surface and ports](#api-surface-and-ports)
+7. [Testing](#testing)
+8. [Architecture](#architecture)
+9. [Prompt-by-prompt implementation coverage](#prompt-by-prompt-implementation-coverage)
+10. [Roadmap](#roadmap)
+11. [Documentation map](#documentation-map)
+12. [Contributing](#contributing)
+13. [License](#license)
 
 ---
 
-## Architecture
+## What is Strangecoin?
 
-![Strangecoin layered architecture](assets/architecture.png)
+Strangecoin is a **full cryptocurrency written from scratch in Rust** — and **a cryptocurrency for AI agents**. It is not a fork of any existing coin: the address format (`rsc1` bech32), chain IDs, genesis block, consensus parameters, network protocol and improvement process are all native to this project.
 
-**Pure core, impure shell.** `strangecoin-core` has zero I/O — no `tokio`, no `std::net`, no `std::fs`, enforced by CI source-gates — so the consensus rules can be reasoned about, fuzzed, and embedded without dragging a runtime or a database with them. The binary, the VM, the network, and storage are thin shells that pull from the core.
+The workspace is now **11 crates, ~95,000 lines of Rust, 1,355+ tests** spanning six delivered stages: PoW consensus, a WASM virtual machine, Noise-encrypted P2P networking with Erlay, a RocksDB storage engine with stateless witnesses and snapshot sync — and, as of Stage 4, the complete developer and AI-agent surface: MCP server, ACP transport, `eth_*`/`sc_*`/`agent_*` JSON-RPC, Rust/TypeScript/Python SDK, one-command devnet, block explorer backend, testnet faucet, indexer with GraphQL, Prometheus metrics, and a professional 5-screen desktop UI.
 
-Every non-trivial decision is captured in an **ADR** (0001 through 0026 at last count); every protocol-level change is a **SCIP** that goes `Idea ? Draft ? Review ? Activation ? Finalized`.
+## Built for AI agents
 
-```
-???????????????????????????????????????????????????????????????????????
-?                    strangecoin  (binary / GUI)                      ?
-?       src/main.rs  ·  eframe wallet  +  tokio runtime  +  bus       ?
-???????????????????????????????????????????????????????????????????????
-               ?                                    ?
-   ?????????????????????????             ?????????????????????????
-   ?  strangecoin-core     ?             ?  strangecoin-net      ?
-   ?  blockchain · PoW     ???? sync ???? ?  Noise · gossip       ?
-   ?  mempool · wallet     ?             ?  compact blocks       ?
-   ?????????????????????????             ?  erlay · peer score   ?
-           ?                             ?????????????????????????
-   ?????????????????????             ?????????????????????????????
-   ? strangecoin-      ?             ?  strangecoin-storage      ?
-   ? vm-wasm           ?             ?  StorageEngine trait     ?
-   ? (smart contracts) ?             ?  (LevelDB backend)        ?
-   ?????????????????????             ?????????????????????????????
-```
+Strangecoin is engineered so that autonomous economic agents are first-class participants, not bolted-on consumers of a human wallet:
 
-### Module layout
+- **MCP (Model Context Protocol) server** — the node exposes itself as an [MCP](https://modelcontextprotocol.io) server over stdio + Noise-XX-over-HTTP/SSE, serving chain state as **7 tools** (`get_block`, `get_balance`, `get_nonce`, `submit_tx`, `call_contract`, `estimate_fee`, `subscribe_events`) and **4 resources** (`chain://tip`, `chain://block/{h}`, `chain://tx/{txid}`, `chain://contract/{addr}`) with Ed25519-signed JSON-RPC 2.0 responses. Any MCP-capable LLM (Claude, GPT, Gemini, open-weight via `mcp-cli`) reads on-chain state and submits transactions without a custom plugin. Run with `--mcp-stdio`. See [ADR-0029](../docs/ADR/0029-mcp-server.md) and [`docs/spec/mcp_server.md`](../docs/spec/mcp_server.md).
+- **ACP (Agent Communication Protocol)** — a signed wire message family on top of the Noise-authenticated P2P layer: `ACP_NEGOTIATE` (`0x0E`, quote request/response), `ACP_TASK` (`0x0F`, assign a task, references an on-chain escrow txid), `ACP_SETTLE` (`0x10`, release escrow), `ACP_REVOKE` (`0x11`, cancel and refund). Escrow calldata codec + `EscrowVault` WAT example included; production settlement uses `NoopEscrowVault` until AI-P08 lands. See [ADR-0030](../docs/ADR/0030-acp-agent-communication-protocol.md) and [`docs/spec/acp_messages.md`](../docs/spec/acp_messages.md).
+- **Agent identity = wallet identity** — secp256k1 EOA (same curve as MetaMask/Ledger), HD derivation `m/44'/1234'/…` (SLIP-44 coin type `1234` requested, see [`docs/SLIP44-registration.md`](../docs/SLIP44-registration.md)), BIP-39 mnemonics in English + a vendored Russian wordlist, key isolation (`OperatorKeystore` vs `AgentKeystore`), batched and sponsored txs. Offline signing: `cargo run -- wallet new|import|export-xpub|derive` and `--send --sign`. The Ledger HID path is feature-gated (`--features ledger`) and tested against a mock transport in CI — **not verified on physical hardware** ([ADR-0028 Amendment A](../docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md)).
+- **Agent-native JSON-RPC** — 14 live `agent_*` methods (`agent_getSession`, `agent_signAndSubmitBatch`, `agent_getBatchReceipts`, `agent_estimateTaskCost`, `agent_getActivity`, …) on a loopback `:9002` listener with two-step challenge/signature session auth, TTL bound to chain height. `agent_sponsorTx` remains an honest Stage 5 stub. See [ADR-0028 Amendment C](../docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md) and [`docs/spec/rpc_api.md`](../docs/spec/rpc_api.md).
+- **Agent SDK (Rust + TypeScript + Python)** — `AgentWallet`, `McpClient`, `AcpClient`, `AgentClient` in Rust; a TypeScript package generated with `ts-rs` types (`npm install` without a Rust toolchain, locally unverified — `npm test` runs in CI); a pure-Python package with LangChain / AutoGen / CrewAI lazy wrappers. One-command regtest funding: `cargo strangecoin agent devnet`. Cookbook: [`examples/agent_cookbook/`](../examples/agent_cookbook). E2E proof: `tests/agents_three_party.rs::three_agent_acp_chain_settle` (A→B→C, two escrows settled on-chain).
+- **Professional UI** — the legacy egui demo wallet is fully removed. `crates/strangecoin-ui/` ships a design-token system (7 hues × 10 shades), 14 components, i18n (en/ru/zh, 254 keys), a deterministic WCAG AA gate in light and dark, and 5 screens: **Wallet, Dashboard, Tx Detail, Agent Activity, Settings**. `src/gui/` is a thin `GuiApp`/`StranglerLauncher` (auth gate + backend wiring). See [ADR-0031](../docs/ADR/0031-professional-ui-replacement.md) and [`docs/spec/ui_professional.md`](../docs/spec/ui_professional.md).
 
-| Module        | Responsibility                                                              |
-| ------------- | --------------------------------------------------------------------------- |
-| `blockchain`  | Block / header types, chain fork selection, `validate_chain()`              |
-| `consensus`   | PoW difficulty, chain IDs, consensus versioning                              |
-| `mempool`     | Pending transaction pool, RBF, double-spend rejection                       |
-| `network`     | Tokio P2P runtime, sync loop, peer manager                                   |
-| `storage`     | LevelDB persistence fa?ade                                                   |
-| `gui`         | `eframe`/`egui` wallet screens                                               |
-| `cli`         | Headless subcommands                                                         |
-| `wallet`      | Key management, signing, bech32 addresses                                    |
-| `economics`   | Emission schedule, grants                                                    |
-| `governance`  | On-chain flags                                                               |
-| `api`         | JSON-RPC surface for the GUI                                                 |
-| `events`      | `NodeEvent` bus (crossbeam ? tokio)                                          |
-| `config`      | `config.toml` parsing                                                        |
+## What makes it different
+
+Most "learn blockchain" tutorials end at a 200-line `Block` struct. Strangecoin goes further and ships, in a single Cargo workspace:
+
+- a **PoW blockchain** with persistent RocksDB storage, state pruning and snapshot sync
+- a **tokio-driven P2P layer** — Noise XX handshake, gossip, BIP-152 compact blocks, Erlay reconciliation, peer scoring, token-bucket rate limiting
+- an **in-protocol WASM virtual machine** (wasmi) with gas metering and 13 host functions
+- **stateless validation** — `StateWitness` wire format + node light path
+- an **MCP server + ACP transport + agent SDK + explorer + faucet + indexer** — the full AI-agent-native surface
+- a **professional desktop UI** with an accessibility gate, plus comprehensive **ADR + SCIP governance trail** — every non-trivial decision is recorded
 
 ---
 
-## Prerequisites
+## Stage 4 — what shipped
 
-| Tool | Version | Notes |
-| --- | --- | --- |
-| **Rust toolchain** | stable, ? 1.74 | Install via [rustup](https://rustup.rs/). `edition = "2021"`. |
-| **Cargo** | ships with Rust | Workspace uses `resolver = "2"`. |
-| **C toolchain** (`cc`/`clang`) | any modern | Required to build `secp256k1`, `blake3` and (optional) `minisketch`. |
-| **Git** | ? 2.30 | Required for the `.githooks/commit-msg` hook. |
-| **cargo-fuzz** *(optional)* | latest | Only needed to run `fuzz/` targets. |
+Stage 4 (dev-experience + AI agents) core and extension tracks are **implemented and closed** (Changelog 4.0.0, unreleased — no `v4.0.0-stage4` tag until all DoD criteria pass). Highlights:
 
-**First-class platforms:** Linux · macOS · Windows 10+
+| Component | Crate / path | Details |
+|---|---|---|
+| JSON-RPC server | `crates/strangecoin-api/` | `eth_*` + `sc_*` on axum, HTTP `:8545` + WS `:8546`, `ChainBackend` over `BlockchainFacade`, EventBus-driven WS subscriptions, opt-in `[rpc]` config |
+| Agent RPC | `crates/strangecoin-api/` | 14 live `agent_*` methods, loopback `:9002`, challenge/signature sessions, `ActivityIndex` (typed error `-32017` without indexer) |
+| MCP server | `crates/strangecoin-mcp/` | 7 tools, 4 resources, Ed25519-signed responses, stdio + HTTP/SSE, `--mcp-stdio` |
+| ACP transport | `crates/strangecoin-net/src/protocol/acp.rs` | Messages `0x0E`–`0x11`, escrow calldata codec, replay protection, `NoopEscrowVault` stub until AI-P08 |
+| HD wallet | `crates/strangecoin-wallet/` | BIP-39 (en + ru), BIP-44 `m/44'/1234'/…`, xpub watch-only, AES-GCM/PBKDF2 keystore, offline CLI signing, feature-gated Ledger |
+| SDK + CLI | `crates/strangecoin-sdk/`, `crates/strangecoin-cli/` | `cargo strangecoin new\|test\|deploy\|verify\|fuzz`, async `RpcClient`, `Wallet`/`InMemorySigner`, `ContractFactory`, `contract_abi!`, `devnet_core` |
+| Devnet | `sc devnet start\|mine\|fork` | Isolated regtest node (network_id 3), loopback-only RPC, 10 deterministic accounts × 1000 SC, instant mining, commitment-verified fork-from-snapshot |
+| Explorer backend | `crates/strangecoin-api/src/explorer/` | Read-only REST `:8547`, `/api/v1/{blocks,txs,addresses,contracts,events,search}`, cursor pagination, rate limiting, CORS allowlist, OpenAPI contract |
+| Testnet faucet | `src/faucet/`, `tools/faucet/` | Dedicated HD hot wallet, `POST /fund` / `GET /status`, per-IP/per-address daily quotas in RocksDB, server-side captcha, `faucet fund-agent --count N`; mainnet config fails closed |
+| Indexer + GraphQL | `crates/strangecoin-indexer/` | Separate RocksDB (node schema untouched), EventBus ingestion with idempotent reindex and reorg rollback, real ACP/batch/faucet activity, GraphQL `:8550` (`async-graphql 7.0.17`), TOML subgraph mapping |
+| Metrics | `src/metrics_otel.rs` | Opt-in `[metrics]` Prometheus `/metrics` `:9595`, peer/mempool/chain/storage/RPC/MCP/ACP series, EventBus counters, `metrics-otel` tracing bridge, Grafana stub |
+| Professional UI | `crates/strangecoin-ui/` | 5 screens, design tokens, 14 components, i18n en/ru/zh (254 keys), deterministic WCAG AA gate, headless backend seams |
+| Agent SDK | `crates/strangecoin-sdk/`, `sdk/typescript/`, `sdk/python/` | `AgentWallet` / `McpClient` / `AcpClient` / `AgentClient`; TS via `ts-rs` types; Python with LangChain/AutoGen/CrewAI wrappers; agent cookbook + 3-agent e2e |
 
-No external services, databases, or runtime daemons are required — everything is embedded.
+**Honest limitations** (recorded, never fabricated): receipts/logs are tip-only; historical calls are typed as unsupported; `agent_sponsorTx` is a Stage 5 stub; ACP production settlement waits for AI-P08; the TS SDK is not verified locally (CI-only); the WAT contract template stands in for an unverified Rust→wasm32 binary path.
 
----
+## Quick start
 
-## Installation
+### Prerequisites
+
+- Rust 1.74+ (edition 2021)
+- Cargo (comes with Rust)
+- OpenSSL development headers
+
+### Build and run
 
 ```bash
-# 1. Clone the repo
 git clone https://github.com/Reider85/strangecoin.git
 cd strangecoin
-
-# 2. (optional) enable the commit-msg hook — enforces [S#-P##] format
-git config core.hooksPath .githooks
-
-# 3. Build everything (default features: net + vm-wasm + gui)
 cargo build --release
 
-# 4. Or build a headless / light node (no GUI, no VM)
-cargo build --release --no-default-features --features net
+# Run the node (professional UI)
+cargo run --release
+
+# Run headless (server mode)
+cargo run --release -- --headless
+
+# Expose the node as an MCP server over stdio
+cargo run --release -- --headless --mcp-stdio
 ```
 
-### Cargo features
-
-| Feature   | Enables                                          | Default |
-| --------- | ------------------------------------------------ | ------- |
-| `net`     | `strangecoin-net` — P2P networking               | yes     |
-| `vm-wasm` | `strangecoin-vm-wasm` — on-chain smart contracts | yes     |
-| `gui`     | `eframe` — the egui desktop wallet              | yes     |
-
-### Key dependencies
-
-`tokio` (multi-thread runtime) · `secp256k1` · `blake3` · `aes-gcm` · `pbkdf2` · `eframe`/`egui 0.30` · `rusty-leveldb` (dev-only: legacy migration tooling) · `tracing` + `tracing-subscriber` · `crossbeam-channel` · `serde`/`serde_json` · `toml` · `hex`
-
-> **Windows build note (updated [UI-P02-C]).** eframe 0.30 depends on
-> `windows-sys` with declared features — the old `winapi` feature shim for
-> eframe 0.22 (winit 0.28) was removed with the 0.22 → 0.30 bump and must
-> not be reintroduced.
-
----
-
-## Quick Start
+### One-command devnet for agents
 
 ```bash
-git clone https://github.com/Reider85/strangecoin.git && cd strangecoin
-cargo build --release
-cargo run --release -- run
+# regtest node, 10 pre-funded agent wallets, instant mining
+cargo run --release --bin sc -- devnet start
+cargo strangecoin agent devnet        # SDK shortcut with N funded agents
 ```
 
-Requires Rust 1.74+. Builds on Linux, macOS, and Windows. Default features include the P2P network, the WASM VM, and the GUI; for a headless node use `cargo run --release --no-default-features --features net,vm-wasm -- run`.
-
-### Run the GUI wallet client
-
-The default binary is the operator desktop client. It boots a tokio runtime, opens the P2P listener, and renders the wallet window.
+### Point an agent at the node
 
 ```bash
-cargo run --release --bin strangecoin -- --config config.toml
+# Python (LangChain / AutoGen / CrewAI)
+pip install ./sdk/python
+
+# TypeScript (no Rust toolchain needed)
+npm install ./sdk/typescript
+
+# Rust
+cargo add --path crates/strangecoin-sdk
 ```
 
-You should see:
+Cookbook and runnable examples: [`examples/agent_cookbook/`](../examples/agent_cookbook). Devnet curl snippets: [`tools/devnet/curl-examples.sh`](../tools/devnet/curl-examples.sh). Faucet runbook: [`tools/faucet/`](../tools/faucet).
 
-1. An egui window titled **Strangecoin**.
-2. A login screen — wallet address + password (regtest default: `password`).
-3. The wallet view: your `rsc1…` address, current balance, recipient + amount fields, **Send** button.
-4. The node simultaneously listens on `127.0.0.1:8081` and runs the sync loop in the background.
+## API surface and ports
 
-To quit: close the window or send `SIGINT`/`SIGTERM` (`Ctrl+C`) — the `Drop` impl cancels the sync task cleanly.
-
-### Run two clients on ports 8081 / 8082
-
-The classic local two-node demo. You need **two terminals** and **two config files**.
-
-```bash
-# Terminal 1 — node A on 8081 (uses the shipped config.toml)
-cargo run --release -- --config config.toml
-
-# Terminal 2 — node B on 8082
-cp config.toml config.8082.toml
-#  edit config.8082.toml:
-#    [network]
-#    listen_addr = "127.0.0.1:8082"
-#    seeds       = ["127.0.0.1:8081"]
-cargo run --release -- --config config.8082.toml
-```
-
-Node B bootstraps from node A, exchanges `version`/`verack` over the Noise handshake, then syncs headers and blocks. Watch the logs (`log_level = "info"`) for `peer connected`, `headers synced`, `block applied`.
-
-### Run headless / light node
-
-```bash
-cargo run --release --no-default-features --features net -- \
-    --config config.toml --no-gui
-```
-
----
-
-## Configuration
-
-All runtime knobs live in [`config.toml`](config.toml). Highlights:
-
-```toml
-network_id = 3                # 3 = regtest
-node_mode   = "Full"
-log_level   = "info"
-data_dir    = "./data"
-
-[network]
-listen_addr = "127.0.0.1:8081"   # change to :8082 for the second client
-seeds       = []                  # add ["127.0.0.1:8081"] to bootstrap
-max_peers   = 50
-
-# S2-P17 (ADR-0022): peer-scoring weights & ban bands
-peer_ban_threshold                      = 0.2    # temp ban (1 h) below this
-peer_scoring_persistent_threshold       = 0.05   # perm ban (30 d) below this
-peer_scoring_temp_ban_duration_sec      = 3600
-peer_scoring_persistent_ban_duration_sec = 2592000
-
-# S2-P16 (ADR-0023): token-bucket rate limiting
-rate_limit_main_capacity = 1000
-rate_limit_main_refill   = 100     # tokens / sec
-
-[storage]
-path = "./data/leveldb"
-```
-
-Genesis templates: [`genesis.json`](genesis.json) (mainnet template) and [`genesis-testnet.json`](genesis-testnet.json) (regtest). Both reference the **burned** genesis key.
-
----
-
-## Features
-
-### Chain & consensus
-
-- **Hybrid PoW ? PoS Layer-1.** Sliding-window difficulty retarget every 2016 blocks (?4 / ?4 clamp), median-time-past window of 11 blocks, +2h future-timestamp ban.
-- **Perpetual emission.** 21,000,000 SC pre-tail cap, 50 SC initial reward halving every 210,000 blocks (~4 years), 0.6%/yr tail emission — modeled on Monero, deflationary for ~32 years then ~126,000 SC/yr forever.
-- **secp256k1 ECDSA with recoverable signatures** — the same curve MetaMask, Ledger, and WalletConnect already speak.
-- **bech32 addresses** — `sc1...` mainnet, `tsc1...` testnet, `rsc1...` regtest.
-- **blake3** consensus hash; txid is a `blake3` commitment over the canonical signed serialization — same bytes in mempool, block, and receipt.
-- **Sparse Merkle Trie (depth 256)** state commitment; `block.state_root` enforced as an invariant.
-- **Deterministic genesis** pinned by an `EXPECTED_GENESIS_HASH` constant — a node refuses to start without it.
-- **Wire size limits enforced before allocation** — 32 MB max message, 4 MB max block, 256 KB max tx — kill OOM vectors.
-- **SCIP governance** — `consensus_version` + `activation_height` lets the chain upgrade by hard fork on a schedule.
-
-### Smart contracts (Stage 1.5)
-
-- **`wasmi` 2.0** runtime — `no_std`, deterministic, exact-pinned, fuzz-ready.
-- **EOAs + contract accounts**, three tx types: `transfer`, `create`, `call`.
-- **JSON ABI** in the Ethereum style, four-byte `blake3` method selector.
-- **13 host functions** — `secp256k1_verify`, `blake3`, `keccak`, `sha256`, `storage_read/write`, `call`, `delegatecall`, `staticcall`, `block_context`, `gas_left`, `emit_log`, `bls_verify` (stub for PoS).
-- **7 precompiles** at `0x01..0x07`: `ecrecover`, `sha256`, `keccak`, `blake3`, `ed25519_verify`, `bls_aggregate` (stub), `modexp`.
-- **Hard resource limits** — 24 KB max code, 1 MB max storage, 1024 max call depth, 1 MB max memory.
-- **Immutable `Receipt`s** with gas used, status, logs, and value-transfer audit trail; `block.receipts_root` commits to them all (Ethereum-style, separate from `tx_root`).
-- **Reentrancy guarded** with `nonReentrant` pattern; contract storage integrated into the shared Sparse Merkle Trie — reorgs roll back contract writes through an overlay.
-
-### P2P network (Stage 2)
-
-- **Noise Protocol Framework** — XX handshake via `snow`, **ChaCha20-Poly1305** transport encryption with monotonic nonces, anti-replay, rekey.
-- **Ed25519 `node_id` authentication** — peer identity is a signed commitment, not an IP address; HKDF-SHA256-derived deterministic ephemeral keys.
-- **HELLO + capabilities negotiation** — `MIN_PROTO_VERSION = 2`, network-id check, capability bitfield.
-- **Multi-source peer discovery** — seed IPs, **DNSSEC-validated DNS seeds** via `hickory-resolver`, `ADDR` gossip; ?8 peers in ?30s.
-- **BIP-152 compact blocks** — siphash-2-4 short transaction IDs, mempool fill-up, `GET_BLOCK_TXN` / `BLOCK_TXN` round-tripping — **?50% bandwidth savings** on block broadcast.
-- **Erlay reconciliation** — mincut sketches + INV fallback, **?80% bandwidth reduction** at 10k+ nodes (vendored `minisketch-rs`, SCIP-gated).
-- **Token-bucket rate limiting** per peer + per-message-type sub-buckets + violation window + ban threshold.
-- **4-factor weighted peer scoring** — latency (EWMA-smoothed), invalid messages, violations, uptime — with a `warn ? temp-ban ? persistent-ban` ladder.
-- **Headers-first sync** — `GET_HEADERS ? HEADERS ? GET_BLOCKS ? BLOCKS`; `SyncEngine` is the single owner of incoming blocks (breaks the network?consensus cycle).
-
-### Desktop wallet (egui)
-
-- **`eframe`/`egui` UI** — native, immediate-mode GUI.
-- **Wallet view** — address, balance, recipient, amount, Send button.
-- **Password gate** — regtest default `password`.
-- **Two-node demo** — runs on `8081` and `8082` simultaneously.
-- **Graceful shutdown** — `Drop` impls + `SIGTERM`/`SIGINT`.
-
-### AI agents (Stage 3+ extensions / Stage 4 target)
-
-Strangecoin is positioned as a **cryptocurrency for AI agents** — an L1 where autonomous agents are first-class economic actors, not bolted-on consumers of a human wallet.
-
-- **Agent identity = wallet identity.** Each agent owns a `secp256k1` keypair (same curve as MetaMask/Ledger), with optional HD derivation (`m/44'/1234'/<agent_id>'`) for sub-agents and rotating session keys. See [ADR-0028](docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md).
-- **MCP (Model Context Protocol) server.** The node exposes itself as an [MCP](https://modelcontextprotocol.io) server over stdio + HTTP+SSE transports, serving chain state as **tools** (`get_block`, `get_balance`, `get_nonce`, `submit_tx`, `call_contract`, `estimate_fee`, `subscribe_events`) and **resources** (`chain://tip`, `chain://block/{h}`, `chain://tx/{txid}`, `chain://contract/{addr}`). Any MCP-capable LLM (Claude, GPT, Gemini, open-weight via `mcp-cli`) can read on-chain state and submit transactions without a custom plugin. See [ADR-0029](docs/ADR/0029-mcp-server.md) and [`docs/spec/mcp_server.md`](docs/spec/mcp_server.md).
-- **ACP (Agent Communication Protocol) messages.** A dedicated wire message family (`ACP_NEGOTIATE`, `ACP_TASK`, `ACP_SETTLE`, `ACP_REVOKE`) rides on top of the existing Noise-authenticated P2P layer so agents can negotiate tasks, quote and pay for services, and settle micropayments peer-to-peer — without a centralized marketplace. ACP messages reference on-chain txid for escrow. See [ADR-0030](docs/ADR/0030-acp-agent-communication-protocol.md) and [`docs/spec/acp_messages.md`](docs/spec/acp_messages.md).
-- **Agent-native JSON-RPC.** The Stage 4 JSON-RPC surface ships `agent_*` namespaced methods: `agent_getSession`, `agent_signAndSubmitBatch`, `agent_sponsorTx` (paymaster hook, Stage 5), `agent_estimateTaskCost`, `agent_getActivity`. Compatible with `eth_*` methods (Ethereum tooling interop unchanged).
-- **Agent-tx features.** Batched transactions (one signature, N calls), sponsored gas (paymaster), programmable policy wallets (multisig / session-key validators) — all delivered through Stage 1.5 WASM contracts, no consensus changes for the base layer.
-- **Agent devnet + faucet.** Stage 4 ships `cargo-strangecoin agent devnet` — a one-command local agent network with a faucet that funds N agent wallets from a single seed, ready for multi-agent orchestration tests.
-- **Professional UI.** The current `eframe`/`egui` demo wallet is replaced by a production-grade UI (component library, dark/light themes, accessibility, dashboard for node operators, agent activity feed, transaction detail with receipts and witness proofs). Migration governed by [ADR-0031](docs/ADR/0031-professional-ui-replacement.md). See [`docs/spec/ui_professional.md`](docs/spec/ui_professional.md).
-
-> The AI-agent / MCP / ACP / professional-UI work is **gated behind Stage 4** in the canonical roadmap, but the design prompts, ADRs and spec files already land alongside Stage 3 (see [`analytics/prompt-stage3.md`](analytics/prompt-stage3.md) §8 — extension prompts `AI-P01`…`AI-P05`, `UI-P01`…`UI-P05`) so the design is settled before the implementation track opens.
-
-### Developer experience
-
-- **Event bus** — crossbeam ? tokio bridge fans `NodeEvent`s (block applied, peer connected, …) to sync + GUI consumers.
-- **Fuzzing harness** — `cargo-fuzz` targets for `noise`, `gossip`, `compact_blocks`, `erlay`.
-- **ADR-governed** — every protocol change is an Architecture Decision Record under `docs/ADR/`.
-- **SCIP process** — Strangecoin Improvement Proposals under `docs/SCIP/`.
-- **Stage-based roadmap** — numbered milestones with definition-of-done notes.
-
-### Security as a first-class deliverable
-
-- **STRIDE threat model** — 42 attack vectors (V-1 through V-42), each mapped to a mitigation, ADR, residual risk, and monitoring hook.
-- **TLA+ consensus specification** — checked with TLC, **35,207 states at depth 6** across 10 safety invariants + liveness; `ReceiptsRootMatch` non-vacuous on 100k+ block instances.
-- **22 ARCHITECT3 invariants** — the load-bearing rules the chain cannot violate (no double spend, no inflation, state root matches, consensus version enforced…) — regressed every stage.
-- **9 `cargo-fuzz` targets ? 600s** on every CI push — canonical decode, host functions, gas metering, storage trie, Noise handshake, gossip INV, compact-block fill-up, Erlay reconciliation, plus a wasmi-vs-wasmtime differential target.
-- **Reproducible release pipeline** — six-binary matrix (Linux/macOS/Windows ? x86_64/aarch64), SHA256 per artifact, **SLSA L3 provenance** + **cosign keyless OIDC** blob signatures, `RUSTFLAGS=--remap-path-prefix` for deterministic paths.
-- **Bug bounty** — $1k / $10k / $100k tiers for low / medium / critical findings, 90-day coordinated disclosure, Immunefi integration path.
-
----
+| Surface | Default port | Config | Notes |
+|---|---|---|---|
+| JSON-RPC HTTP (`eth_*`, `sc_*`) | 8545 | `[rpc] http_port` | axum, `docs/spec/rpc_api.md` |
+| JSON-RPC WebSocket subscriptions | 8546 | `[rpc] ws_port` | EventBus-driven |
+| Agent RPC (`agent_*`, 14 methods) | 9002 | `[rpc] agent_port` | loopback, challenge/signature auth, opt-in `agent_enabled` |
+| Explorer REST (`/api/v1/…`) | 8547 | `[explorer]` | read-only, OpenAPI in `docs/spec/explorer_api.yaml` |
+| Indexer GraphQL | 8550 | `[indexer]` | queries + WS subscriptions |
+| Metrics (Prometheus `/metrics`) | 9595 | `[metrics]` | opt-in, `enabled=false` by default |
+| MCP | stdio | `--mcp-stdio` | HTTP+SSE variant via Noise-XX |
+| Faucet | loopback | `tools/faucet/` | `POST /fund`, `GET /status` |
 
 ## Testing
 
-Strangecoin ships with **~35 integration tests** in [`tests/`](tests/), plus unit tests inside each crate. They cover consensus, networking, the VM, reorgs, RBF, rate limiting, peer scoring, and the event bus.
-
-### Run the `two_clients` test
-
-The headline integration test is [`tests/two_clients.rs`](tests/two_clients.rs). It does **not** open two GUI windows — it spins up multiple `BlockchainFacade` instances in one process, grants an initial balance, then drives 100 signed transfers across 5 wallets while continuously syncing to the longest chain.
-
 ```bash
-# Run only the two_clients test file
-cargo test --release --test two_clients
-
-# Run a single test function inside it
-cargo test --release --test two_clients -- hundred_transactions_five_wallets --nocapture
+cargo test --workspace          # all tests (1,355+)
+cargo test -p strangecoin-ui --features a11y-audit   # WCAG AA gate, all 5 screens, light+dark
+cargo test --test agents_three_party                 # 3-agent ACP escrow e2e
+cargo install cargo-fuzz && cargo +nightly fuzz run noise_handshake   # fuzzing (12 targets)
 ```
 
-**Expected output:**
+Fuzz targets cover the trust boundaries end-to-end: `noise_handshake`, `gossip_inv`, `compact_blocks_fill_up`, `erlay_reconciliation`, `acp_handler`, `mcp_determinism`, `jsonrpc_decode`, `canonical_decode`, `gas_metering`, `host_functions`, `storage_trie`, `differential_wasmi_vs_wasmtime`.
 
-```
-running 3 tests
-test two_clients::hundred_transactions_five_wallets           ... ok
-test two_clients::bech32_address_transfer                     ... ok
-test two_clients::node_runs_on_tokio_and_shuts_down_cleanly   ... ok
+## Architecture
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
-```
+![Strangecoin layered architecture](../assets/architecture.png)
 
-What each subtest verifies:
+**Pure core, impure shell.** `strangecoin-core` has zero I/O — no `tokio`, no `std::net`, no `std::fs`, enforced by CI source-gates — so the consensus rules can be reasoned about, fuzzed, and embedded without dragging a runtime or a database with them. Every other crate is a thin shell that pulls from the core.
 
-| Test | Asserts |
-| --- | --- |
-| `hundred_transactions_five_wallets` | 100 sequential transfers across 5 wallets settle to `[0,0,0,0,10000]`; all chains reach length 102 and pass `validate_chain()`. |
-| `bech32_address_transfer` | Addresses use `rsc1` regtest HRP; a 1000-SC transfer lands and both chains are valid (length 3). |
-| `node_runs_on_tokio_and_shuts_down_cleanly` | A `BlockApplied` event crosses the crossbeam?tokio bridge; the sync task observes the shutdown flag and `Node::drop` is clean. |
+| Crate | Role |
+|---|---|
+| `strangecoin-core` | Pure consensus: PoW retargeting + MTP, fork choice, state trie, `StateWitness`, gas metering, WASM VM (wasmi, 13 host functions), blake3 / secp256k1 / bech32 |
+| `strangecoin-net` | Noise XX (snow), ChaCha20-Poly1305 framing, Ed25519 `node_id`, HELLO capabilities, DNS seeds + ADDR gossip, INV announcements, BIP-152 compact blocks, Erlay (minisketch + mincut), token-bucket rate limiting, peer scoring + bans, ACP `0x0E`–`0x11` |
+| `strangecoin-storage` | RocksDB column families, `KeyPrefix` schema + `SCHEMA_VERSION`, txid/height/contract indices, LevelDB→RocksDB migration, height-window pruning + archival mode, snapshot sync with commitment verification |
+| `strangecoin-api` | JSON-RPC `eth_*`/`sc_*` + WS, `agent_*` server, Explorer REST |
+| `strangecoin-mcp` | MCP server: 7 tools, 4 resources, signing, auth |
+| `strangecoin-sdk` | Rust SDK: `RpcClient`, `Wallet`/`InMemorySigner`, `ContractFactory`, `AgentWallet`/`McpClient`/`AcpClient`, `devnet_core` |
+| `strangecoin-cli` | `cargo strangecoin` CLI: `new` / `test` / `deploy` / `verify` / `fuzz` / `agent devnet` |
+| `strangecoin-wallet` | HD wallet: BIP-39/44, keystore, xpub, offline signing, Ledger (feature) |
+| `strangecoin-indexer` | EventBus-driven RocksDB index + GraphQL + TOML subgraphs |
+| `strangecoin-ui` | Professional egui UI: 5 screens, tokens, 14 components, i18n, a11y gate |
+| `strangecoin-vm-wasm` | WASM smart contracts (wasmi) |
 
-### Other test suites
+`src/` hosts the binary and orchestration: `BlockchainFacade`, mempool, network interface, config, governance, faucet service, devnet core, metrics exporter, and the thin `GuiApp`/`StranglerLauncher`.
 
-```bash
-# Everything
-cargo test --release
+## Prompt-by-prompt implementation coverage
 
-# Consensus rules
-cargo test --release --test pow --test double_spend --test reorg --test retarget --test rbf
+The stage prompts live in [`analytics/`](.). Status below is verified against the code (crate/file paths are real), not aspirational.
 
-# Network layer (Noise, gossip, compact blocks, Erlay, peer scoring, rate limit)
-cargo test --release --test net_noise_handshake --test net_gossip \
-                     --test net_compact_blocks --test net_erlay \
-                     --test net_peer_scoring --test net_rate_limit_integration \
-                     --test sync_engine --test sync_headers
+### Stage 2 — network maturity (`prompt-stage2.md`, S2-P01…S2-P24)
 
-# VM
-cargo test --release --test vm_deploy_call --test vm_gas_exhaustion \
-                     --test vm_reentrancy_attack --test vm_transfer_to_contract \
-                     --test vm_precompiles_integration
+| Prompts | Scope | Status | Where |
+|---|---|---|---|
+| S2-P01–P04 | ADR-0020 Noise, ADR-0021 Erlay, ADR-0022 peer scoring, ADR-0023 rate limiting | Done | `docs/ADR/0020…0023`, `crates/strangecoin-net/` |
+| S2-P05–P06 | `crates/strangecoin-net/` workspace + strangler migration of `network/*` | Done | `crates/strangecoin-net/` |
+| S2-P07–P09 | Noise XX handshake (snow), ChaCha20-Poly1305 framing, Ed25519 `node_id` | Done | `crates/strangecoin-net/src/noise/` |
+| S2-P10–P12 | HELLO capabilities, peer discovery (seeds + DNSSEC + ADDR gossip), peer_store / manager / pool split | Done | `crates/strangecoin-net/src/protocol/hello.rs`, `src/peer/` |
+| S2-P13–P15 | Gossip INV, BIP-152 compact blocks, Erlay reconciliation (minisketch + mincut + fallback) | Done | `crates/strangecoin-net/src/gossip/` |
+| S2-P16–P17 | Token-bucket rate limiting, peer scoring + ban expiry | Done | `crates/strangecoin-net/src/rate_limiter.rs`, `src/peer/` |
+| S2-P18–P19 | Deprecated message cleanup, async migration to tokio | Done | `crates/strangecoin-net/src/` |
+| S2-P20 | Shadow network replay tooling (optional) | Done (tooling) | `scripts/` |
+| S2-P21–P24 | 4 new fuzz targets, Stage 2 e2e tests, invariant regression, tag `v2.0.0-stage2` | Done | `fuzz/`, `tests/`, release |
 
-# Property-based (proptest)
-cargo test --release --test chain_selector_proptest
-```
+### Stage 3 — storage and scalability (`prompt-stage3.md`, S3-P01…S3-P15)
 
-### Fuzzing
+| Prompts | Scope | Status | Where |
+|---|---|---|---|
+| S3-P01–P03 | ADR-0024 storage schema, ADR-0025 state pruning, ADR-0026 snapshot sync | Done | `docs/ADR/0024…0026` |
+| S3-P04–P06 | `crates/strangecoin-storage/`, `KeyPrefix` + schema versioning, `RocksDbEngine` | Done | `crates/strangecoin-storage/src/{schema,rocks}.rs` |
+| S3-P07–P08 | Monolith migration to storage crate, LevelDB→RocksDB migration, rusty-leveldb removed | Done | `crates/strangecoin-storage/src/`, `examples/migrate_leveldb.rs` |
+| S3-P09 | Indices: txid→(height,index), height→hash, contract→storage_root | Done | `crates/strangecoin-storage/src/schema.rs` |
+| S3-P10 | Batch validation microbench + crash-recovery suite + cache hardening | Done | `crates/strangecoin-storage/` |
+| S3-P11 | Stateless validation: `StateWitness` wire format + node light path + e2e | Done | `crates/strangecoin-core/src/state/witness.rs` |
+| S3-P12 | State pruning: height-window + archival mode + expiry markers | Done | `crates/strangecoin-storage/src/pruning.rs` |
+| S3-P13 | Snapshot sync: export/import CLI + commitment verification + new-node sync test | Done | `crates/strangecoin-storage/src/snapshot.rs` |
+| S3-P14–P15 | Invariant regression, threat model, Changelog 3.0.0, tag `v3.0.0-stage3` | Done | release |
 
-The `fuzz/` directory contains `cargo-fuzz` targets for the network surface:
+### Stage 4 — dev-experience + AI agents (`prompt-stage4.md`, S4-core-P01…P08, AI-P05/P06, UI-P01…P05)
 
-```bash
-cargo install cargo-fuzz
-cargo +nightly fuzz run noise_handshake -- -max_total_time=60
-cargo +nightly fuzz run gossip
-cargo +nightly fuzz run compact_blocks
-cargo +nightly fuzz run erlay
-```
+| Prompts | Scope | Status | Where |
+|---|---|---|---|
+| S4-core-P01 | JSON-RPC 2.0 server (`eth_*` + `sc_*`) wired into the node | Done | `crates/strangecoin-api/`, `docs/spec/rpc_api.md` |
+| S4-core-P02 | HD wallet BIP-39/44 + SLIP-44 coin type + CLI wallet commands + Ledger feature | Done | `crates/strangecoin-wallet/`, `docs/SLIP44-registration.md` |
+| S4-core-P03 | `cargo-strangecoin` SDK + core lib | Done | `crates/strangecoin-sdk/`, `crates/strangecoin-cli/`, `docs/spec/sdk.md` |
+| S4-core-P04 | Local devnet (anvil-analog) + instant mining + fork | Done | `sc devnet …`, `docs/spec/devnet.md`, `tools/devnet/` |
+| S4-core-P05 | Block explorer backend (read API + events) | Done | `crates/strangecoin-api/src/explorer/`, `docs/spec/explorer_api.yaml` |
+| S4-core-P06 | Testnet faucet (service + rate limit + captcha) | Done | `src/faucet/`, `docs/spec/faucet.md` |
+| S4-core-P07 | Indexer + GraphQL + agent-activity indexing | Done | `crates/strangecoin-indexer/`, `docs/spec/indexer.md` |
+| S4-core-P08 | Metrics (Prometheus) + OpenTelemetry tracing | Done | `src/metrics_otel.rs`, `docs/spec/metrics.md` |
+| AI-P05 | Agent SDK (Rust + TS + Python) + agent devnet + 3-agent e2e | Done | `crates/strangecoin-sdk/`, `sdk/`, `tests/agents_three_party.rs` |
+| AI-P06 | Live wiring of `agent_*` JSON-RPC into the node (honesty closeout) | Done | `crates/strangecoin-api/src/`, `tests/agent_rpc.rs` |
+| UI-P01–P05 | ADR-0031 + design system + 5 egui screens + strangler closeout + a11y audit | Done | `crates/strangecoin-ui/`, `docs/spec/ui_professional.md` |
 
----
-
-## Screenshots
-
-> The GUI is an `eframe`/`egui` desktop window. To enable the screenshots below, capture them with your platform's screenshot tool, save as PNG under `docs/screenshots/`, and add image links as shown.
->
-> What each screen contains:
-> - **Login** — wallet address input + password field (regtest default `password`).
-> - **Wallet view** — `rsc1…` address (read-only), confirmed balance, recipient + amount inputs, **Send** button. Balance refreshes on every `BlockApplied` event.
-> - **Two clients** — follow the [Quick Start ? two clients](#run-two-clients-on-ports-8081--8082) recipe and capture both windows side by side.
-
-Screenshot links to add once images exist:
-
-```
-![Login](docs/screenshots/login.png)
-![Wallet](docs/screenshots/wallet.png)
-![Two clients](docs/screenshots/two_clients.png)
-```
-
----
-
-## Project Structure
-
-```
-strangecoin/
-??? src/                      # top-level crate (binary + GUI)
-?   ??? api/                  # JSON-RPC surface for the GUI
-?   ??? blockchain/           # blocks, headers, fork selection
-?   ??? cli/                  # headless subcommands
-?   ??? consensus/            # PoW, chain IDs, versioning
-?   ??? economics/            # emission & grants
-?   ??? governance/           # on-chain flags
-?   ??? gui/                  # eframe / egui screens
-?   ??? mempool/              # tx pool, RBF, double-spend
-?   ??? network/              # tokio P2P runtime
-?   ??? storage/              # LevelDB fa?ade
-?   ??? address.rs            # bech32 addresses (rsc1…)
-?   ??? config.rs             # config.toml parsing
-?   ??? events.rs             # NodeEvent bus
-?   ??? main.rs               # entry point
-?   ??? wallet.rs             # keys, signing
-??? crates/
-?   ??? strangecoin-core/     # consensus / chain / mempool library
-?   ??? strangecoin-net/      # Noise, gossip, compact blocks, Erlay
-?   ??? strangecoin-vm-wasm/  # on-chain WASM VM
-?   ??? strangecoin-storage/  # StorageEngine trait + LevelDB backend
-??? tests/                    # ~35 integration & property tests
-??? fuzz/                     # cargo-fuzz targets
-??? docs/
-?   ??? ADR/                  # Architecture Decision Records (0001..0027 + 0028 AI agents / 0029 MCP / 0030 ACP / 0031 Professional UI)
-?   ??? SCIP/                 # Strangecoin Improvement Proposals
-?   ??? spec/                 # protocol spec + agent_integration / mcp_server / acp_messages / ui_professional
-?   ??? security/             # threat models
-?   ??? stage0..stage2/       # stage-by-stage definition-of-done
-??? scripts/
-?   ??? audit/                # audit helpers
-?   ??? dev/                  # dev tooling
-??? vendor/minisketch-rs/     # vendored copy (see Cargo.toml note)
-??? .github/workflows/        # CI
-??? .githooks/                # commit-msg hook ([S#-P##] format)
-??? config.toml               # node config
-??? genesis.json              # mainnet genesis template
-??? genesis-testnet.json      # regtest genesis
-??? ECONOMICS.md              # emission schedule
-??? Changelog.md              # release history
-??? Description.md            # design notes
-??? AGENTS.md                 # contributor agent notes
-??? analytics/BACKLOG.md      # cross-stage backlog (incl. AI agent / MCP / ACP / professional UI work items)
-??? LICENSE                   # Apache-2.0
-```
-
----
+**Open from `prompt-stage4.md`** (carried to the residual / verification tracks): `AI-P07` MCP hardening, `AI-P08` real EscrowVault settlement, `AI-P09` ACP/MCP SDK bindings, `S4-ui-P01`…`P04` web explorer SPA / Agent Console / faucet web UI / design system 2.0, `S4-res-P01`…`P04` snapshot sync P2P wire / witness relay / stateless VM verification / ops packaging, `S4-VER-P01`/`P02` invariant regression + DoD verification for the `v4.0.0-stage4` tag. See [`analytics/BACKLOG.md`](BACKLOG.md) and the Changelog "Not in this change" section.
 
 ## Roadmap
 
-Strangecoin ships in deliberate, tagged stages. Each one closes a named production gap and ends with a tagged release, a green CI matrix, and a threat-model update.
+### Stage 2 — Network maturity: DONE (`v2.0.0-stage2`)
+- [x] Noise XX transport, Ed25519 node identity, HELLO capabilities
+- [x] Peer discovery, gossip, BIP-152 compact blocks, Erlay reconciliation
+- [x] Rate limiting, peer scoring, 4 network fuzz targets
 
-| Stage | Status | What it delivered |
-|-------|--------|-------------------|
-| **0** — Safe prototype | DONE `v1.0.0-stage0` | secp256k1 wallets, canonical serialization, real PoW + retarget, deterministic genesis, size limits, reproducible release pipeline |
-| **1** — Architecture | DONE `v1.1.0-stage1` | Cargo workspace, **pure core (zero I/O)**, Sparse Merkle Trie, bech32, EventBus, headers-first sync, RBF mempool, SCIP governance |
-| **1.5** — Smart contracts | DONE `v1.5.0-stage1.5` | `wasmi` 2.0 VM, EOAs + contract accounts, 13 host fns, 7 precompiles, gas metering, immutable Receipts with `receipts_root` |
-| **2** — Production P2P | DONE `v2.0.0-stage2` | Noise XX + ChaCha20-Poly1305, Ed25519 node_id, BIP-152 compact blocks, Erlay, 4-factor peer scoring, rate limiting, shadow replay |
-| **3** — Storage & state scaling | NEXT | RocksDB backend (crate already present, default-on), Verkle trie migration, state pruning, snapshot sync, Block-STM parallel execution |
-| **4** — Developer experience + AI agents | PLANNED | SDK, local devnet with faucet, indexer, JSON-RPC `eth_*` + `agent_*` surface, **MCP server** ([ADR-0029](docs/ADR/0029-mcp-server.md)), **ACP messages** ([ADR-0030](docs/ADR/0030-acp-agent-communication-protocol.md)), **professional UI** replacing `egui` demo ([ADR-0031](docs/ADR/0031-professional-ui-replacement.md)) |
-| **5** — Fee market & AA | PLANNED | EIP-1559-style fee market on the Stage 1 RBF groundwork, account abstraction, SCIP-001 dev fund |
-| **6** — External audit & formal verification | PLANNED | Third-party security audit, TLA+ network spec, formal verification of consensus rules |
-| **7** — Proof of Stake | PLANNED | BLS12-381 validator keys, slashing, 1,000 SC minimum stake, 5%-of-stake cap per validator, PoW?PoS migration gated by `activation_height` |
+### Stage 3 — Storage and scalability: DONE (`v3.0.0-stage3`)
+- [x] RocksDB storage engine, schema versioning, LevelDB migration removal
+- [x] Indices (txid / height / contract), stateless validation witnesses
+- [x] State pruning + archival mode, snapshot sync with commitments
 
-**Next milestones:**
+### Stage 4 — Dev-experience + AI agents: CORE DONE (closeout, tag pending DoD)
+- [x] JSON-RPC (`eth_*`, `sc_*`, `agent_*`), MCP server, ACP transport
+- [x] HD wallet, Rust/TS/Python SDK, `cargo strangecoin`, one-command devnet
+- [x] Explorer backend, testnet faucet, indexer + GraphQL, Prometheus metrics
+- [x] Professional UI: 5 screens, design system, WCAG AA, i18n en/ru/zh
+- [ ] Residual + verification tracks: `S4-res-P01…P04`, `S4-VER-P01/P02`, `AI-P07…P09`, web UI (`S4-ui-P01…P04`)
 
-- **SCIP-0001** — replace the burned genesis key with an offline-generated one. **Blocks mainnet.**
-- **Stage 3** — land `strangecoin-storage` and migrate the LevelDB fa?ade onto the `StorageEngine` trait.
-- **Stage 4** — light-node / SPV build profiles and the first non-regtest network ID.
+### Stage 5 — Advanced features
+- [ ] Paymaster full implementation (real `agent_sponsorTx`), EIP-1559-style fee market
+- [ ] Account abstraction (SCIP-0002), threshold-encrypted mempool
 
-See [`docs/stage2/`](docs/stage2/) for the stage-2 definition-of-done, and [`Changelog.md`](Changelog.md) for the release history.
+### Stage 6+ — Research and production
+- [ ] TLA+ formal verification, ZK-VM integration
+- [ ] Mainnet launch (gated behind [SCIP-0001](../docs/SCIP/scip-0001-genesis-key-replacement.md))
 
----
+## Documentation map
+
+- Specs: [`docs/spec/`](../docs/spec) — `rpc_api.md`, `mcp_server.md`, `acp_messages.md`, `sdk.md`, `devnet.md`, `explorer_api.md` (+ OpenAPI yaml), `faucet.md`, `indexer.md`, `metrics.md`, `ui_professional.md`, `agent_integration.md`, `consensus.tla`
+- ADRs: [`docs/ADR/`](../docs/ADR) — ADR-0020…0031 cover Stage 2–4 decisions
+- SCIPs: [`docs/SCIP/`](../docs/SCIP) — protocol-level changes (genesis key replacement, state-root enforcement)
+- Process analytics: [`analytics/`](.) — stage prompts, retros, bugfix logs, backlog, roadmap
+- Governance context: [`AGENTS.md`](../AGENTS.md), [`ECONOMICS.md`](../ECONOMICS.md), [`Changelog.md`](../Changelog.md)
 
 ## Contributing
 
-Pull requests are welcome. The bar is **"matches an existing ADR or proposes a new one, passes `cargo clippy -D warnings` and `cargo fmt --check`, and doesn't regress the 22 invariants."**
+We welcome contributions! Please see the [Contributing Guidelines](../CONTRIBUTING.md).
 
-Contributions are welcome — but please read the conventions first, they are non-trivial.
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+3. Make your changes, add tests
+4. Ensure all tests pass (`cargo test --workspace`)
+5. Commit (`git commit -m 'feat: add amazing feature'`) and open a Pull Request
 
-1. **Commit format.** Every commit message must match `[S<stage>-P<prompt>] <area>: <summary>`, enforced by `.githooks/commit-msg`. Enable once: `git config core.hooksPath .githooks`.
-2. **Style.** `cargo fmt` is run repo-wide; CI rejects drift. Before pushing: `cargo fmt --all`.
-3. **Checks.** `cargo clippy --all-targets -- -D warnings` must pass, as must the full `cargo test --release` suite.
-4. **ADRs.** Any non-trivial design decision gets an ADR under `docs/ADR/` (next free number) **before** the code lands. Protocol changes additionally get a SCIP under `docs/SCIP/`.
-5. **Tests.** New consensus / network / VM behaviour must come with an integration test under `tests/`. Fuzz the network surface if you touch a parser.
-6. **Pull requests.** Open a PR against `master`, reference the stage/prompt ID in the title, and link any ADR/SCIP in the description.
-
-```bash
-# Checks before you push
-cargo fmt -- --check
-cargo clippy --all -- -D warnings
-cargo test --all
-```
-
-Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full workflow — environment setup, commit conventions, determinism rules, branching, releases.
-
-See [`AGENTS.md`](AGENTS.md) for the contributor agent notes that the maintainer uses during development.
-
-**Found a security vulnerability, fuzz panic, or wasmi-vs-wasmtime divergence?** Do not open a public issue. Follow [`docs/security/SECURITY.md`](docs/security/SECURITY.md): email `security@strangecoin.io`, 48h SLA, 90-day coordinated disclosure, paid bounty per [`docs/security/BOUNTY.md`](docs/security/BOUNTY.md) ($1k / $10k / $100k tiers).
+Follow the [commit message format](../CONTRIBUTING.md#commit-messages), update documentation for new features, and join the [Discussions](https://github.com/Reider85/strangecoin/discussions).
 
 ---
 
-## Status & disclaimer
+## Star history
 
-Strangecoin is **testnet-only.** The genesis allocation key was historically derived from a public seed string and is therefore **burned** — anyone with the seed (or git history) controls the 1e9 SC allocation. It is the sole thing [SCIP-0001](docs/SCIP/scip-0001-genesis-key-replacement.md) exists to fix. The air-gapped key-generation tooling ([`examples/generate_offline_genesis_key.rs`](examples/generate_offline_genesis_key.rs), [`examples/print_genesis_hashes.rs`](examples/print_genesis_hashes.rs)) is already in the tree; what remains is the human ceremony of generating the new key offline, rebuilding genesis, and pinning the new hash.
+[![Star History Chart](https://starchart.cc/Reider85/strangecoin.svg?variant=adaptive)](https://starchart.cc/Reider85/strangecoin)
 
-**Do not send real value to any Strangecoin address.** This is a software-engineering project, not financial advice, not a token sale, and not an invitation to invest. Nothing here is a security, and nobody representing the project will ever ask you to send money to participate.
+## Support
 
----
+- **Documentation**: [GitHub Pages](https://reider85.github.io/strangecoin/)
+- **Issues**: [GitHub Issues](https://github.com/Reider85/strangecoin/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/Reider85/strangecoin/discussions)
+- **Security**: [Security Policy](../SECURITY.md)
 
 ## License
 
-Licensed under the **Apache License, Version 2.0**. See [`LICENSE`](LICENSE) for the full text.
+Licensed under the **Apache License, Version 2.0**. See [LICENSE](../LICENSE) for the full text.
 
-```
-SPDX-License-Identifier: Apache-2.0
-```
-
-The `license` field in [`Cargo.toml`](Cargo.toml) declares `Apache-2.0` for crates.io compatibility.
-
-> The Apache-2.0 license covers the **source code**. It does **not** grant any right to operate a mainnet — the genesis key is burned (see the warning at the top), and mainnet is gated behind [SCIP-0001](docs/SCIP/scip-0001-genesis-key-replacement.md).
-
----
+> The Apache-2.0 license covers the **source code**. It does **not** grant any right to operate a mainnet — the genesis key is burned, and mainnet is gated behind [SCIP-0001](../docs/SCIP/scip-0001-genesis-key-replacement.md).
 
 ## Acknowledgements
 
-Strangecoin stands on the shoulders of many open-source projects and protocol designs:
+Strangecoin stands on the shoulders of many open-source projects:
 
-- **[Rust](https://www.rust-lang.org/)** & the **[tokio](https://tokio.rs)** async runtime
-- **[egui / eframe](https://github.com/emilk/egui)** — the immediate-mode GUI driving the wallet client
-- **[rusty-leveldb](https://crates.io/crates/rusty-leveldb)** — pure-Rust LevelDB (dev-only: legacy migration tooling, not a runtime dependency)
-- **secp256k1**, **blake3**, **aes-gcm**, **pbkdf2** — the cryptographic primitives
-- **[minisketch](https://github.com/sipa/minisketch)** (Erlay set reconciliation) — vendored copy in `vendor/minisketch-rs/`, see the provenance note in `Cargo.toml`
-- Bitcoin's P2P protocol design and BIP-style improvement proposals (the SCIP format is inspired by BIPs)
-- The **Erlay** paper (Maxwell, Rielland, et al.) for compact-block & set-reconciliation ideas
+- **[Rust](https://www.rust-lang.org/)** & **[tokio](https://tokio.rs)** async runtime
+- **[egui / eframe](https://github.com/emilk/egui)** — the GUI framework behind the professional UI
+- **[snow](https://github.com/mcgoo/snow)** (Noise Protocol) & **[minisketch](https://github.com/sipa/minisketch)** (Erlay set reconciliation)
+- **[wasmi](https://github.com/wasmi-labs/wasmi)** — in-protocol WASM VM
+- **[RocksDB](https://rocksdb.org/)** via rust-rocksdb — storage engine
+- secp256k1, blake3, aes-gcm, pbkdf2 — cryptographic primitives
+- Bitcoin's P2P protocol design and BIP-style improvement proposals
 
-Protocol design decisions are recorded as ADRs under [`docs/ADR/`](docs/ADR) and as SCIPs under [`docs/SCIP/`](docs/SCIP) — read them for the rationale behind every non-obvious choice.
+Protocol design decisions are recorded as ADRs under [`docs/ADR/`](../docs/ADR) and as SCIPs under [`docs/SCIP/`](../docs/SCIP).
 
 ---
 
@@ -596,5 +329,3 @@ Protocol design decisions are recorded as ADRs under [`docs/ADR/`](docs/ADR) and
 **Star it · Fork it · Try to break it · Point your agents at it.**
 
 If Strangecoin helped you learn or build, please [star the repo](https://github.com/Reider85/strangecoin/stargazers) — it really helps.
-
-Made with care in Rust.
