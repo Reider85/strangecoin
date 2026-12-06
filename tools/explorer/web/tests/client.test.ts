@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import { ApiFailure, ExplorerClient, eventsForTx, normalizeBlockSelector } from '../src/api/client';
+import { HASH, TXID, witness } from './fixtures';
+
+function client(config: { apiBaseUrl?: string; rpcUrl?: string | null } = {}, onCall?: (url: string, init?: RequestInit) => void) {
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    onCall?.(String(input), init);
+    const url = String(input);
+    if (url.endsWith('/health')) return new Response(JSON.stringify({ status: 'healthy' }), { status: 200 });
+    if (url.includes('sc_getWitness')) return new Response(JSON.stringify({ result: witness }), { status: 200 });
+    return new Response(JSON.stringify({ items: [], next_cursor: null, limit: 20, truncated: false }), { status: 200 });
+  }) as typeof fetch;
+  return new ExplorerClient({ apiBaseUrl: '', rpcUrl: null, ...config }, fetchImpl);
+}
+
+describe('explorer API client', () => {
+  it('normalizes block selectors and strips 0x before the hash endpoint', () => {
+    expect(normalizeBlockSelector('7')).toBe('7');
+    expect(normalizeBlockSelector(`0x${HASH.slice(2)}`)).toBe(HASH.slice(2).toLowerCase());
+    expect(() => normalizeBlockSelector('nope')).toThrow(ApiFailure);
+  });
+
+  it('encodes pagination and sends the bare hash to /blocks/{hash}/txs', async () => {
+    const calls: string[] = [];
+    await client({}, (url) => calls.push(url)).blockTxs(HASH, 4, 10);
+    expect(calls[0]).toBe(`/api/v1/blocks/${HASH.slice(2)}/txs?cursor=4&limit=10`);
+  });
+
+  it('maps typed explorer errors', async () => {
+    const failing = new ExplorerClient(
+      { apiBaseUrl: '', rpcUrl: null },
+      (async () =>
+        new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'slow down' } }), {
+          status: 429,
+        })) as typeof fetch,
+    );
+    await expect(failing.search('abc')).rejects.toMatchObject({ code: 'rate_limited', status: 429 });
+  });
+
+  it('sends sc_getWitness only when an RPC URL is configured', async () => {
+    const calls: string[] = [];
+    expect(await client().witness(50)).toBeNull();
+    await client({ rpcUrl: 'http://127.0.0.1:8545' }, (url, init) => {
+      calls.push(url);
+      expect(JSON.parse(String(init?.body)).method).toBe('sc_getWitness');
+    }).witness(50);
+    expect(calls).toEqual(['http://127.0.0.1:8545']);
+  });
+
+  it('filters events by txid case-insensitively', () => {
+    const events = [
+      { tx_hash: TXID.toUpperCase(), log_index: 0 },
+      { tx_hash: `0x${'e'.repeat(64)}`, log_index: 1 },
+    ] as never;
+    expect(eventsForTx(events, TXID)).toHaveLength(1);
+  });
+});

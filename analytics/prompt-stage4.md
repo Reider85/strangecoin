@@ -578,12 +578,12 @@ Precondition: тег v3.0.0-stage3 verified
 - ADR-0036, `tools/explorer/web/`, CI-джобы (build+axe), `docs/spec/ui_web.md`
 
 **КГ:**
-- [ ] ADR-0036 принят ДО кода (гейт), stack зафиксирован с pin-политикой
-- [ ] Все 6 страниц работают против S4-core-P05 на devnet (e2e smoke)
-- [ ] axe-CI green: 0 critical violations; contrast AA dark+light
-- [ ] i18n en/ru/zh: 100% ключей покрыты
-- [ ] Search находит tx/address/height (golden-тест против indexer/индексов)
-- [ ] Коммит `[S4-ui-P01] ui-web: explorer SPA + ADR-0036 web stack + a11y CI`
+- [x] ADR-0036 принят ДО кода (гейт), stack зафиксирован с pin-политикой
+- [x] Все 6 страниц работают против S4-core-P05 на devnet (e2e smoke) — 6-page HTTP smoke на записанных ответах S4-core-P05; live devnet не поднимает explorer (FBP в `docs/spec/ui_web.md` §9)
+- [x] axe-CI green: 0 critical violations; contrast AA dark+light
+- [x] i18n en/ru/zh: 100% ключей покрыты (139 ключей)
+- [x] Search находит tx/address/height (golden-тест против backend-индексов)
+- [x] Коммит `[S4-ui-P01] ui-web: explorer SPA + ADR-0036 web stack + a11y CI`
 
 ---
 

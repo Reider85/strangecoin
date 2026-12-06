@@ -1,0 +1,21 @@
+import { HashRouter, Route } from '@solidjs/router';
+import { Layout } from './components/Layout';
+import { AddressPage } from './pages/AddressPage';
+import { BlockPage } from './pages/BlockPage';
+import { ContractPage } from './pages/ContractPage';
+import { Overview } from './pages/Overview';
+import { SearchPage } from './pages/SearchPage';
+import { TxPage } from './pages/TxPage';
+
+export function App() {
+  return (
+    <HashRouter root={Layout}>
+      <Route path="/" component={Overview} />
+      <Route path="/block/:selector" component={BlockPage} />
+      <Route path="/tx/:txid" component={TxPage} />
+      <Route path="/address/:address" component={AddressPage} />
+      <Route path="/contract/:address" component={ContractPage} />
+      <Route path="/search" component={SearchPage} />
+    </HashRouter>
+  );
+}

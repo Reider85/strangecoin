@@ -1,0 +1,172 @@
+# Web design tokens — ADR-0031 design system, ported for ADR-0036.
+# Source of truth for tools/web-kit/tokens.css (generated, do not edit by hand).
+# S4-ui-P04 will switch egui to this same file.
+version = 1
+
+[colors.primary]
+"50" = "#eff6ff"
+"100" = "#dbeafe"
+"200" = "#bfdbfe"
+"300" = "#93c5fd"
+"400" = "#60a5fa"
+"500" = "#3b82f6"
+"600" = "#2563eb"
+"700" = "#1d4ed8"
+"800" = "#1e40af"
+"900" = "#1e3a8a"
+"950" = "#172554"
+
+[colors.secondary]
+"50" = "#f8fafc"
+"100" = "#f1f5f9"
+"200" = "#e2e8f0"
+"300" = "#cbd5e1"
+"400" = "#94a3b8"
+"500" = "#64748b"
+"600" = "#475569"
+"700" = "#334155"
+"800" = "#1e293b"
+"900" = "#0f172a"
+"950" = "#020617"
+
+[colors.accent]
+"50" = "#fdf4ff"
+"100" = "#fae8ff"
+"200" = "#f5d0fe"
+"300" = "#f0abfc"
+"400" = "#e879f9"
+"500" = "#d946ef"
+"600" = "#c026d3"
+"700" = "#a21caf"
+"800" = "#86198f"
+"900" = "#701a75"
+"950" = "#4a044e"
+
+[colors.success]
+"50" = "#f0fdf4"
+"100" = "#dcfce7"
+"200" = "#bbf7d0"
+"300" = "#86efac"
+"400" = "#4ade80"
+"500" = "#22c55e"
+"600" = "#16a34a"
+"700" = "#15803d"
+"800" = "#166534"
+"900" = "#14532d"
+"950" = "#052e16"
+
+[colors.warning]
+"50" = "#fffbeb"
+"100" = "#fef3c7"
+"200" = "#fde68a"
+"300" = "#fcd34d"
+"400" = "#fbbf24"
+"500" = "#f59e0b"
+"600" = "#d97706"
+"700" = "#b45309"
+"800" = "#92400e"
+"900" = "#78350f"
+"950" = "#451a03"
+
+[colors.error]
+"50" = "#fef2f2"
+"100" = "#fee2e2"
+"200" = "#fecaca"
+"300" = "#fca5a5"
+"400" = "#f87171"
+"500" = "#ef4444"
+"600" = "#dc2626"
+"700" = "#b91c1c"
+"800" = "#991b1b"
+"900" = "#7f1d1d"
+"950" = "#450a0a"
+
+[colors.neutral]
+"50" = "#fafafa"
+"100" = "#f4f4f5"
+"200" = "#e4e4e7"
+"300" = "#d4d4d8"
+"400" = "#a1a1aa"
+"500" = "#71717a"
+"600" = "#52525b"
+"700" = "#3f3f46"
+"800" = "#27272a"
+"900" = "#18181b"
+"950" = "#09090b"
+
+[spacing]
+xs = "4px"
+sm = "8px"
+md = "12px"
+base = "16px"
+lg = "24px"
+xl = "32px"
+"2xl" = "48px"
+"3xl" = "64px"
+
+[typography.xs]
+size = "12px"
+weight = 400
+line_height = "1.4"
+font_family = "Inter, system-ui, sans-serif"
+
+[typography.sm]
+size = "14px"
+weight = 400
+line_height = "1.4"
+font_family = "Inter, system-ui, sans-serif"
+
+[typography.base]
+size = "16px"
+weight = 400
+line_height = "1.5"
+font_family = "Inter, system-ui, sans-serif"
+
+[typography.lg]
+size = "18px"
+weight = 500
+line_height = "1.4"
+font_family = "Inter, system-ui, sans-serif"
+
+[typography.xl]
+size = "20px"
+weight = 600
+line_height = "1.3"
+font_family = "Inter, system-ui, sans-serif"
+
+[typography."2xl"]
+size = "24px"
+weight = 700
+line_height = "1.2"
+font_family = "Inter, system-ui, sans-serif"
+
+[typography.display]
+size = "32px"
+weight = 700
+line_height = "1.1"
+font_family = "Inter, system-ui, sans-serif"
+
+[typography.mono]
+size = "14px"
+weight = 400
+line_height = "1.5"
+font_family = "JetBrains Mono, Consolas, monospace"
+
+[radius]
+none = "0px"
+sm = "4px"
+md = "8px"
+lg = "16px"
+full = "9999px"
+
+[shadow]
+none = "none"
+sm = "0 1px 2px 0 rgba(0,0,0,.05)"
+md = "0 4px 6px -1px rgba(0,0,0,.1), 0 2px 4px -2px rgba(0,0,0,.1)"
+lg = "0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1)"
+
+[a11y]
+contrast_normal = 4.5
+contrast_large = 3.0
+focus_ring_px = 2
+target_min_px = 44

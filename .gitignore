@@ -46,3 +46,7 @@ __pycache__/
 *.pyc
 sdk/typescript/node_modules/
 sdk/typescript/dist/
+
+# S4-ui-P01 web explorer build artifacts (lockfile is committed)
+tools/explorer/web/node_modules/
+tools/explorer/web/dist/

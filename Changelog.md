@@ -5,15 +5,16 @@
 **Status**: Unreleased / Stage 4 extension closeout — no `v4.0.0-stage4` tag is
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
-**Date**: 2026-12-05
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
+**Date**: 2026-12-06
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
 
 - **ADRs**: ADR-0028 (agent vision + account model, Amendments A–C), ADR-0029
   (MCP server), ADR-0030 (ACP transport + Amendment A: real settlement),
-  ADR-0031 (professional UI, Amendments A–E).
+  ADR-0031 (professional UI, Amendments A–E), ADR-0036 (web UI stack:
+  SolidJS + Vite + TS, npm pin policy — S4-ui-P01).
 - **MCP** (AI-P02): `crates/strangecoin-mcp/` — 7 tools, 4 resources, JSON-RPC
   2.0 with Ed25519-signed responses, stdio + Noise-XX-over-HTTP/SSE; in-process
   `[mcp]` surface and `--mcp-stdio` mode.
@@ -38,6 +39,17 @@ confirmed by commits).
   `BlockchainFacade`, EventBus-driven subscriptions, opt-in `[rpc]` config and
   a literal `--headless` flag; `docs/spec/rpc_api.md`. Honest stubs: tip-only
   receipts/logs, historical calls typed as unsupported, no node-side signing.
+- **Web explorer SPA** (S4-ui-P01): `tools/explorer/web/` — SolidJS + Vite +
+  TypeScript hash-routed 6 pages (overview, block, transaction, address,
+  contract, search) over the S4-core-P05 REST backend, with configurable
+  `apiBaseUrl`/`rpcUrl` (no hardcoded origin), 139-key en/ru/zh i18n,
+  ADR-0031 tokens ported via `assets/design/tokens.toml` → generated CSS,
+  axe-core 4.9.1 a11y gate (0 critical), 21 vitest tests incl. a six-page HTTP
+  smoke and snapshots, and a new `ci.yml` `web-ui` job publishing a static
+  artifact. Honest `unavailable` markers for difficulty/emission/peers,
+  tip-only receipts/events, ABI/verification and witness data. FBPs in
+  `docs/spec/ui_web.md` §9 (no live devnet+explorer, `0x`-hash workaround,
+  hash routing, artifact-only Pages publication until S4-ui-P03).
 - **Agent JSON-RPC surface** (AI-P04): `crates/strangecoin-api/` with 12
   `agent_*` methods, session/challenge auth and permission matrix. Honesty
   note: several methods still return hard-coded data and are not yet wired
@@ -154,9 +166,11 @@ confirmed by commits).
 
 ### Not in this change
 
-- **Stage 4 core**: all P01..P08 prompts and the AI-P05/AI-P06/AI-P07
-  extension are implemented; remaining Stage 4 work is the residual and
-  verification tracks (`S4-res-P01..P04`, `S4-VER-P01/P02`) plus AI-P08/P09.
+- **Stage 4 core**: all P01..P08 prompts and the AI-P05..AI-P09 extension are
+  implemented; web track: `S4-ui-P01` (explorer SPA) closed, `S4-ui-P02..P04`
+  (agent console, faucet/docs web, token unification) remain. Remaining Stage 4
+  work is the residual and verification tracks (`S4-res-P01..P04`,
+  `S4-VER-P01/P02`).
 - **MCP write tools require a session token on stdio too** (AI-P07) — clients
   that called `submit_tx` without an AI-P06 session now get a typed `-32002`;
   `call_contract` stays read-only and anonymous.

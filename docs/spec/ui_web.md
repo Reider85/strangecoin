@@ -1,0 +1,135 @@
+# ui_web.md — Strangecoin Web Explorer SPA (S4-ui-P01)
+
+**Status**: Implemented (2026-12-06). Stack decision: `docs/ADR/0036-web-ui-stack.md`.
+**Backend contract**: `docs/spec/explorer_api.yaml` / `explorer_api.md` (S4-core-P05).
+**Source**: `tools/explorer/web/` (SolidJS + Vite + TypeScript, hash routing).
+
+## 1. Scope
+
+Six browser pages over the read-only explorer REST API and, optionally, the
+JSON-RPC `sc_*` surface. Desktop egui UI is unaffected (`ADR-0031` remains
+authoritative there). No consensus or backend changes are part of this prompt.
+
+## 2. Routes and data sources
+
+| SPA route | Data | Backend |
+|---|---|---|
+| `#/` (overview) | tip, chain id, API version, latest 10 blocks | `GET /health`, `GET /api/v1/blocks?limit=10`; optional `sc_getTip` |
+| `#/block/<height\|hash>` | block fields + tx page | `GET /api/v1/blocks?cursor=<height>&limit=1` (hash → `GET /api/v1/search?q=<hash>` first), `GET /api/v1/blocks/{selector}/txs` |
+| `#/tx/<txid>` | detail, receipt, tip-only events, witness | `GET /api/v1/txs/{txid}`, `GET /api/v1/events?limit=100`, optional `sc_getWitness` |
+| `#/address/<addr>` | balance, nonce, type, bounded history | `GET /api/v1/addresses/{addr}` |
+| `#/contract/<addr>` | code size/hash, storage root, ABI/verification markers | `GET /api/v1/contracts/{addr}` |
+| `#/search?q=<q>` | txid/height/hash/address hit | `GET /api/v1/search?q=` |
+
+`SearchHit.url` deep links from the backend are used verbatim (with the hash
+router prefix). A `0x`-prefixed block hash is stripped by
+`normalizeBlockSelector` before calling `/blocks/{hash}/txs`: the real facade's
+`block_by_hash` does not strip `0x` (FBP below).
+
+## 3. Configuration (no hardcoded API origin)
+
+`tools/explorer/web/public/explorer-config.json` (copied into the build):
+
+```json
+{ "apiBaseUrl": "", "rpcUrl": null }
+```
+
+- `apiBaseUrl`: `""` → relative same-origin `/api/v1` (dev proxy on `:5173`
+  forwards to `http://127.0.0.1:8547`). Set to an origin/path prefix when
+  serving behind a reverse proxy.
+- `rpcUrl`: JSON-RPC endpoint for `sc_getTip`/`sc_getWitness`. `null` means the
+  witness surfaces are explicitly `unavailable`, never fabricated. Cross-origin
+  POST to the RPC listener is blocked (no CORS there) — an operator reverse
+  proxy must put both listeners under one origin.
+- Build-time fallbacks: `VITE_EXPLORER_API_URL`, `VITE_RPC_URL`.
+
+Both backend listeners bind loopback only; public exposure is an operator
+concern (`docs/spec/rpc_api.md` §7, `explorer_api.md` §3). The explorer's CORS
+allowlist defaults to empty — set `[explorer] allowed_origins` for a separate
+dev origin.
+
+## 4. Design system, i18n, a11y
+
+- Tokens: `assets/design/tokens.toml` → `tools/web-kit/gen_tokens.py` →
+  `tools/web-kit/tokens.css` (7×11 shades, spacing, typography, radius, shadow;
+  light + dark). `gen_tokens.py --check` verifies byte-identical regeneration
+  and WCAG AA contrast ≥4.5:1 (12 semantic pairs, both themes).
+- i18n: `src/i18n/{en,ru,zh}.json`, 139 keys each; `tests/i18n.test.ts` enforces
+  100% key parity and non-empty values. English is the fallback.
+- A11y: 2px focus ring, 44px minimum targets, `aria-label` on search/tables/
+  pagination, skip link, semantic headings. `tests/a11y.test.tsx` runs
+  axe-core 4.9.1 against all six pages (0 critical violations). `color-contrast`
+  is disabled in jsdom (no layout); contrast is gated by the token checker.
+  `prefers-reduced-motion` is honoured.
+
+## 5. Determinism
+
+Page output is a pure function of API responses, locale and theme: no
+`Date.now()`, `Math.random()` or wall-clock fields. Pagination is cursor-based
+with a deterministic previous-cursor stack. Golden fixtures are recorded
+S4-core-P05 shapes from `crates/strangecoin-api/tests/explorer_rest.rs`; six
+page snapshots are committed under `tests/__snapshots__/`.
+
+## 6. Honesty markers (never fabricated)
+
+| Surface | Marker | Reason |
+|---|---|---|
+| Overview difficulty / emission / peers | `unavailable` | Not exposed by explorer or `sc_*`; `difficulty` is `null` even in `eth_getBlockBy*` |
+| Tx receipt | `tx.receiptUnavailable` | Receipts are tip-only (ADR-0024) |
+| Tx events | `tx.eventsTipOnly` | `/api/v1/events` has no txid filter; tip-only client-side filter |
+| Tx witness | `tx.witnessUnavailable` | No RPC URL configured |
+| Address history | `address.indexUnavailable`, `scan.truncated` | No address index until S4-core-P07 adapter; bounded scan |
+| Contract ABI / source verification | `contract.abiUnavailable`, `contract.verifyUnavailable` | Tooling-side, not persisted |
+| Health version | labelled «API version» | It is the `strangecoin-api` crate version, not the node version |
+
+## 7. Build, test, publish
+
+Local (Node 22.23.5 / npm 10.9.9):
+
+```bash
+python tools/web-kit/gen_tokens.py --check
+cd tools/explorer/web
+npm ci
+npm run build     # tsc --noEmit + vite build
+npm test          # client + i18n + golden + six-page HTTP smoke + snapshots
+npm run axe       # six pages, 0 critical axe violations
+npm audit --audit-level=high
+```
+
+CI: `.github/workflows/ci.yml` job `web-ui` executes the same checks and uploads
+`dist/` as the `strangecoin-explorer-web` artifact. `pages.yml` keeps deploying
+the mdBook; SPA publication under `/explorer/` is deferred to `S4-ui-P03` to
+avoid two deployments to the same Pages site (FBP).
+
+Dev server: `npm run dev` at `http://127.0.0.1:5173` with the `/api` proxy. A
+live node needs `--features explorer` and `[explorer] enabled = true`.
+`sc devnet start` runs only JSON-RPC (`:8545`/`:8546`) and does **not** start
+the explorer listener — the six-page smoke uses recorded S4-core-P05 responses
+over real HTTP; live-browser Playwright e2e is opt-in
+(`STRANGECOIN_WEB_E2E=1`, not a default gate). See `tools/explorer/web/README.md`.
+
+## 8. Verification evidence (2026-12-06, local host)
+
+| Check | Result |
+|---|---|
+| `python tools/web-kit/gen_tokens.py --check` | 12/12 semantic contrast pairs ≥ AA, CSS byte-identical |
+| `npm run build` | green; `dist/assets/index-*.js` 81.12 kB (26.07 kB gzip), CSS 10.39 kB |
+| `npm test` | 21/21 (5 files), three consecutive runs; 6 deterministic snapshots; 0 unhandled errors |
+| `npm run axe` | 6 pages, 0 critical violations |
+| `npm ci --dry-run` / `npm audit --audit-level=high` | lockfile consistent, 0 vulnerabilities |
+| `cargo test -p strangecoin-api --features explorer --test explorer_rest --test explorer_openapi_sync` | 6/6 backend regression green; `cargo fmt --all -- --check` + `git diff --check` clean |
+| CI job `web-ui` | CI-only; run outcome not visible from the dev host |
+
+## 9. FBP / deviations
+
+1. No single-process devnet + explorer; smoke against recorded responses, not a live devnet.
+2. `0x` block-hash prefix stripped in the SPA (backend/facade mismatch out of scope).
+3. Hash routing (`#/…`) for static hosting without rewrites.
+4. Dual token source (`tokens.rs` + `assets/design/tokens.toml`) until S4-ui-P04.
+5. Artifact-only publication here; Pages deployment in S4-ui-P03.
+6. Block summary resolved via `/search` + `/blocks?cursor=<height>`: there is no
+   single-block summary endpoint in S4-core-P05.
+7. `color-contrast` axe rule disabled in jsdom (no layout); contrast gate is pure
+   Python over the token values (same 4.5:1 threshold as `accessibility.rs`).
+8. npm/Node toolchain installed as a portable Node 22 (winget MSI required UAC
+   and was refused); CI pins `22.23.5`, exact package versions + lockfile.
