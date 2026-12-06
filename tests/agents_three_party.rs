@@ -3,13 +3,15 @@
 //! A hires B, B subcontracts C. Both escrows are deposited into the WASM
 //! `EscrowVault`, then settled by the node's `AcpHandler` (envelope signature →
 //! replay nonce → escrow txid #24 → settlement) with an in-process, chain-
-//! backed `EscrowSettlement` adapter — the same pattern as `tests/acp_messages.rs`.
-//! Messages are built and signed by the *SDK* `AcpClient`, so this test covers
-//! the SDK↔node wire parity as well as the economic end state.
+//! backed **MOCK (test-only)** `EscrowSettlement` adapter — the same pattern as
+//! `tests/acp_messages.rs`. Messages are built and signed by the *SDK*
+//! `AcpClient`, so this test covers SDK↔node wire parity and the economic end
+//! state.
 //!
-//! Honest FBP: production settlement stays `NoopEscrowVault` until AI-P08
-//! (ADR-0028 Amendment B). No fake balances — every assertion reads the real
-//! facade state after mined transactions.
+//! Honest FBP (ADR-0028 Amendment B, closed by AI-P08): production now uses
+//! `RealEscrowVault`; this test keeps its explicitly mock-labelled adapter so
+//! the SDK e2e stays independent of node wiring. No fake balances — every
+//! assertion reads the real facade state after mined transactions.
 //!
 //! Determinism: fixed 0x:sized seeds, injected heights (crafted blocks), no
 //! sleeps, no RNG, no wall clock.
@@ -72,6 +74,8 @@ fn node_id(seed: u8) -> NodeId {
     NodeKeypair::from_seed([seed; 32]).node_id()
 }
 
+/// **MOCK (test-only)** chain-backed settlement adapter; production uses
+/// `RealEscrowVault` since AI-P08 (ADR-0030 Amendment A).
 struct ChainEscrowVault {
     bc: BlockchainFacade,
     vault: String,

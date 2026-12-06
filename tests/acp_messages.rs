@@ -9,8 +9,9 @@
 //! (WAT from the vm-wasm example, pulled in via `#[path]` so the contract
 //! source has exactly one home) → deposit → mined blocks; the handler
 //! validates ACP frames exactly as the connection loop feeds them, and the
-//! test settlement adapter submits the real `EscrowVault.release/refund`
-//! calls (the production `NoopEscrowVault` waits for AI-P04 session keys).
+//! **test-only mock** settlement adapter submits the real
+//! `EscrowVault.release/refund` calls (AI-P08: production uses
+//! `RealEscrowVault`; `NoopEscrowVault` is test/fuzz-only).
 //!
 //! Determinism: fixed key seeds, injected rate-limiter clock (`t0`), no
 //! sleeps — heights move through crafted blocks (`craft_child`), never wall
@@ -86,10 +87,11 @@ fn node_id(seed: u8) -> NodeId {
 
 // ---------------------------------------------------------------- settlement
 
-/// Test-side settlement adapter: submits the real `EscrowVault.release` /
-/// `.refund` call transaction through the facade and mines it — the
-/// "on-chain release/refund" half of the e2e flows (production wires
-/// `NoopEscrowVault` until AI-P04, ADR-0030 amendment).
+/// **MOCK (test-only)** settlement adapter: submits the real
+/// `EscrowVault.release` / `.refund` call transaction through the facade and
+/// mines it — the "on-chain release/refund" half of the e2e flows. Production
+/// uses `RealEscrowVault` since AI-P08 (ADR-0030 Amendment A); this adapter
+/// exists only to keep the AI-P03 wire tests independent of node wiring.
 struct ChainEscrowVault {
     bc: BlockchainFacade,
     vault: String,
@@ -375,8 +377,9 @@ fn deposit_data(bc: &BlockchainFacade, escrow_txid: &[u8; 32]) -> Vec<u8> {
     }
 }
 
-/// Placeholder settlement for handler variants that never settle (kept so
-/// `AcpEnv::new` can build handlers before the vault exists).
+/// **MOCK (test-only)** placeholder settlement for handler variants that
+/// never settle (kept so `AcpEnv::new` can build handlers before the vault
+/// exists). Not the production `NoopEscrowVault`.
 struct NoopVault;
 
 impl EscrowSettlement for NoopVault {
