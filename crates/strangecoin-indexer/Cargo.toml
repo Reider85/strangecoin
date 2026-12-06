@@ -13,7 +13,7 @@ strangecoin-api = { path = "../strangecoin-api" }
 async-graphql = { version = "=7.0.17", default-features = false }
 async-graphql-axum = "=7.0.17"
 axum = { version = "=0.8.9", features = ["json", "ws"] }
-tokio = { version = "=1.50.0", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
