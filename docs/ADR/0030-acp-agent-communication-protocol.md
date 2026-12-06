@@ -306,6 +306,12 @@ explicit" rule:
 14. **No on-chain ACP storage and no relay** (§"No on-chain ACP message
     storage", spec §12) unchanged: ACP frames are transport-layer only; the
     chain carries exactly the `EscrowVault` deposit/release/refund txs.
+    **AI-P09 closure:** `agent_acpSend` is a transport bridge through the
+    agent's *own trusted node* (`:9002` and `:8545`), not a third-peer gossip
+    relay — it feeds the same `AcpHandler` as direct P2P and leaves the
+    on-chain storage rule unchanged. Wire-level third-peer relay remains
+    Stage 5+ research (ADR-0034). Parity tests compare direct and relayed
+    settlement outcomes on-chain.
 
 ## Consequences
 

@@ -263,6 +263,22 @@ escrow, threshold encryption mempool.
 LLM-plugin protocol per vendor, ACP over plain TCP (without Noise), changing
 EOA curve for agents, wallet-DRM / agent identity attestation.
 
+**Amendment D (2026-12-05, AI-P09) — ACP relay closure and MCP catalog codegen.**
+The `AcpClient` transport deferral in Amendment B is closed: the node exposes
+`agent_acpSend` on both its agent listener (`:9002`) and the main JSON-RPC
+listener (`:8545`, operator decision). The API crate never imports
+`strangecoin-net`: a byte-level `AcpRelay` seam is injected by the node over
+the *same* `AcpHandler` used by P2P loops, so signature, party, write-ahead
+nonce (#25), escrow (#24) and AI-P08 lifecycle checks are identical; the
+per-session API token bucket carries V-44 enforcement (peer scoring does not
+apply to a trusted local node). Threat boundary: the relay node is owned and
+trusted by the agent — third-peer gossip relay stays Stage 5+ research. The
+Rust `AcpClient` also carries a client-side lifecycle mirror (heights only),
+and TS/Python relay signed frames through their trusted node while failing
+closed without a session. MCP tool/resource helpers in all three SDKs are now
+generated from the `strangecoin-mcp` registry (ADR-0029 Amendment 14); actual
+`mcp.json` snippets and framework recipes live in `docs/agents/cookbook.md`.
+
 ## Consequences
 
 ### Positive

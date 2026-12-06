@@ -88,6 +88,14 @@ pub enum AgentError {
     /// Never substituted with fabricated rows.
     #[error("agent activity indexer unavailable: {0}")]
     IndexerUnavailable(String),
+
+    /// No local ACP handler was injected into the API layer (AI-P09).
+    #[error("ACP relay unavailable: {0}")]
+    AcpRelayUnavailable(String),
+
+    /// The node's ACP handler rejected a relayed envelope (AI-P09).
+    #[error("ACP envelope rejected: {0}")]
+    AcpRejected(String),
 }
 
 impl AgentError {
@@ -115,6 +123,8 @@ impl AgentError {
             AgentError::NotImplemented(_) => -32601,
             AgentError::SigningUnavailable(_) => -32040,
             AgentError::IndexerUnavailable(_) => -32017,
+            AgentError::AcpRelayUnavailable(_) => -32018,
+            AgentError::AcpRejected(_) => -32019,
         }
     }
 
@@ -155,7 +165,7 @@ impl From<BackendError> for AgentError {
 /// Typed error for the `eth_*`/`sc_*` JSON-RPC surface (S4-core-P01).
 ///
 /// Codes follow JSON-RPC 2.0 (`-32600..-32603`) plus a documented
-/// Strangecoin range (`-32040..-32049`). Honest stubs use explicit codes
+/// Strangecoin range (`-32040..-32051`). Honest stubs use explicit codes
 /// instead of fabricating data (honesty rule, prompt-stage4.md §0).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RpcError {
@@ -179,6 +189,14 @@ pub enum RpcError {
     TooManyConnections,
     #[error("subscription error: {0}")]
     Subscription(String),
+    #[error("agent session required for ACP relay: {0}")]
+    AgentSessionRequired(String),
+    #[error("ACP relay unavailable: {0}")]
+    AcpRelayUnavailable(String),
+    #[error("ACP envelope rejected: {0}")]
+    AcpRejected(String),
+    #[error("agent session permission denied: {0}")]
+    AgentPermissionDenied(String),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -197,6 +215,10 @@ impl RpcError {
             RpcError::RateLimited => -32045,
             RpcError::TooManyConnections => -32046,
             RpcError::Subscription(_) => -32047,
+            RpcError::AgentSessionRequired(_) => -32048,
+            RpcError::AcpRelayUnavailable(_) => -32049,
+            RpcError::AcpRejected(_) => -32050,
+            RpcError::AgentPermissionDenied(_) => -32051,
             RpcError::Internal(_) => -32603,
         }
     }

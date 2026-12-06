@@ -1,4 +1,6 @@
 #[cfg(feature = "rpc")]
+pub mod acp_relay;
+#[cfg(feature = "rpc")]
 pub mod agent_backend;
 pub mod block_executor;
 pub mod blockchain_facade;

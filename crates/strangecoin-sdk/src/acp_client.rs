@@ -3,26 +3,32 @@
 //! `AcpClient` signs, encodes and verifies the four ACP envelopes
 //! (`0x0E..=0x11`) with the agent's own secp256k1 key. Delivery is an explicit
 //! injected [`AcpWire`]: a Rust agent can hand the frame to its local Noise
-//! connection, while a browser/Python agent needs the `agent_acpSend` node
-//! relay (AI-P09) and gets a typed `AcpRelayUnavailable` error until then.
+//! connection, or relay the exact same bytes through its own node's
+//! `agent_acpSend` RPC (AI-P09). Browser/Python agents use the relay path;
+//! the node is trusted and applies the identical handler checks.
 //!
 //! Settlement is *not* faked: the client only produces signed messages that
 //! reference an on-chain escrow txid. Executing `release`/`refund` belongs to
-//! the node's `EscrowSettlement` (production: `NoopEscrowVault` until AI-P08;
+//! the node's `EscrowSettlement` (production: `RealEscrowVault` since AI-P08;
 //! tests: an in-process chain-backed adapter).
 
 use secp256k1::{Message, PublicKey, SecretKey};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use strangecoin_net::protocol::acp::{signing_digest, AcpEnvelope};
 use strangecoin_net::{AcpMessage, AcpNegotiate, AcpQuote, AcpRevoke, AcpSettle, AcpTask, AgentId};
 
+use crate::acp_lifecycle::{
+    ClientLifecycle, LifecycleError, LifecycleEvent, LifecycleRecord, TaskKey,
+};
 use crate::agent::AgentWallet;
 use crate::error::{Result, SdkError};
+use crate::rpc::RpcClient;
 
 pub struct AcpClient {
     agent_id: AgentId,
     secret: SecretKey,
+    lifecycle: ClientLifecycle,
 }
 
 impl AcpClient {
@@ -32,6 +38,7 @@ impl AcpClient {
         Ok(Self {
             agent_id: AgentId(public.serialize()),
             secret,
+            lifecycle: ClientLifecycle::default(),
         })
     }
 
@@ -171,12 +178,34 @@ impl AcpClient {
             .map_err(|err| SdkError::Acp(format!("envelope verify: {err}")))
     }
 
-    /// Browser/Python relay mode is not available in Stage 4 (AI-P09 adds
-    /// `agent_acpSend`). Returning a typed error beats a silent no-op.
-    pub async fn relay_send(&self, _envelope: &AcpEnvelope) -> Result<()> {
-        Err(SdkError::AcpRelayUnavailable(
-            "agent_acpSend node RPC is added by AI-P09".into(),
-        ))
+    pub async fn relay_frame(rpc: &RpcClient, token: &str, frame: &[u8]) -> Result<Value> {
+        rpc.call_with_bearer(
+            "agent_acpSend",
+            json!({ "frame": hex::encode(frame) }),
+            Some(token),
+        )
+        .await
+    }
+
+    pub async fn relay_send(
+        &self,
+        rpc: &RpcClient,
+        token: &str,
+        envelope: &AcpEnvelope,
+    ) -> Result<Value> {
+        Self::relay_frame(rpc, token, &envelope.encode_wire()).await
+    }
+
+    pub fn lifecycle(&self) -> &ClientLifecycle {
+        &self.lifecycle
+    }
+
+    pub fn apply_lifecycle(
+        &mut self,
+        key: TaskKey,
+        event: LifecycleEvent,
+    ) -> std::result::Result<LifecycleRecord, LifecycleError> {
+        self.lifecycle.apply(key, event)
     }
 }
 
@@ -257,7 +286,12 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let err = rt.block_on(a.relay_send(&a.negotiate(a.id(), 0, json!({}), None).unwrap()));
-        assert!(matches!(err, Err(SdkError::AcpRelayUnavailable(_))));
+        let rpc = RpcClient::new(
+            "127.0.0.1:1".parse().unwrap(),
+            "127.0.0.1:1".parse().unwrap(),
+        );
+        let envelope = a.negotiate(a.id(), 0, json!({}), None).unwrap();
+        let err = rt.block_on(a.relay_send(&rpc, "session-token", &envelope));
+        assert!(matches!(err, Err(SdkError::Io(_))));
     }
 }

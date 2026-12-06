@@ -450,6 +450,7 @@ fuzz/fuzz_targets/
 | `acp_spam_rate_limited` | 300 `ACP_NEGOTIATE` at one injected instant → exactly the spec §7 burst (100) admitted through the Stage 2 sub-bucket, the rest refused, `apply_rate_verdict` escalates to a peer ban (V-44) | ✅ |
 | `acp_premature_revoke_rejected` | `deadline_passed = true` before the deadline → `EscrowDeadline` (−0.1), funds untouched | ✅ |
 | `acp_forged_settle_signature_rejected` | SETTLE over the real escrow with a forged agent-B signature → `ForgedEscrowSignature` (−0.3) + ban (V-45) | ✅ |
+| `agent_acp_relay.rs` (AI-P09) | Direct handler, `:9002` method and `:8545` JSON-RPC relay produce identical on-chain settlement; replay/tamper/oversize/missing-session typed rejects | ✅ |
 
 Contract-level matrix — `cargo test -p strangecoin-vm-wasm --example
 escrow_vault` (8/8): deposit record/event/value-binding, value-mismatch
@@ -556,8 +557,10 @@ CI gates:
   layer only; the chain records only `EscrowVault.deposit`/`.release`/
   `.refund` txs.
 - **ACP does not relay via third peer.** Stage 4 — direct peer-to-peer
-  only (agents must be connected directly). Relayed ACP (gossip-style) is
-  Stage 5+ research.
+  only (agents must be connected directly). AI-P09 adds `agent_acpSend`, a
+  transport bridge through the **agent's own trusted node** (`:9002`/`:8545`)
+  for browser/Python clients — not a third-peer gossip relay. Gossip-style
+  relayed ACP remains Stage 5+ research (ADR-0034).
 - **ACP does not do off-chain HTLC settlement.** Stage 4 uses on-chain
   `EscrowVault` for settlement (publicly verifiable). Off-chain HTLC is
   Stage 5+ research.

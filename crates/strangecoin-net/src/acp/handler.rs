@@ -333,7 +333,7 @@ impl AcpHandler {
     /// node tick with the current block height; no wall clock, no RNG.
     /// Returns the number of tasks whose automatic refund succeeded.
     pub fn sweep_timeouts_at(&self, height: u64, cadence: u64) -> Result<usize, String> {
-        if cadence == 0 || height % cadence != 0 {
+        if cadence == 0 || !height.is_multiple_of(cadence) {
             return Ok(0);
         }
         let (Some(store), Some(refund)) = (&self.lifecycle, &self.timeout_refund) else {

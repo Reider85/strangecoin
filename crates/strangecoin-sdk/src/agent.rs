@@ -183,6 +183,14 @@ impl AgentClient {
             .await
     }
 
+    pub async fn acp_send(
+        &self,
+        token: &str,
+        envelope: &strangecoin_net::AcpEnvelope,
+    ) -> Result<Value> {
+        crate::acp_client::AcpClient::relay_frame(&self.rpc, token, &envelope.encode_wire()).await
+    }
+
     pub async fn sign_and_submit_batch(&self, request: Value) -> Result<Value> {
         self.agent_call("agent_signAndSubmitBatch", json!([request]))
             .await

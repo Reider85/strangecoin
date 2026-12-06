@@ -25,16 +25,24 @@ export class SdkError extends Error {
 
 /** Transport seam: the SDK never opens a socket on its own in tests. */
 export interface Transport {
-  post(method: string, params: JsonRpcValue, id: number): Promise<JsonRpcResponse>;
+  post(
+    method: string,
+    params: JsonRpcValue,
+    id: number,
+    bearer?: string,
+  ): Promise<JsonRpcResponse>;
 }
 
 /** Default HTTP/1.1 JSON-RPC transport over the platform `fetch` (Node 18+). */
 export function httpTransport(url: string): Transport {
   return {
-    async post(method, params, id) {
+    async post(method, params, id, bearer) {
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+        },
         body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
       });
       if (!response.ok) {
@@ -79,9 +87,13 @@ export class RpcClient {
   private nextId = 1;
   constructor(private readonly transport: Transport) {}
 
-  async call(method: string, params: JsonRpcValue[] = []): Promise<JsonRpcValue> {
+  async call(
+    method: string,
+    params: JsonRpcValue[] = [],
+    bearer?: string,
+  ): Promise<JsonRpcValue> {
     const id = this.nextId++;
-    return unwrap(await this.transport.post(method, params, id));
+    return unwrap(await this.transport.post(method, params, id, bearer));
   }
 
   async chainId(): Promise<bigint> {
@@ -108,13 +120,17 @@ export class RpcClient {
     return result;
   }
 
-  /** agent_* methods are not wired into the node until AI-P06. */
-  async agentCall(method: string, params: JsonRpcValue[]): Promise<JsonRpcValue> {
+  /** agent_* methods are live on the opt-in :9002 listener since AI-P06. */
+  async agentCall(
+    method: string,
+    params: JsonRpcValue[],
+    bearer?: string,
+  ): Promise<JsonRpcValue> {
     try {
-      return await this.call(method, params);
+      return await this.call(method, params, bearer);
     } catch (error) {
       if (error instanceof SdkError && error.code === -32601) {
-        throw new SdkError('NotAvailable', `${method}: node needs AI-P06`, -32601);
+        throw new SdkError('NotAvailable', `${method}: node has no agent_* surface`, -32601);
       }
       throw error;
     }

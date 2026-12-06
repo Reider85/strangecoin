@@ -6,7 +6,7 @@ from strangecoin_sdk.mcp import McpHttpClient
 from strangecoin_sdk.rpc import RpcClient, SdkError, canonical_json
 
 
-def mock_transport(method, params, request_id):
+def mock_transport(method, params, request_id, bearer=None):
     result = {}
     if method == "eth_chainId":
         result = "0x3"

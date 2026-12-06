@@ -28,6 +28,88 @@ use strangecoin_net::{NodeId, NodeKeypair, NoiseTransport};
 
 use crate::error::{Result, SdkError};
 
+macro_rules! catalog_methods {
+    () => {
+        pub async fn tool_get_block(
+            &mut self,
+            height: Option<u64>,
+            hash: Option<&str>,
+        ) -> Result<Value> {
+            let (name, args) = crate::mcp_catalog_helpers::get_block(height, hash)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_get_balance(&mut self, address: &str) -> Result<Value> {
+            let (name, args) = crate::mcp_catalog_helpers::get_balance(address)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_get_nonce(&mut self, address: &str) -> Result<Value> {
+            let (name, args) = crate::mcp_catalog_helpers::get_nonce(address)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_submit_tx(
+            &mut self,
+            signed_tx_bytes: &str,
+            session_token: &str,
+        ) -> Result<Value> {
+            let (name, args) =
+                crate::mcp_catalog_helpers::submit_tx(signed_tx_bytes, session_token)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_call_contract(
+            &mut self,
+            address: &str,
+            method: &str,
+            args: Value,
+            calldata: Option<&str>,
+        ) -> Result<Value> {
+            let (name, args) =
+                crate::mcp_catalog_helpers::call_contract(address, method, args, calldata)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_estimate_fee(&mut self, tx: Value) -> Result<Value> {
+            let (name, args) = crate::mcp_catalog_helpers::estimate_fee(tx)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_subscribe_events(
+            &mut self,
+            filter: Value,
+            from_height: u64,
+            cursor: Option<u64>,
+            limit: Option<u64>,
+        ) -> Result<Value> {
+            let (name, args) =
+                crate::mcp_catalog_helpers::subscribe_events(filter, from_height, cursor, limit)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn resource_tip(&mut self) -> Result<String> {
+            let uri = crate::mcp_catalog_helpers::resource_uri("tip", None)?;
+            self.read_resource(&uri).await
+        }
+
+        pub async fn resource_block(&mut self, id: &str) -> Result<String> {
+            let uri = crate::mcp_catalog_helpers::resource_uri("block", Some(id))?;
+            self.read_resource(&uri).await
+        }
+
+        pub async fn resource_tx(&mut self, txid: &str) -> Result<String> {
+            let uri = crate::mcp_catalog_helpers::resource_uri("tx", Some(txid))?;
+            self.read_resource(&uri).await
+        }
+
+        pub async fn resource_contract(&mut self, address: &str) -> Result<String> {
+            let uri = crate::mcp_catalog_helpers::resource_uri("contract", Some(address))?;
+            self.read_resource(&uri).await
+        }
+    };
+}
+
 const B64: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::STANDARD;
 
@@ -174,9 +256,10 @@ where
     }
 
     pub async fn get_balance(&mut self, address: &str) -> Result<Value> {
-        self.tool("get_balance", json!({ "address": address }))
-            .await
+        self.tool_get_balance(address).await
     }
+
+    catalog_methods!();
 
     pub async fn read_resource(&mut self, uri: &str) -> Result<String> {
         let result = self.call("resources/read", json!({ "uri": uri })).await?;
@@ -307,8 +390,21 @@ impl McpHttpClient {
     }
 
     pub async fn get_balance(&mut self, address: &str) -> Result<Value> {
-        self.tool("get_balance", json!({ "address": address }))
-            .await
+        self.tool_get_balance(address).await
+    }
+
+    catalog_methods!();
+
+    pub async fn read_resource(&mut self, uri: &str) -> Result<String> {
+        let result = self.call("resources/read", json!({ "uri": uri })).await?;
+        result
+            .get("contents")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| SdkError::Mcp("resource has no text".into()))
     }
 }
 

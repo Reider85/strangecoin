@@ -1,4 +1,4 @@
-import { canonicalJson, SdkError } from './rpc.js';
+import { canonicalJson, RpcClient, SdkError } from './rpc.js';
 
 export type AcpKind = 'ACP_NEGOTIATE' | 'ACP_TASK' | 'ACP_SETTLE' | 'ACP_REVOKE';
 
@@ -13,12 +13,16 @@ export interface AcpEnvelopeJson {
 
 /**
  * ACP helpers for browser/TypeScript agents. Signing and delivery live in the
- * agent's own node: direct Noise P2P is impossible from a browser, and the
- * `agent_acpSend` relay RPC arrives in AI-P09. Both cases fail closed with a
- * typed error — never a silently dropped task.
- */
+  * agent's own node: direct Noise P2P is impossible from a browser, so frames
+  * are relayed through `agent_acpSend` on the agent's trusted local node.
+  * Without an injected RPC/session token the client fails closed.
+  */
 export class AcpClient {
-  constructor(private readonly agentId: string) {}
+  constructor(
+    private readonly agentId: string,
+    private readonly rpc?: RpcClient,
+    private readonly sessionToken?: string,
+  ) {}
 
   static negotiateMessage(
     agentA: string,
@@ -40,8 +44,12 @@ export class AcpClient {
     return canonicalJson({ message, sender_agent_id: senderAgentId });
   }
 
-  async relaySend(_frame: Uint8Array): Promise<never> {
-    throw new SdkError('AcpRelayUnavailable', 'agent_acpSend node RPC arrives in AI-P09');
+  async relaySend(frame: Uint8Array): Promise<unknown> {
+    if (!this.rpc || !this.sessionToken) {
+      throw new SdkError('AcpRelayUnavailable', 'inject RpcClient and a session token');
+    }
+    const hex = Array.from(frame, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return this.rpc.agentCall('agent_acpSend', [{ frame: hex }], this.sessionToken);
   }
 
   agentIdHex(): string {

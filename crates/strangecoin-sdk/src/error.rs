@@ -32,9 +32,9 @@ pub enum SdkError {
     Mcp(String),
     #[error("acp error: {0}")]
     Acp(String),
-    #[error("ACP relay unavailable: {0} (needs agent_acpSend, AI-P09)")]
+    #[error("ACP relay unavailable: {0} (agent_acpSend on the local node)")]
     AcpRelayUnavailable(String),
-    #[error("escrow settlement not wired: {0} (needs AI-P08)")]
+    #[error("escrow settlement not configured: {0}")]
     SettlementNotWired(String),
     #[error("session error: {0}")]
     Session(String),

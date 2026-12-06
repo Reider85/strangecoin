@@ -85,6 +85,7 @@ fn live_context(
         clock,
         Arc::new(strangecoin::storage::MetaBatchStore::new(engine)) as Arc<dyn BatchStore>,
         signer,
+        Arc::new(strangecoin_api::UnavailableRelay),
     ));
     (context, (*config).clone())
 }

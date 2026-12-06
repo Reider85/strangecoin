@@ -6,7 +6,7 @@
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-12-05
-**Prompts**: `AI-P01`..`AI-P08`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -23,8 +23,16 @@ confirmed by commits).
   on-chain release/refund), adds a persistent ACP lifecycle state machine
   (`NEGOTIATED → TASKED → SETTLED | REVOKED | TIMEOUT`) in the `meta` CF, a
   height-driven automatic timeout refund (`refund_timeout` selector), a
-  deterministic relayer subkey derived from the node seed, and the
-  `--deploy-escrow` devnet flag. `NoopEscrowVault` remains test/fuzz-only.
+   deterministic relayer subkey derived from the node seed, and the
+   `--deploy-escrow` devnet flag. `NoopEscrowVault` remains test/fuzz-only.
+   **AI-P09**: typed ACP/MCP bindings in Rust/TS/Python — `agent_acpSend`
+   relay on both `:9002` and `:8545` (same `AcpHandler`, session token + typed
+   `-32048..-32051` errors), client-side ACP lifecycle mirror, MCP tool/resource
+   catalog codegen from the crate registry, and `docs/agents/cookbook.md`
+   (Claude/GPT, LangChain, AutoGen, CrewAI, security notes). Parity test
+   `tests/agent_acp_relay.rs` proves identical on-chain settlement. Breaking:
+   `ApiContext::new_live` gained a relay argument; `AcpClient::relay_send`
+   now takes `(RpcClient, token, envelope)` instead of returning a stub.
 - **JSON-RPC server** (S4-core-P01): production `eth_*`/`sc_*` surface wired
   into the node — HTTP `/rpc` + WS `/ws` on axum, `ChainBackend` over
   `BlockchainFacade`, EventBus-driven subscriptions, opt-in `[rpc]` config and

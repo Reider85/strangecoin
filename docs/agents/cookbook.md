@@ -1,0 +1,119 @@
+# Agent cookbook (AI-P09)
+
+Практические рецепты подключения ИИ-агентов к Strangecoin. Все примеры —
+**DEVNET ONLY** (`chain_id = 3`), детерминированы и не содержат wall clock/RNG
+в консенсус-путях. Источник истины для MCP-каталога — реестр
+`crates/strangecoin-mcp` (`tools::names()`, `tools::schemas()`,
+`resources::list()`); сгенерированные хелперы в трёх SDK не редактируются
+вручную (`sdk/catalog/catalog.json`, `src/generated/mcp_catalog.*`).
+
+## (a) Claude / GPT: подключение к ноде (`mcp.json`)
+
+Stdio-транспорт (рекомендуется для локального агента; узел должен быть
+остановлен на том же `storage.path`, либо используйте in-process HTTP):
+
+```json
+{
+  "mcpServers": {
+    "strangecoin": {
+      "command": "strangecoin",
+      "args": ["--mcp-stdio", "--mcp-data-dir", "/tmp/sc-mcp"]
+    }
+  }
+}
+```
+
+HTTP+SSE (узел с `[mcp] enabled = true`, Noise-XX handshake над POST):
+
+```json
+{
+  "mcpServers": {
+    "strangecoin": {
+      "url": "http://127.0.0.1:9001/mcp",
+      "transport": "sse"
+    }
+  }
+}
+```
+
+Клиентские хелперы типизированы: Rust `McpClient::tool_get_block/get_balance/
+get_nonce/submit_tx/call_contract/estimate_fee/subscribe_events` и
+`resource_tip/block/tx/contract`; TS `McpHttpClient.toolGet*` /
+`resource*`; Python `McpHttpClient.tool_get_*` / `resource_*`.
+
+## (b) LangChain: tool `get_balance` / `submit_tx`
+
+```python
+from strangecoin_sdk.frameworks import langchain_tools
+from strangecoin_sdk.rpc import RpcClient, http_transport
+
+rpc = RpcClient(http_transport("http://127.0.0.1:8545/rpc"))
+chain_id = rpc.chain_id()          # 3 в devnet
+balance = rpc.get_balance("rsc1...")
+tools = langchain_tools(rpc)       # ленивый импорт langchain_core
+```
+
+`submit_tx` требует подписанной транзакции: узел намеренно отвечает
+`SigningNotSupported` на `eth_sendTransaction`. Подпись живёт в агенте
+(HD-ключ, `crates/strangecoin-wallet`), в узел отправляется только
+`eth_sendRawTransaction`.
+
+## (c) AutoGen: двух-агентная ACP-сделка
+
+```python
+from strangecoin_sdk.acp import AcpClient
+from strangecoin_sdk.rpc import RpcClient, http_transport
+
+rpc = RpcClient(http_transport("http://127.0.0.1:8545/rpc"))
+acp = AcpClient(agent_id="02...", rpc=rpc, session_token="<session>")
+message = AcpClient.negotiate_message("02...a", "02...b", 1, {"task": "audit"})
+# подпись кадра делает Rust-рантайм агента (детерминированный RFC 6979);
+# TS/Python релеят уже подписанные байты через доверенный узел:
+# acp.relay_send(signed_wire_frame)
+```
+
+Порядок сообщений (`0x0E..=0x11`): NEGOTIATE → TASK → SETTLE (или REVOKE).
+Рельец `agent_acpSend` применяет **тот же** `AcpHandler`, что и direct-P2P:
+проверка подписи, party-check, write-ahead nonce (#25), escrow #24,
+состояние жизненного цикла AI-P08. Rate limit — per-session токен-бакет API.
+
+## (d) CrewAI: задача с escrow-оплатой
+
+```python
+from strangecoin_sdk.acp import AcpClient
+
+# task_hash = blake3(canonical_json(task_spec)) — совпадает с ADR-0030 A
+spec = {"task": "review", "deadline_height": 1000}
+signature_payload = AcpClient.signing_bytes(
+    AcpClient.negotiate_message("02...a", "02...b", 1, spec), "02...a"
+)
+```
+
+Средства двигаются on-chain через `RealEscrowVault` (AI-P08):
+`deposit → release/refund`, подтверждение receipt'а обязательно; timeout —
+только по высоте (`height > deadline`), sweeping узла по
+`[acp] lifecycle_sweep_every_blocks`. Sponsored tx — честный stub Stage 5
+(ADR-0032): используйте batched transfer вместо него.
+
+## (e) Security notes
+
+- **Session keys rotating**: `AgentWallet::rotate_session()` — счётчик, не
+  время; сессия живёт по высоте (`agent_ttl_blocks`) в `meta` CF.
+- **Root mnemonic** — только в зашифрованном keystore (AES-256-GCM/PBKDF2),
+  никогда в конфиге, логах или переменных рантайма агента.
+- **Доверенный узел**: `agent_acpSend` — relay через *собственный* узел
+  агента, не gossip через третьих пиров (ADR-0030). Узел видит подписанные
+  payload'ы и может их отозвать; не используйте чужой RPC-релей.
+- **Токен сессии** передаётся в `Authorization: Bearer <SessionToken>`;
+  подпись токена проверяется, права `SubmitTransaction|ManageBatches`.
+- **Никаких фабрикаций**: недоступные данные — typed error (`-32017`,
+  `-32018`, `-32019`, `-32040`, `-32048..-32051`), не заглушки.
+
+## CI smoke
+
+- Python (b): `cd sdk/python && python -m pytest tests/` — локально
+  проверено (Python 3.11.9).
+- TypeScript (a): `cd sdk/typescript && npm install && npm test` — только CI
+  (на хосте разработчика нет Node.js; FBP в `docs/spec/sdk.md` §11.6).
+- Rust parity: `cargo test --test agent_acp_relay` — direct-vs-relay через
+  `:9002` и `:8545`.

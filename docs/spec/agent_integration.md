@@ -228,8 +228,8 @@ and `sc_*`). The live listener is `AgentApiServer` (loopback `:9002`, opt-in
 `crates/strangecoin-api/src/methods.rs` (AI-P04 registry, AI-P06 live wiring).
 AI-P06 additionally registers four management methods (`agent_getSessionInfo`,
 `agent_closeSession`, `agent_getBatchStatus`, `agent_getBatchReceipts`) and
-replaces the faked sponsorship trio with typed Stage 5 stubs — 14 methods
-total, all sourced from injected data.
+replaces the faked sponsorship trio with typed Stage 5 stubs — 14 methods,
+plus AI-P09's `agent_acpSend` = 15 total, all sourced from injected data.
 
 | Method | Stage 4 | Description |
 |--------|---------|-------------|
@@ -238,6 +238,7 @@ total, all sourced from injected data.
 | `agent_sponsorTx` | stub | Returns "not implemented until Stage 5" |
 | `agent_estimateTaskCost` | full | Estimate gas + ACP escrow cost for a task spec |
 | `agent_getActivity` | full | Query recent agent activity (transfers, batches, ACP, sponsor txs) |
+| `agent_acpSend` | full (AI-P09) | Relay a signed ACP wire frame through the agent's trusted local node (`:9002` and `:8545`) |
 
 ### 5.1. `agent_getSession`
 
@@ -390,6 +391,23 @@ total, all sourced from injected data.
   values (determinism checklist).
 - `limit` — max items per call (default 50, clamped to 1..=100).
 
+### 5.6. `agent_acpSend` (AI-P09)
+
+```json
+{"method":"agent_acpSend","params":{"frame":"0e7b..."}}
+```
+
+`frame` is the exact `AcpEnvelope::encode_wire()` byte string (≤64 KiB,
+hex). The bearer token (`Authorization: Bearer <SessionToken>`) must carry
+`SubmitTransaction` or `ManageBatches`. The node decodes the frame and feeds
+it to its trusted `AcpHandler` — the identical pipeline as direct P2P
+(signature, party, write-ahead nonce #25, escrow #24, AI-P08 lifecycle), so
+direct-vs-relay produce the same on-chain outcome. Response:
+`{status:"accepted", kind, sender_agent_id, escrow_txid}`. This method is
+served on **both** `:9002` and `:8545`; codes `-32048..-32051` are typed
+fail-closed. The agent's own node is trusted; this is not third-peer gossip
+relay (Stage 5+ research, ADR-0034).
+
 ---
 
 ## 6. Off-chain agent registry
@@ -416,7 +434,8 @@ Stage 4 ships SDKs in three languages (per `AI-P05`):
 - **Rust (canonical)** — `crates/strangecoin-sdk/`. `AgentWallet` (HD
   sub-agent + rotating session paths, P02 keystore), `McpClient` (stdio +
   HTTP+SSE with signed-envelope verification), `AcpClient` (signed ACP
-  envelopes + injected `AcpWire`), `AgentClient` (thin `agent_*` wrapper;
+   envelopes + injected `AcpWire` or `agent_acpSend` relay; client-side
+   lifecycle mirror of AI-P08), `AgentClient` (thin `agent_*` wrapper;
   AI-P06 wires the live listener — `RpcClient::call_with_bearer` supplies the
   session token for write methods, and `get_activity` parses the
   `{activities, ...}` response). Methods the node disables still return a
@@ -439,7 +458,7 @@ section is superseded. Cookbook examples live in
 | Vector | Mitigation | Spec section |
 |--------|------------|--------------|
 | V-43 MCP tool poisoning | Output determinism (#23); responses signed by node_id Ed25519 | `mcp_server.md` § Determinism, § Response signing |
-| V-44 ACP spam | Stage 2 token-bucket reuse, per-message-type sub-buckets | `acp_messages.md` § Rate limit |
+| V-44 ACP spam | Stage 2 token-bucket reuse, per-message-type sub-buckets; relayed frames also pay the API per-session bucket (AI-P09) | `acp_messages.md` § Rate limit; `rpc_api.md` §5 |
 | V-45 ACP escrow fraud | Escrow txid verification (#24); peer ban on violation | `acp_messages.md` § Escrow verification |
 | V-46 Agent key theft via MCP stdio pipe | Stdio local-only; HTTP+SSE requires Noise-XX; key isolation (#26 — `AgentKeystore` only) | This spec §3.1; `mcp_server.md` § Auth |
 | V-47 UI accessibility regression | WCAG AA CI gate (#27); axe-core audit per screen | `ui_professional.md` § Accessibility |

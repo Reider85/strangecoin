@@ -1,4 +1,4 @@
-# Agent cookbook (AI-P05)
+# Agent cookbook (AI-P05, AI-P09) — расширенная версия в `docs/agents/cookbook.md`
 
 All examples are **DEVNET ONLY** (chain id 3). No mainnet keys, no operator
 key, no wall clock.
@@ -15,9 +15,11 @@ key, no wall clock.
 - **Sponsored tx**: Stage 5 paymaster (ADR-0032). The SDK returns
   `NotAvailable("agent_sponsorTx: Stage 5 paymaster")`; the examples use a
   direct transfer / batched transfer instead. No fake sponsorship.
-- **ACP relay from TS/Python**: `agent_acpSend` is AI-P09. Until then the
-  packages return `AcpRelayUnavailable` instead of silently dropping tasks.
-- **Production escrow settlement**: `NoopEscrowVault` until AI-P08
-  (ADR-0028 Amendment B). The e2e test uses a chain-backed test adapter that
+- **ACP relay from TS/Python (AI-P09)**: signed wire frames go through
+  `agent_acpSend` on the agent's own trusted node (`:9002` and `:8545`);
+  without an injected RPC/session token the clients still fail closed.
+- **Production escrow settlement (AI-P08)**: `RealEscrowVault` releases or
+  refunds on-chain and requires a `Success` receipt; `NoopEscrowVault` is
+  test/fuzz-only. The e2e test also uses a chain-backed test adapter that
   really mines `EscrowVault.release` calls.
 - **SLIP-44 `coin_type = 1234`**: unsubmitted ops draft; no PR is claimed.

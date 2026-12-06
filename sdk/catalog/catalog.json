@@ -1,0 +1,251 @@
+{
+  "resources": [
+    {
+      "description": "Latest block header of the canonical chain.",
+      "mimeType": "application/json",
+      "name": "chain tip",
+      "uri": "chain://tip"
+    },
+    {
+      "description": "Full block (header + transactions) by decimal height or 64-char hex hash.",
+      "mimeType": "application/json",
+      "name": "block",
+      "uri": "chain://block/{height_or_hash}"
+    },
+    {
+      "description": "Confirmed transaction with its receipt (receipt null when the tx is not in the current tip block).",
+      "mimeType": "application/json",
+      "name": "transaction",
+      "uri": "chain://tx/{txid}"
+    },
+    {
+      "description": "Contract account: WASM code (base64), storage root, ABI (null — the node does not persist ABIs).",
+      "mimeType": "application/json",
+      "name": "contract",
+      "uri": "chain://contract/{address}"
+    }
+  ],
+  "source": "crates/strangecoin-mcp",
+  "tools": [
+    {
+      "inputSchema": {
+        "oneOf": [
+          {
+            "required": [
+              "height"
+            ]
+          },
+          {
+            "required": [
+              "hash"
+            ]
+          }
+        ],
+        "properties": {
+          "hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "height": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_block",
+      "required": []
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "address": {
+            "pattern": "^(sc1|tsc1|rsc1)[a-z0-9]{38,}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "name": "get_balance",
+      "required": [
+        "address"
+      ]
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "address": {
+            "pattern": "^(sc1|tsc1|rsc1)[a-z0-9]{38,}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "name": "get_nonce",
+      "required": [
+        "address"
+      ]
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "session_token": {
+            "description": "AI-P06 session token; required on every transport (ADR-0029 amendment 13)",
+            "type": "string"
+          },
+          "signed_tx_bytes": {
+            "description": "hex-encoded canonical signed tx bytes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signed_tx_bytes",
+          "session_token"
+        ],
+        "type": "object"
+      },
+      "name": "submit_tx",
+      "required": [
+        "signed_tx_bytes",
+        "session_token"
+      ]
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "address": {
+            "pattern": "^(sc1|tsc1|rsc1)[a-z0-9]{38,}$",
+            "type": "string"
+          },
+          "args": {
+            "type": "array"
+          },
+          "calldata": {
+            "description": "raw hex calldata; overrides method/args when present",
+            "type": "string"
+          },
+          "method": {
+            "description": "4-byte blake3 method selector (hex) or ABI method name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "method",
+          "args"
+        ],
+        "type": "object"
+      },
+      "name": "call_contract",
+      "required": [
+        "address",
+        "method",
+        "args"
+      ]
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "tx": {
+            "properties": {
+              "amount": {
+                "type": "string"
+              },
+              "args": {
+                "type": "array"
+              },
+              "calldata": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "transfer",
+                  "call",
+                  "create"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "tx"
+        ],
+        "type": "object"
+      },
+      "name": "estimate_fee",
+      "required": [
+        "tx"
+      ]
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "cursor": {
+            "description": "opaque continuation cursor returned as nextCursor",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "filter": {
+            "properties": {
+              "addresses": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "event_sigs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "event_types": {
+                "items": {
+                  "enum": [
+                    "BlockApplied",
+                    "TxConfirmed",
+                    "EventLog"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "from_height": {
+            "description": "replay history from this block height (inclusive)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "description": "history page size, capped by [mcp] max_page",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "subscribe_events",
+      "required": []
+    }
+  ],
+  "version": 1
+}

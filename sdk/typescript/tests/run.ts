@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {
   AcpClient,
   canonicalJson,
+  MCP_RESOURCE_URIS,
+  MCP_TOOL_NAMES,
   McpHttpClient,
   RpcClient,
   SdkError,
@@ -46,6 +48,27 @@ async function main(): Promise<void> {
     assert.equal(error.kind, 'AcpRelayUnavailable');
     return true;
   });
+
+  assert.equal(MCP_TOOL_NAMES.length, 7);
+  assert.equal(MCP_RESOURCE_URIS.length, 4);
+  const mcpTransport: Transport = {
+    async post(method, params, id) {
+      if (method === 'tools/call') {
+        const call = params as { name: string; arguments: { address: string } };
+        assert.equal(call.name, MCP_TOOL_NAMES[1]);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify({ confirmed: '100', pending: '0' }) }],
+          },
+        };
+      }
+      return { jsonrpc: '2.0', id, result: {} };
+    },
+  };
+  const mcpTyped = new McpHttpClient(mcpTransport);
+  assert.deepEqual(await mcpTyped.toolGetBalance('rsc1x'), { confirmed: '100', pending: '0' });
 
   console.log('typescript sdk: deterministic smoke OK');
 }

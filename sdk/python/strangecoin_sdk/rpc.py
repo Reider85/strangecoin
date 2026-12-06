@@ -14,21 +14,24 @@ class SdkError(Exception):
         self.code = code
 
 
-Transport = Callable[[str, List[Any], int], Dict[str, Any]]
+Transport = Callable[..., Dict[str, Any]]
 
 
 def http_transport(url: str, timeout: float = 10.0) -> Transport:
     """Default transport over urllib (HTTP POST)."""
 
-    def post(method: str, params: List[Any], request_id: int) -> Dict[str, Any]:
+    def post(
+        method: str, params: List[Any], request_id: int, bearer: Optional[str] = None
+    ) -> Dict[str, Any]:
         payload = json.dumps(
             {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
-        request = urllib.request.Request(
-            url, data=payload, headers={"Content-Type": "application/json"}
-        )
+        headers = {"Content-Type": "application/json"}
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        request = urllib.request.Request(url, data=payload, headers=headers)
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
 
@@ -60,10 +63,12 @@ class RpcClient:
         self._transport = transport
         self._next_id = 1
 
-    def call(self, method: str, params: Optional[List[Any]] = None) -> Any:
+    def call(
+        self, method: str, params: Optional[List[Any]] = None, bearer: Optional[str] = None
+    ) -> Any:
         request_id = self._next_id
         self._next_id += 1
-        return unwrap(self._transport(method, params or [], request_id))
+        return unwrap(self._transport(method, params or [], request_id, bearer))
 
     def chain_id(self) -> int:
         return quantity(self.call("eth_chainId"))
@@ -83,13 +88,15 @@ class RpcClient:
             raise SdkError("InvalidResponse", "sendRawTransaction returned non-string")
         return result
 
-    def agent_call(self, method: str, params: Optional[List[Any]] = None) -> Any:
-        """agent_* methods are wired into the node in AI-P06, not yet."""
+    def agent_call(
+        self, method: str, params: Optional[List[Any]] = None, bearer: Optional[str] = None
+    ) -> Any:
+        """agent_* methods are live on the opt-in :9002 listener since AI-P06."""
         try:
-            return self.call(method, params)
+            return self.call(method, params, bearer)
         except SdkError as error:
             if error.code == -32601:
-                raise SdkError("NotAvailable", f"{method}: node needs AI-P06", -32601)
+                raise SdkError("NotAvailable", f"{method}: node has no agent_* surface", -32601)
             raise
 
     def get_activity(self, session_id: str, agent_address: str) -> List[Dict[str, Any]]:

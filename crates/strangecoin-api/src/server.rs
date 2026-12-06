@@ -244,7 +244,7 @@ impl AgentApiServer {
         Self::new_with_activity(config, Arc::new(crate::activity::UnavailableIndex)).await
     }
 
-    /// Live node server (AI-P06): all 14 methods read from `context`;
+    /// Live node server (AI-P06): all 15 methods read from `context`;
     /// `agent_getActivity` uses the injected `ActivityIndex`.
     pub async fn new_live(config: ServerConfig, context: Arc<ApiContext>) -> AgentResult<Self> {
         let mut methods = MethodRegistry::new();
@@ -625,13 +625,16 @@ pub async fn handle_batch_json_rpc(
 // `AgentApiServer` above: the agent_* live wiring is AI-P06 and must not
 // inherit any hardcoded method data from the old registry.
 
+use axum::http::HeaderMap;
 use axum::{body::Bytes, extract::ConnectInfo};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::acp_relay::{AcpRelay, AcpRelayError, AcpSessionGate, MAX_ACP_RELAY_BYTES};
 use crate::backend::ChainBackend;
 use crate::error::{RpcError, RpcResult};
 use crate::rate_limit::{TokenBucketConfig, TokenBucketRateLimiter};
+use crate::session::SessionPermission;
 
 /// Configuration for the public JSON-RPC surface.
 #[derive(Debug, Clone)]
@@ -679,6 +682,8 @@ pub struct RpcState {
     /// Server limits.
     pub config: Arc<RpcServerConfig>,
     pub metrics: Option<Arc<dyn RequestMetrics>>,
+    pub acp_relay: Option<Arc<dyn AcpRelay>>,
+    pub acp_session_gate: Option<Arc<dyn AcpSessionGate>>,
 }
 
 impl RpcState {
@@ -711,11 +716,23 @@ impl RpcState {
             connections: Arc::new(Semaphore::new(permits)),
             config: Arc::new(config),
             metrics: None,
+            acp_relay: None,
+            acp_session_gate: None,
         }
     }
 
     pub fn with_metrics(mut self, metrics: Arc<dyn RequestMetrics>) -> Self {
         self.metrics = Some(metrics);
+        self
+    }
+
+    pub fn with_acp_relay(
+        mut self,
+        relay: Arc<dyn AcpRelay>,
+        gate: Arc<dyn AcpSessionGate>,
+    ) -> Self {
+        self.acp_relay = Some(relay);
+        self.acp_session_gate = Some(gate);
         self
     }
 }
@@ -740,6 +757,15 @@ impl JsonRpcServer {
 
     pub fn with_metrics(mut self, metrics: Arc<dyn RequestMetrics>) -> Self {
         self.state = self.state.with_metrics(metrics);
+        self
+    }
+
+    pub fn with_acp_relay(
+        mut self,
+        relay: Arc<dyn AcpRelay>,
+        gate: Arc<dyn AcpSessionGate>,
+    ) -> Self {
+        self.state = self.state.with_acp_relay(relay, gate);
         self
     }
 
@@ -830,6 +856,7 @@ async fn handle_rpc_health(State(state): State<RpcState>) -> Json<serde_json::Va
 pub async fn handle_rpc(
     State(state): State<RpcState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Json<serde_json::Value> {
     let parsed = serde_json::from_slice::<serde_json::Value>(&body);
@@ -856,11 +883,11 @@ pub async fn handle_rpc(
             }
             let mut responses = Vec::with_capacity(requests.len());
             for request in requests {
-                responses.push(execute_one(&state, request, &peer).await);
+                responses.push(execute_one(&state, request, &peer, &headers).await);
             }
             Json(serde_json::Value::Array(responses))
         }
-        single => Json(execute_one(&state, single, &peer).await),
+        single => Json(execute_one(&state, single, &peer, &headers).await),
     }
 }
 
@@ -869,6 +896,7 @@ async fn execute_one(
     state: &RpcState,
     request: serde_json::Value,
     peer: &SocketAddr,
+    headers: &HeaderMap,
 ) -> serde_json::Value {
     let object = match request.as_object() {
         Some(object) => object,
@@ -905,9 +933,15 @@ async fn execute_one(
     };
 
     let backend = Arc::clone(&state.backend);
+    let auth_header = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let timeout = Duration::from_millis(state.config.request_timeout_ms);
     let outcome = tokio::time::timeout(timeout, async move {
-        if method.starts_with("eth_") {
+        if method == "agent_acpSend" {
+            acp_send_via_relay(state, auth_header.as_deref(), params.as_ref()).await
+        } else if method.starts_with("eth_") {
             crate::eth::dispatch(&method, params.as_ref(), backend.as_ref())
         } else if method.starts_with("sc_") {
             crate::sc::dispatch(&method, params.as_ref(), backend.as_ref())
@@ -936,6 +970,76 @@ async fn execute_one(
         metrics.record(response.get("error").is_none(), started.elapsed());
     }
     response
+}
+
+fn relay_error(error: AcpRelayError) -> RpcError {
+    match error {
+        AcpRelayError::Unavailable(why) => RpcError::AcpRelayUnavailable(why),
+        AcpRelayError::TooLarge(size) => RpcError::InvalidParams(format!(
+            "ACP frame exceeds {MAX_ACP_RELAY_BYTES} bytes: {size}"
+        )),
+        AcpRelayError::Malformed(why) => RpcError::InvalidParams(why),
+        AcpRelayError::Rejected(why) => RpcError::AcpRejected(why),
+    }
+}
+
+fn gate_error(error: AgentError) -> RpcError {
+    match error {
+        AgentError::PermissionDenied(why) => RpcError::AgentPermissionDenied(why),
+        AgentError::InvalidParameters(why) => RpcError::InvalidParams(why),
+        other => RpcError::AgentSessionRequired(other.to_string()),
+    }
+}
+
+async fn acp_send_via_relay(
+    state: &RpcState,
+    bearer: Option<&str>,
+    params: Option<&serde_json::Value>,
+) -> RpcResult<serde_json::Value> {
+    let Some(relay) = state.acp_relay.as_ref() else {
+        return Err(RpcError::AcpRelayUnavailable(
+            "no local ACP handler configured".into(),
+        ));
+    };
+    let Some(gate) = state.acp_session_gate.as_ref() else {
+        return Err(RpcError::AcpRelayUnavailable(
+            "no agent session gate configured".into(),
+        ));
+    };
+    let raw = bearer
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(|| RpcError::AgentSessionRequired("missing Bearer session token".into()))?;
+    let caller = gate.authorize(raw).await.map_err(gate_error)?;
+    if !caller.permissions.iter().any(|permission| {
+        permission.includes(&SessionPermission::SubmitTransaction)
+            || permission.includes(&SessionPermission::ManageBatches)
+    }) {
+        return Err(RpcError::AgentPermissionDenied("agent_acpSend".into()));
+    }
+    let key = format!("acp:{}", caller.session_id);
+    if !state.limiter.lock().await.try_consume(&key) {
+        return Err(RpcError::RateLimited);
+    }
+    let frame = params
+        .unwrap_or(&serde_json::Value::Null)
+        .get("frame")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| RpcError::InvalidParams("agent_acpSend needs frame (hex)".into()))?;
+    let bytes = hex::decode(frame)
+        .map_err(|_| RpcError::InvalidParams("agent_acpSend frame is not hex".into()))?;
+    if bytes.len() > MAX_ACP_RELAY_BYTES {
+        return Err(RpcError::InvalidParams(format!(
+            "ACP frame exceeds {MAX_ACP_RELAY_BYTES} bytes: {}",
+            bytes.len()
+        )));
+    }
+    let outcome = relay.relay(&bytes).map_err(relay_error)?;
+    Ok(serde_json::json!({
+        "status": "accepted",
+        "kind": outcome.kind,
+        "sender_agent_id": outcome.sender_agent_id,
+        "escrow_txid": outcome.escrow_txid,
+    }))
 }
 
 /// Build an error response with exactly one of `result`/`error` present.

@@ -118,6 +118,9 @@ pub struct Node {
     pub acp_lifecycle_sweep_every_blocks: u64,
     /// AI-P08: seed for the deterministic escrow relayer subkey.
     pub acp_submitter_seed: [u8; 32],
+    /// AI-P09: the same handler instance used by P2P connection loops,
+    /// injected into both agent relay listeners. `None` until `start_server`.
+    pub acp: Option<Arc<strangecoin_net::AcpHandler>>,
     #[cfg(feature = "metrics")]
     pub metrics: Arc<crate::metrics::Metrics>,
 }
@@ -181,6 +184,7 @@ impl Node {
             acp_escrow_contract,
             acp_lifecycle_sweep_every_blocks,
             acp_submitter_seed,
+            acp: None,
             #[cfg(feature = "metrics")]
             metrics: Arc::new(crate::metrics::Metrics::new()),
         };
@@ -404,6 +408,7 @@ impl Node {
             timeout_refund,
         );
         let acp = Arc::new(acp_builder);
+        self.acp = Some(Arc::clone(&acp));
         // Both async blocks are `move`: hand each its own handle so `acp`
         // itself is never captured (and never moved out from under the
         // other spawn).
@@ -1085,6 +1090,7 @@ async fn mining_worker_loop(
                 acp_escrow_contract: None,
                 acp_lifecycle_sweep_every_blocks: 0,
                 acp_submitter_seed: [0u8; 32],
+                acp: None,
                 #[cfg(feature = "metrics")]
                 metrics: Arc::new(crate::metrics::Metrics::new()),
             };
@@ -1525,6 +1531,42 @@ pub async fn run_async() {
             rpc_config,
             Arc::clone(&node.blockchain) as Arc<dyn strangecoin_api::ChainBackend>,
         );
+        // AI-P09: the same trusted local handler is reachable through both
+        // listeners. Sessions live in the shared `meta` CF, so tokens issued
+        // on :9002 validate on :8545 without a second store.
+        #[cfg(feature = "net")]
+        let rpc_server = if config.rpc.agent_enabled {
+            use crate::blockchain::acp_relay::{NodeAcpRelay, NodeAcpSessionGate};
+            use crate::storage::MetaSessionStore;
+            use strangecoin_api::{
+                auth::AuthMiddleware, session::AgentSessionManager, AcpRelay, AgentSessionStore,
+                HeightNow,
+            };
+            match node.acp.clone() {
+                Some(handler) => {
+                    let engine = node.blockchain.storage_engine();
+                    let facade = node.blockchain.clone();
+                    let height_now: HeightNow =
+                        Arc::new(move || facade.tip().map(|block| block.index).unwrap_or(0));
+                    let auth = Arc::new(AuthMiddleware::new());
+                    let sessions = Arc::new(AgentSessionManager::new_height_based(
+                        Arc::new(MetaSessionStore::new(Arc::clone(&engine)))
+                            as Arc<dyn AgentSessionStore>,
+                        auth.auth().clone(),
+                        config.rpc.agent_ttl_blocks,
+                        10,
+                        height_now,
+                    ));
+                    rpc_server.with_acp_relay(
+                        Arc::new(NodeAcpRelay::new(handler)) as Arc<dyn AcpRelay>,
+                        Arc::new(NodeAcpSessionGate::new(sessions)),
+                    )
+                }
+                None => rpc_server,
+            }
+        } else {
+            rpc_server
+        };
         #[cfg(feature = "metrics")]
         let rpc_server = rpc_server
             .with_metrics(Arc::clone(&node.metrics) as Arc<dyn strangecoin_api::RequestMetrics>);
@@ -1694,6 +1736,10 @@ pub async fn run_async() {
             Arc::clone(&height_now),
         ));
         let backend = Arc::clone(&node.blockchain) as Arc<dyn AgentBackend>;
+        let acp_relay: Arc<dyn strangecoin_api::AcpRelay> = match node.acp.clone() {
+            Some(handler) => Arc::new(crate::blockchain::acp_relay::NodeAcpRelay::new(handler)),
+            None => Arc::new(strangecoin_api::UnavailableRelay),
+        };
         #[cfg(all(feature = "rpc", feature = "indexer", feature = "net"))]
         let activity: Arc<dyn ActivityIndex> = agent_activity
             .take()
@@ -1710,6 +1756,7 @@ pub async fn run_async() {
             height_now,
             Arc::new(MetaBatchStore::new(Arc::clone(&engine))) as Arc<dyn BatchStore>,
             signer_mode,
+            acp_relay,
         ));
         match AgentApiServer::new_live(agent_config, context).await {
             Ok(server) => {
@@ -1801,6 +1848,7 @@ pub async fn run_async() {
             acp_escrow_contract: node_acp_escrow_contract,
             acp_lifecycle_sweep_every_blocks: 0,
             acp_submitter_seed: [0u8; 32],
+            acp: None,
             #[cfg(feature = "metrics")]
             metrics: Arc::clone(&node_metrics_sync),
         };
@@ -1860,6 +1908,7 @@ pub async fn run_async() {
                     acp_escrow_contract: None,
                     acp_lifecycle_sweep_every_blocks: 0,
                     acp_submitter_seed: [0u8; 32],
+                    acp: None,
                     #[cfg(feature = "metrics")]
                     metrics: Arc::clone(&node.metrics),
                 },
@@ -2271,6 +2320,7 @@ pub mod test_support {
             acp_escrow_contract: None,
             acp_lifecycle_sweep_every_blocks: 0,
             acp_submitter_seed: [0u8; 32],
+            acp: None,
             #[cfg(feature = "metrics")]
             metrics: Arc::new(crate::metrics::Metrics::new()),
         };
@@ -2304,6 +2354,7 @@ pub mod test_support {
             acp_escrow_contract: None,
             acp_lifecycle_sweep_every_blocks: 0,
             acp_submitter_seed: [0u8; 32],
+            acp: None,
             #[cfg(feature = "metrics")]
             metrics: Arc::new(crate::metrics::Metrics::new()),
         }

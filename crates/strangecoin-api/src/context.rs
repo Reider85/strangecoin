@@ -16,6 +16,7 @@ use secp256k1::{PublicKey, SecretKey};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use crate::acp_relay::{AcpRelay, UnavailableRelay};
 use crate::activity::{ActivityIndex, UnavailableIndex};
 use crate::auth::AuthMiddleware;
 use crate::backend::AgentBackend;
@@ -105,6 +106,8 @@ pub struct ApiContext {
     pub batch_store: Arc<dyn BatchStore>,
     /// Whether this node may sign batches with derived session subkeys.
     pub signer_mode: SignerMode,
+    /// Trusted local ACP handler (AI-P09). `UnavailableRelay` by default.
+    pub acp_relay: Arc<dyn AcpRelay>,
 }
 
 impl ApiContext {
@@ -126,6 +129,7 @@ impl ApiContext {
             height_now: Arc::new(|| 0),
             batch_store: Arc::new(InMemoryBatchStore::default()),
             signer_mode: SignerMode::None,
+            acp_relay: Arc::new(UnavailableRelay),
         }
     }
 
@@ -142,6 +146,7 @@ impl ApiContext {
         height_now: HeightNow,
         batch_store: Arc<dyn BatchStore>,
         signer_mode: SignerMode,
+        acp_relay: Arc<dyn AcpRelay>,
     ) -> Self {
         ApiContext {
             session_manager,
@@ -154,6 +159,7 @@ impl ApiContext {
             height_now,
             batch_store,
             signer_mode,
+            acp_relay,
         }
     }
 

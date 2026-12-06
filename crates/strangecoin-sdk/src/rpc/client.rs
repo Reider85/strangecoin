@@ -20,6 +20,10 @@ pub const ERR_UNSUPPORTED: i64 = -32044;
 pub const ERR_RATE_LIMITED: i64 = -32045;
 pub const ERR_TOO_MANY_CONNECTIONS: i64 = -32046;
 pub const ERR_SUBSCRIPTION: i64 = -32047;
+pub const ERR_ACP_SESSION_REQUIRED: i64 = -32048;
+pub const ERR_ACP_RELAY_UNAVAILABLE: i64 = -32049;
+pub const ERR_ACP_REJECTED: i64 = -32050;
+pub const ERR_ACP_PERMISSION: i64 = -32051;
 
 #[derive(Clone, Debug)]
 pub struct RpcClient {

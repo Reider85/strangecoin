@@ -164,6 +164,16 @@ jobs:
           cargo test -p strangecoin-cli --bin cargo-strangecoin
           cargo run -p strangecoin-sdk --example agent_ts_codegen --features ts
 
+      # AI-P09: generated MCP catalogs must be byte-identical to a fresh
+      # regeneration from the crate registry, and direct/relay ACP parity
+      # must hold against the same on-chain settlement.
+      - name: MCP catalog sync + ACP relay parity (AI-P09)
+        run: |
+          cargo test -p strangecoin-sdk --test mcp_catalog_sync
+          cargo run -p strangecoin-sdk --example mcp_catalog_codegen --features codegen
+          git diff --exit-code -- sdk/catalog sdk/typescript/src/generated sdk/python/strangecoin_sdk/generated crates/strangecoin-sdk/src/mcp_catalog.rs
+          cargo test --test agent_acp_relay
+
       - name: TypeScript SDK gate (AI-P05)
         working-directory: sdk/typescript
         run: |
@@ -176,6 +186,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pytest
           python -m pytest tests/
+
+      - name: Agent cookbook smoke (AI-P09)
+        run: |
+          PYTHONPATH=sdk/python python examples/agent_cookbook/python/cookbook_b_smoke.py
 
       # Deviation 6: nextest skips doctests; `cargo test --all` used to run
       # them — keep them green without losing coverage.

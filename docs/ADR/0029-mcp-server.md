@@ -301,6 +301,14 @@ Deviations from the original (2026-11-04) text, recorded per FBP:
       always-on scripted `mcp_lifecycle_mcp_cli_sequence` covers the same
       wire ordering. Reason recorded in spec §9.1 instead of adding a
       network-dependent CI step.
+    - **Amendment 14 (AI-P09, typed SDK catalog).** The crate registry
+      (`tools::names()/schemas()`, `resources::list()/templates()`) is the
+      single source of truth for the 7 tools and 4 resources; a committed
+      generator (`strangecoin-sdk/examples/mcp_catalog_codegen.rs`, feature
+      `codegen`) emits Rust/TS/Python catalog artifacts, and
+      `tests/mcp_catalog_sync.rs` fails on drift. Manual name literals in SDK
+      helper files are replaced by generated constants; the MCP wire protocol
+      itself and spec version 2024-11-05 are unchanged.
 
 ## Consequences
 

@@ -1,9 +1,9 @@
 # Strangecoin MCP (Model Context Protocol) Server Spec
 
-**Status:** Implemented (2026-11-18 `[S4-AI-P02]`; hardened 2026-12-05 `[AI-P07]`
-— implementation notes in §11)
+**Status:** Implemented (2026-11-18 `[S4-AI-P02]`; hardened 2026-12-05 `[AI-P07]`;
+typed SDK catalog codegen 2026-12-05 `[AI-P09]` — implementation notes in §11)
 **Implementation prompts:** `analytics/prompt-stage3.md` §9 `AI-P02`,
-`analytics/prompt-stage4.md` §AI-P07
+`analytics/prompt-stage4.md` §AI-P07, §AI-P09
 **Authoritative ADR:** [ADR-0029](../ADR/0029-mcp-server.md) (Accepted)
 **Related specs:** [agent_integration.md](agent_integration.md), [acp_messages.md](acp_messages.md)
 **Invariants enforced:** #23 (MCP tool output determinism — ARCHITECT §19.5 numbering)
@@ -11,7 +11,7 @@
 limit) — ARCHITECT §19.6 numbering; see the namespace note in §11 and
 `THREAT_MODEL.md` rows `V-MCP-01/02`. V-46 (agent key theft via stdio pipe).
 **MCP spec version:** 2024-11-05 (pinned; upgrade requires ADR amendment)
-**Spec version:** 1.2
+**Spec version:** 1.3
 
 ---
 
@@ -646,6 +646,15 @@ ADR-0029 «Implementation amendments»):
 - **Threat namespace.** This spec/ADR use ARCHITECT §19.6 V-43/V-44;
   `THREAT_MODEL.md` v3.4 records the same MCP vectors as `V-MCP-01/02` to
   avoid colliding with Stage 3 snapshot V-43/V-44.
+- **AI-P09 typed catalog (spec v1.3).** The authoritative registry is
+  `crates/strangecoin-mcp/src/tools/mod.rs::{names,schemas}` and
+  `resources/mod.rs::{list,templates}` — not this prose (which has known
+  historical schema drift). `cargo run -p strangecoin-sdk --example
+  mcp_catalog_codegen --features codegen` writes Rust/TS/Python catalogs plus
+  `sdk/catalog/catalog.json`; `crates/strangecoin-sdk/tests/mcp_catalog_sync.rs`
+  proves exact name/URI/required-field parity, and CI verifies regeneration
+  produces no diff. SDK typed helpers consume those constants; manual
+  duplicate name literals in `mcp_client.rs`/`mcp.ts`/`mcp.py` were removed.
 
 ## 12. References
 

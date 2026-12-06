@@ -17,6 +17,7 @@ use strangecoin_core::economics::fee_market::FEE_SC_PER_GAS;
 use strangecoin_core::serialize::serialize_transaction;
 use strangecoin_core::types::{AgentId, CallTx, Transaction};
 
+use crate::acp_relay::{relay_error, MAX_ACP_RELAY_BYTES};
 use crate::activity::ActivityIndex;
 use crate::backend::TxConfirmation;
 use crate::context::{derive_session_subkey, subkey_address, ApiContext, BatchRecord};
@@ -28,7 +29,8 @@ pub struct MethodRegistry {
     methods: HashMap<String, Box<dyn AgentMethod + Send + Sync>>,
 }
 
-/// The 14 live methods: the AI-P04 twelve plus the two spec-named ones.
+/// The 15 live methods: the AI-P04 twelve, two spec-named ones and the
+/// AI-P09 ACP relay.
 #[derive(Debug, Clone, Copy)]
 enum MethodKind {
     GetSession,
@@ -45,6 +47,7 @@ enum MethodKind {
     SponsorTransaction,
     GetSponsorships,
     RevokeSponsorship,
+    AcpSend,
 }
 
 struct AgentMethodImpl {
@@ -131,6 +134,7 @@ impl MethodRegistry {
             SponsorTransaction,
             GetSponsorships,
             RevokeSponsorship,
+            AcpSend,
         ] {
             self.register_method(
                 kind.name(),
@@ -164,6 +168,7 @@ impl MethodRegistry {
             SponsorTransaction,
             GetSponsorships,
             RevokeSponsorship,
+            AcpSend,
         ] {
             self.register_method(
                 kind.name(),
@@ -226,7 +231,7 @@ impl MethodRegistry {
             | "agent_getNonce"
             | "agent_estimateTaskCost" => SessionPermission::ReadAccount,
             "agent_closeSession" => SessionPermission::ManageSessions,
-            "agent_signAndSubmitBatch" => {
+            "agent_signAndSubmitBatch" | "agent_acpSend" => {
                 return permissions.iter().any(|p| {
                     p.includes(&SessionPermission::SubmitTransaction)
                         || p.includes(&SessionPermission::ManageBatches)
@@ -266,6 +271,7 @@ impl MethodKind {
             MethodKind::SponsorTransaction => "agent_sponsorTransaction",
             MethodKind::GetSponsorships => "agent_getSponsorships",
             MethodKind::RevokeSponsorship => "agent_revokeSponsorship",
+            MethodKind::AcpSend => "agent_acpSend",
         }
     }
 }
@@ -315,6 +321,7 @@ impl AgentMethod for AgentMethodImpl {
             MethodKind::GetBalance => self.get_balance(session, params).await,
             MethodKind::GetNonce => self.get_nonce(session, params).await,
             MethodKind::EstimateTaskCost => self.estimate_task_cost(session, params).await,
+            MethodKind::AcpSend => self.acp_send(params).await,
             MethodKind::SponsorTx
             | MethodKind::SponsorTransaction
             | MethodKind::GetSponsorships
@@ -324,6 +331,30 @@ impl AgentMethod for AgentMethodImpl {
 }
 
 impl AgentMethodImpl {
+    async fn acp_send(&self, params: Option<Value>) -> AgentResult<Value> {
+        let ctx = self.runtime()?;
+        let params = object_params(params);
+        let frame = params
+            .get("frame")
+            .and_then(Value::as_str)
+            .ok_or_else(|| AgentError::invalid_parameters("agent_acpSend needs frame (hex)"))?;
+        let bytes = hex::decode(frame)
+            .map_err(|_| AgentError::invalid_parameters("agent_acpSend frame is not hex"))?;
+        if bytes.len() > MAX_ACP_RELAY_BYTES {
+            return Err(AgentError::invalid_parameters(&format!(
+                "ACP frame exceeds {MAX_ACP_RELAY_BYTES} bytes: {}",
+                bytes.len()
+            )));
+        }
+        let outcome = ctx.acp_relay.relay(&bytes).map_err(relay_error)?;
+        Ok(serde_json::json!({
+            "status": "accepted",
+            "kind": outcome.kind,
+            "sender_agent_id": outcome.sender_agent_id,
+            "escrow_txid": outcome.escrow_txid,
+        }))
+    }
+
     /// Two-step session open: challenge issue, then signature verification.
     /// Without a live context the method echoes the authenticated session
     /// (AI-P04 compatibility); that echo is not chain data.
@@ -879,7 +910,7 @@ mod tests {
         assert!(registry.contains("agent_sponsorTransaction"));
         assert!(registry.contains("agent_estimateTaskCost"));
         assert!(registry.contains("agent_sponsorTx"));
-        assert_eq!(registry.len(), 14);
+        assert_eq!(registry.len(), 15);
     }
 
     #[tokio::test]

@@ -34,6 +34,7 @@
 //! pure translation layer over [`backend::ChainBackend`], HTTP + WebSocket
 //! transports, deterministic token-bucket limits and typed honest errors.
 
+pub mod acp_relay;
 pub mod activity;
 pub mod auth;
 pub mod backend;
@@ -56,6 +57,10 @@ pub use axum;
 /// `eth_sendRawTransaction` (fail-closed before any allocation/VM work).
 pub const MAX_RAW_TX_BYTES: usize = 64 * 1024;
 
+pub use acp_relay::{
+    relay_error, AcpCaller, AcpRelay, AcpRelayError, AcpRelayOutcome, AcpSessionGate,
+    UnavailableRelay, MAX_ACP_RELAY_BYTES,
+};
 pub use activity::{ActivityIndex, ActivityQuery, ActivityRecord, UnavailableIndex};
 pub use auth::{AgentAuth, SessionToken};
 pub use backend::{

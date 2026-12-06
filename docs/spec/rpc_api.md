@@ -36,9 +36,12 @@ HTTP/WS transport (crates/strangecoin-api)
 The `agent_*` methods (AI-P04's twelve plus `agent_estimateTaskCost` /
 `agent_sponsorTx`) are served by a **separate** `AgentApiServer` listener
 (loopback `:9002`, enabled by `[rpc] agent_enabled` on top of `[rpc] enabled`).
-They are deliberately not mixed into this endpoint's dispatch: the
-`eth_*`/`sc_*` permission matrix and timeout path stay unchanged. See
-`docs/spec/agent_integration.md` and ADR-0028 Amendment C for the live
+They are deliberately not mixed into this endpoint's **generic** dispatch:
+the `eth_*`/`sc_*` permission matrix and timeout path stay unchanged. **AI-P09
+exception:** the single write method `agent_acpSend` is also accepted here
+(`:8545`) with a `Bearer` session token, so browser/Python agents can relay
+signed ACP frames; it uses the same injected relay seam as `:9002`. See
+`docs/spec/agent_integration.md` and ADR-0028 Amendment C/D for the live
 semantics (height-based sessions, signer modes, indexer-backed activity).
 
 ## 2. Transport and framing
@@ -96,6 +99,15 @@ transaction format (same bytes the MCP `submit_tx` tool accepts).
 | `sc_getWitness` | `[height \| "latest"]` → `{height, formatVersion:1, witness:"0x…"}` via `build_witness_for_block` |
 | `sc_devnetMine` | S4-core-P04, devnet only: `[hex count]` (default 1, 1..=10000) → `{from, to, count, hashes:[…]}` via injected-timestamp `craft_block_at`; `-32044` on any ordinary node |
 
+### 3.3.1 `agent_acpSend` (AI-P09, both listeners)
+
+`{"frame":"<hex of AcpEnvelope::encode_wire()>"}` with
+`Authorization: Bearer <SessionToken>` →
+`{status:"accepted", kind, sender_agent_id, escrow_txid}`. The exact bytes go
+to the node's trusted `AcpHandler` (same signature/nonce/escrow/lifecycle
+pipeline as direct P2P). Requires `[rpc] agent_enabled`; without a relay or
+session the method fails closed (`-32049`/`-32048`).
+
 ### 3.4 `eth_subscribe` / `eth_unsubscribe` (WS)
 
 Subscriptions: `newHeads` (`BlockApplied`), `logs` (tip receipts),
@@ -121,6 +133,10 @@ stalling the node; no placeholder data is synthesized.
 | `-32045` | RateLimited | Token bucket exhausted |
 | `-32046` | TooManyConnections | Connection budget exhausted |
 | `-32047` | Subscription | Subscription error (WS path) |
+| `-32048` | AgentSessionRequired | `agent_acpSend` without a valid bearer session |
+| `-32049` | AcpRelayUnavailable | No local ACP handler injected (`[rpc] agent_enabled` off) |
+| `-32050` | AcpRejected | Handler rejected the relayed envelope (signature/nonce/lifecycle/escrow) |
+| `-32051` | AgentPermissionDenied | Session lacks `SubmitTransaction`/`ManageBatches` |
 
 ## 5. Limits and rate control
 
@@ -162,6 +178,7 @@ agent_port = 9002
 agent_signer = "none"   # or "node_seed" (HKDF from keystore/node seed)
 agent_batch_executor = ""  # deployed BatchExecutor address
 agent_ttl_blocks = 3600     # height-based session/challenge TTL
+# AI-P09: agent_acpSend is additionally served on :8545 when agent_enabled=true
 ```
 
 `Config::validate` rejects zero/duplicate ports, zero limits, zero timeout,
@@ -174,6 +191,7 @@ plus `[rpc] enabled = true` yields a pure headless RPC node.
 
 ```
 crates/strangecoin-api/src/
+├── acp_relay.rs   AcpRelay/AcpSessionGate seams + honest unavailable relay (AI-P09)
 ├── server.rs      JsonRpcServer, RpcState, HTTP/batch handlers, graceful shutdown
 ├── eth.rs         eth_* dispatch + canonical JSON result builders
 ├── sc.rs          sc_* dispatch
@@ -183,6 +201,7 @@ crates/strangecoin-api/src/
 ├── error.rs       RpcError (typed codes)
 └── lib.rs         module wiring, MAX_RAW_TX_BYTES
 src/blockchain/rpc_backend.rs   impl ChainBackend for BlockchainFacade
+src/blockchain/acp_relay.rs     NodeAcpRelay + NodeAcpSessionGate over AcpHandler
 ```
 
 ## 9. Test plan
@@ -194,6 +213,7 @@ src/blockchain/rpc_backend.rs   impl ChainBackend for BlockchainFacade
 | `tests/rpc_subscribe.rs` | live WS handshake against real listener; EventBus → `newHeads`/`pendingTransactions`; unsubscribe |
 | `tests/rpc_rate_limit.rs` | per-IP bucket, connection budget, malformed payload |
 | `fuzz/fuzz_targets/jsonrpc_decode.rs` | decoder + dispatch never panic; two states agree byte-for-byte |
+| `tests/agent_acp_relay.rs` | direct/`:9002`/`:8545` parity with identical on-chain settlement; replay/tamper/oversize/missing-session typed rejects |
 
 Coverage-guided fuzz runs live in `.github/workflows/nightly.yml` (12 targets,
 1800 s each). This Windows host cannot run cargo-fuzz; locally only the
@@ -230,6 +250,13 @@ stub-harness type-check/zeroed-input run is available, and CI results are
    config/method surface (needed for bounded limits and explorer support).
 8. **Loopback only:** no config key for a public bind address; an operator
    reverse proxy is the intended exposure path.
+9. **AI-P09 dual listener:** `agent_acpSend` is exposed on both `:9002` and
+   `:8545` by operator decision. The API crate still has no `strangecoin-net`
+   dependency — a byte-level `AcpRelay` seam is injected by the node, and the
+   same `AcpHandler` instance serves P2P and both RPC paths. Peer scoring is
+   not applicable to the trusted local relay; the API per-session bucket
+   carries V-44 enforcement. Codes `-32048..-32051` extended the documented
+   range beyond the original `-32040..-32047`.
 9. **Devnet write seam (S4-core-P04):** `ChainBackend::devnet_mine` is a
    defaulted method returning `Unsupported`; only the standalone
    `sc devnet start` process overrides it. The `sc_*` dispatch is unchanged

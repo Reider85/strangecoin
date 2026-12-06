@@ -228,10 +228,14 @@ mod tests {
             let mut db = self.0.lock().unwrap();
             for op in ops {
                 match op {
-                    WriteBatchOp::Put { cf, key, value } if cf == Cf::Meta => {
+                    WriteBatchOp::Put {
+                        cf: Cf::Meta,
+                        key,
+                        value,
+                    } => {
                         db.insert(key, value);
                     }
-                    WriteBatchOp::Delete { cf, key } if cf == Cf::Meta => {
+                    WriteBatchOp::Delete { cf: Cf::Meta, key } => {
                         db.remove(&key);
                     }
                     _ => {}

@@ -184,8 +184,11 @@ locally (FBP-5).
 - `AcpClient` — signs/encodes/decodes the four ACP envelopes (`0x0E..=0x11`)
   using the P02 agent key, signing `blake3(escrow_id_bytes)` for release/refund;
   `AcpWire` is an injected byte pipe (direct P2P connection or test pair).
+  AI-P09 adds `relay_send` (exact `encode_wire()` bytes via `agent_acpSend`,
+  both listeners) and a client-side lifecycle mirror of AI-P08
+  (`acp_lifecycle.rs`: Negotiated/Tasked/Settled/Revoked/Timeout, height-only).
   Settlement is **not** executed by the SDK: the node's `EscrowSettlement`
-  owns release/refund.
+  (`RealEscrowVault` since AI-P08) owns release/refund.
 - `AgentClient` — thin `agent_*` JSON-RPC wrapper. AI-P06 wires the live node
   listener; unsupported methods still map to typed `NotAvailable`, and
   `agent_sponsorTx` remains an explicit Stage 5 stub (ADR-0032).
@@ -201,15 +204,19 @@ locally (FBP-5).
 `npm install` needs only Node.js — no Rust toolchain and no codegen step.
 Runtime covers JSON-RPC (`fetch`), tool calls and typed relay failure. The MCP
 transport is injected because pure TS cannot open a Noise-XX socket; without
-one the client fails closed with kind `Mcp`. ACP relay mode fails closed with
-`AcpRelayUnavailable` until `agent_acpSend` (AI-P09).
+one the client fails closed with kind `Mcp`. ACP relay mode uses
+`agent_acpSend` through the agent's own node; without an injected
+`RpcClient`/session token it still fails closed with `AcpRelayUnavailable`.
+Typed tool/resource helpers (7 tools + 4 resources) are generated from the MCP
+registry into `sdk/typescript/src/generated/mcp_catalog.ts`.
 
 ### 11.3 Python package (`sdk/python/`)
 
 Pure stdlib (`urllib`) pip package — works in LangChain/AutoGen/CrewAI without
 a Rust toolchain; framework wrappers import lazily and report
-`FrameworkNotInstalled` when absent. ACP relay and sponsored tx are typed
-stubs, never silent no-ops. Optional Rust FFI over `strangecoin-sdk` is a
+`FrameworkNotInstalled` when absent. ACP uses `agent_acpSend` with a bearer
+session; sponsored tx remains a typed Stage 5 stub. Typed catalog is generated
+into `strangecoin_sdk/generated/mcp_catalog.py`. Optional Rust FFI over `strangecoin-sdk` is a
 Stage 5+ option, not required by any Stage 4 test.
 
 ### 11.4 Agent devnet
@@ -243,8 +250,15 @@ settlement adapter; final balances are read from the real facade.
    on this Windows host (no Node.js/npm installed)** — CI executes it
    (FBP11 precedent).
 4. TypeScript and Python ACP helpers cannot sign/encrypt in a pure runtime:
-   they produce canonical message shapes and fail closed on relay/signing
-   until AI-P09.
+   they produce canonical message shapes and relay frames signed by a Rust
+   agent runtime; without an injected session they fail closed (AI-P09).
+5. **MCP catalog codegen (AI-P09)**: a second example
+   (`mcp_catalog_codegen`, feature `codegen`) emits Rust/TS/Python catalogs
+   from `strangecoin_mcp::tools::names/schemas` + `resources::list`; the
+   committed outputs are checked by
+   `crates/strangecoin-sdk/tests/mcp_catalog_sync.rs`. The codegen example
+   runs in CI with a regeneration-diff check (CI result not locally
+   verifiable on this host).
 5. Sponsored tx stays a typed stub; the cookbook demonstrates a batched
    transfer instead.
 6. SLIP-44 `coin_type = 1234` remains an unsubmitted ops draft; no PR link is
