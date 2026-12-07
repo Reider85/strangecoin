@@ -44,6 +44,8 @@ pub use strangecoin_storage::{
     // schema::* per S3-P07 task 1 — key constructors + version constants
     block_by_height_key,
     block_hash_index_key,
+    // snapshot (S3-P13, ADR-0026): file format + commitment verification
+    build_snapshot_bytes,
     contract_storage_key,
     contract_storage_root_key,
     decode_block_height_key,
@@ -53,7 +55,6 @@ pub use strangecoin_storage::{
     decode_schema_version,
     decode_state_history_key,
     decode_tx_index_value,
-    // snapshot (S3-P13, ADR-0026): file format + commitment verification
     default_filename,
     encode_expiry_marker_value,
     encode_schema_version,
@@ -61,6 +62,7 @@ pub use strangecoin_storage::{
     expiry_marker_key,
     export as export_snapshot,
     import as import_snapshot,
+    import_bytes as import_snapshot_bytes,
     mempool_key,
     mempool_sender_prefix,
     meta_key,
@@ -73,6 +75,7 @@ pub use strangecoin_storage::{
     sweep,
     tx_index_key,
     tx_raw_key,
+    verify_bytes as verify_snapshot_bytes,
     verify_file as verify_snapshot_file,
     CachedEngine,
     Cf,
@@ -153,6 +156,31 @@ impl Storage {
     /// The per-block engine backing this handle.
     pub fn engine(&self) -> &Arc<dyn StorageEngine> {
         &self.0
+    }
+}
+
+#[cfg(feature = "net")]
+pub struct NodeSnapshotSource {
+    engine: Arc<dyn StorageEngine>,
+    network_id: u32,
+}
+
+#[cfg(feature = "net")]
+impl NodeSnapshotSource {
+    pub fn new(engine: Arc<dyn StorageEngine>, network_id: u32) -> Self {
+        Self { engine, network_id }
+    }
+}
+
+#[cfg(feature = "net")]
+impl strangecoin_net::SnapshotSource for NodeSnapshotSource {
+    fn snapshot_bytes(&self, network_id: u32) -> Option<Vec<u8>> {
+        if network_id != self.network_id {
+            return None;
+        }
+        build_snapshot_bytes(self.engine.as_ref(), network_id)
+            .ok()
+            .map(|(_, bytes)| bytes)
     }
 }
 

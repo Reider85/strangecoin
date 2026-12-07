@@ -682,11 +682,11 @@ Precondition: тег v3.0.0-stage3 verified
 - ADR-0026 Amendment B, net+node impl, `tests/snapshot_wire.rs`, THREAT_MODEL update
 
 **КГ:**
-- [ ] Новый узел синхронизируется P2P-snapshot'ом (e2e green)
-- [ ] Forgery/staleness/network-mismatch → fail-closed reject (все 4 шага verify на wire-пути)
-- [ ] Rate limit + capability gating enforced (тесты)
-- [ ] Fallback на full-replay при недоступности snapshot-пиров (тест)
-- [ ] Коммит `[S4-res-P01] net: wire snapshot sync (GET_SNAPSHOT, commitment-first, capability gating)`
+- [x] Новый узел синхронизируется P2P-snapshot'ом (e2e green — `tests/snapshot_wire.rs`, 7/7)
+- [x] Forgery/staleness/network-mismatch → fail-closed reject (все 4 шага verify на wire-пути — storage `verify_bytes` + wire `check_snapshot_header`)
+- [x] Rate limit + capability gating enforced (тесты — отдельные bucket'ы, `SnapshotViolation`, HELLO bit `0x10`)
+- [x] Fallback на full-replay при недоступности snapshot-пиров (тест `withholding_degrades_to_full_replay` + pre-start warn)
+- [ ] Коммит `[S4-res-P01] net: wire snapshot sync (GET_SNAPSHOT, commitment-first, capability gating)` — **не создан по запросу пользователя** (changeset в working tree)
 
 ---
 

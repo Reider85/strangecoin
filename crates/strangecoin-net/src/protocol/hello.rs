@@ -60,6 +60,8 @@ pub enum Capability {
     Erlay = 0x04,
     /// Shadow-network tooling (S2-P20, Stage 6 preparation).
     Shadow = 0x08,
+    /// P2P snapshot serving (S4-res-P01, ADR-0026 Amendment B).
+    Snapshot = 0x10,
 }
 
 impl Capability {

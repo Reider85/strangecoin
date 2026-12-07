@@ -179,16 +179,10 @@ impl SnapshotHeader {
     }
 }
 
-/// Write a snapshot of `engine`'s current tip state to `out_path`.
-///
-/// `out_path` may be a directory (the ADR-0026 self-describing filename
-/// `snapshot-{height}-{state_root_hex}.scsnap` is generated inside it) or
-/// an explicit file path. Returns the header that was written.
-pub fn export(
+pub fn build_snapshot_bytes(
     engine: &dyn StorageEngine,
-    out_path: &Path,
     network_id: u32,
-) -> Result<SnapshotHeader, SnapshotError> {
+) -> Result<(SnapshotHeader, Vec<u8>), SnapshotError> {
     let tip_height = read_u64_meta(engine, META_TIP_HEIGHT)?.ok_or(SnapshotError::NoTipBlock)?;
     let tip_hash = read_hash_meta(engine, META_TIP_HASH)?.ok_or(SnapshotError::NoTipBlock)?;
     let tip_block = read_tip_block(engine, tip_height)?.ok_or(SnapshotError::NoTipBlock)?;
@@ -270,7 +264,20 @@ pub fn export(
     file.extend_from_slice(&body);
     let checksum = blake3::hash(&file);
     file.extend_from_slice(checksum.as_bytes());
+    Ok((header, file))
+}
 
+/// Write a snapshot of `engine`'s current tip state to `out_path`.
+///
+/// `out_path` may be a directory (the ADR-0026 self-describing filename
+/// `snapshot-{height}-{state_root_hex}.scsnap` is generated inside it) or
+/// an explicit file path. Returns the header that was written.
+pub fn export(
+    engine: &dyn StorageEngine,
+    out_path: &Path,
+    network_id: u32,
+) -> Result<SnapshotHeader, SnapshotError> {
+    let (header, file) = build_snapshot_bytes(engine, network_id)?;
     let target = if out_path.is_dir() || (out_path.extension().is_none() && !out_path.exists()) {
         // Directory path (existing or to-be-created): generate the
         // self-describing filename inside it.
@@ -288,22 +295,16 @@ pub fn export(
     tracing::info!(
         height = header.height,
         path = %target.display(),
-        accounts = accounts.len(),
-        slots = slot_count_src,
+        bytes = file.len(),
         "snapshot exported"
     );
     Ok(header)
 }
 
-/// Verify a snapshot file against `expected_network_id` (ADR-0026 steps
-/// a–c plus the local tip-block hash match of step d). Returns the decoded
-/// header and the raw body bytes (header-encoded ‖ body) so `import` can
-/// re-derive records without re-reading the file structure blindly.
-pub fn verify_file(
-    path: &Path,
+pub fn verify_bytes(
+    bytes: &[u8],
     expected_network_id: u32,
 ) -> Result<(SnapshotHeader, Vec<u8>), SnapshotError> {
-    let bytes = std::fs::read(path)?;
     if bytes.len() < SNAPSHOT_HEADER_LEN + SNAPSHOT_TRAILER_LEN {
         return Err(SnapshotError::Corrupt("file too short"));
     }
@@ -363,24 +364,29 @@ pub fn verify_file(
     Ok((header, rest[SNAPSHOT_HEADER_LEN..].to_vec()))
 }
 
-/// Verify `path` then write its state into `engine` in one atomic batch.
-///
-/// Fail-closed: refuses to touch a database that already carries tip meta
-/// (import is a fresh-bootstrap operation; overwriting a live chain is
-/// never implicit). After a successful import the store holds
-/// `chain_base_height` (window start), the recent-block window, tip meta
-/// and the full current state — the node reopens as a
-/// snapshot-bootstrapped chain and catches up from `height + 1`.
-pub fn import(
-    engine: &dyn StorageEngine,
+/// Verify a snapshot file against `expected_network_id` (ADR-0026 steps
+/// a–c plus the local tip-block hash match of step d). Returns the decoded
+/// header and the raw body bytes so `import` can re-derive records without
+/// re-reading the file structure blindly.
+pub fn verify_file(
     path: &Path,
+    expected_network_id: u32,
+) -> Result<(SnapshotHeader, Vec<u8>), SnapshotError> {
+    verify_bytes(&std::fs::read(path)?, expected_network_id)
+}
+
+/// Verify in-memory snapshot bytes then write their state into `engine`
+/// in one atomic batch. Fail-closed on a non-fresh database.
+pub fn import_bytes(
+    engine: &dyn StorageEngine,
+    bytes: &[u8],
     expected_network_id: u32,
 ) -> Result<SnapshotHeader, SnapshotError> {
     if engine.get(Cf::Meta, &meta_key(META_TIP_HEIGHT))?.is_some() {
         return Err(SnapshotError::NotFreshDatabase);
     }
 
-    let (header, body) = verify_file(path, expected_network_id)?;
+    let (header, body) = verify_bytes(bytes, expected_network_id)?;
     let (accounts, slots, recent_blocks) = parse_body(&body)?;
     let chain_base = recent_blocks
         .first()
@@ -454,6 +460,22 @@ pub fn import(
         "snapshot imported"
     );
     Ok(header)
+}
+
+/// Verify `path` then write its state into `engine` in one atomic batch.
+///
+/// Fail-closed: refuses to touch a database that already carries tip meta
+/// (import is a fresh-bootstrap operation; overwriting a live chain is
+/// never implicit). After a successful import the store holds
+/// `chain_base_height` (window start), the recent-block window, tip meta
+/// and the full current state — the node reopens as a
+/// snapshot-bootstrapped chain and catches up from `height + 1`.
+pub fn import(
+    engine: &dyn StorageEngine,
+    path: &Path,
+    expected_network_id: u32,
+) -> Result<SnapshotHeader, SnapshotError> {
+    import_bytes(engine, &std::fs::read(path)?, expected_network_id)
 }
 
 /// ADR-0026 self-describing filename.
@@ -956,6 +978,51 @@ mod tests {
             matches!(err, SnapshotError::Corrupt("bad magic")),
             "{err:?}"
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn in_memory_bytes_match_file_path_and_import_is_fresh_only() {
+        let engine = SnapEngine::new();
+        let seeded = seed(&engine, 15, 1000, 3);
+        let path = tmp_file("bytes");
+        let _ = std::fs::remove_file(&path);
+        let exported = export(&engine, &path, 3).expect("export");
+        let file = std::fs::read(&path).expect("read");
+        let (built_header, built_bytes) = build_snapshot_bytes(&engine, 3).expect("build");
+        assert_eq!(built_header, exported);
+        assert_eq!(built_header, seeded);
+        assert_eq!(built_bytes, file);
+
+        let (verified, _body) = verify_bytes(&built_bytes, 3).expect("verify bytes");
+        assert_eq!(verified, exported);
+        assert!(matches!(
+            verify_bytes(&built_bytes, 1),
+            Err(SnapshotError::NetworkIdMismatch { .. })
+        ));
+        let mut forged = built_bytes.clone();
+        let last = forged.len() - 1;
+        forged[last] ^= 0xff;
+        assert!(matches!(
+            verify_bytes(&forged, 3),
+            Err(SnapshotError::ChecksumMismatch)
+        ));
+
+        let fresh = SnapEngine::new();
+        let imported = import_bytes(&fresh, &built_bytes, 3).expect("import bytes");
+        assert_eq!(imported, exported);
+        let got = fresh
+            .get(
+                Cf::State,
+                b"sc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+            )
+            .expect("get")
+            .expect("present");
+        assert_eq!(decode_account(&got).expect("decode").balance(), 1000);
+        assert!(matches!(
+            import_bytes(&fresh, &built_bytes, 3),
+            Err(SnapshotError::NotFreshDatabase)
+        ));
         let _ = std::fs::remove_file(&path);
     }
 }

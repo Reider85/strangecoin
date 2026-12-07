@@ -68,6 +68,6 @@ pub use schema::{
     META_DIFFICULTY, META_SCHEMA_VERSION, META_TIP_HASH, META_TIP_HEIGHT, SCHEMA_VERSION,
 };
 pub use snapshot::{
-    default_filename, export, import, verify_file, SnapshotError, SnapshotHeader,
-    SNAPSHOT_FORMAT_VERSION, SNAPSHOT_MAGIC,
+    build_snapshot_bytes, default_filename, export, import, import_bytes, verify_bytes,
+    verify_file, SnapshotError, SnapshotHeader, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_MAGIC,
 };

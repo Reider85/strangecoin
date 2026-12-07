@@ -42,6 +42,9 @@ pub mod sync_engine;
 #[cfg(feature = "acp")]
 pub mod acp;
 
+#[cfg(feature = "snapshot")]
+pub mod snapshot;
+
 #[cfg(feature = "acp")]
 pub use acp::{
     task_hash, transition, AcpAccepted, AcpActivity, AcpActivitySink, AcpHandler, AcpHandlerConfig,
@@ -79,3 +82,5 @@ pub use shadow::{
     compare, load_blocks_file, replay_blocks, BlockResult, BlockStatus, DivergenceReport,
     ReplayConfig, ReplayReport,
 };
+#[cfg(feature = "snapshot")]
+pub use snapshot::{serve_snapshot, SnapshotSource};

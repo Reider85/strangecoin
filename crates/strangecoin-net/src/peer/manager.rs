@@ -319,13 +319,10 @@ impl PeerManager {
             .map_err(|err| NetError::Transport(err.to_string()))?;
 
         let (read_half, write_half) = Connection::split_stream(stream);
-        let connection = Arc::new(Connection::new(
-            transport,
-            write_half,
-            peer_addr,
-            peer_node_id,
-            capabilities,
-        ));
+        let mut connection =
+            Connection::new(transport, write_half, peer_addr, peer_node_id, capabilities);
+        connection.set_advertised_height(peer_hello.height);
+        let connection = Arc::new(connection);
         connection.park_read_half(read_half);
         self.register_connection(connection)?;
         tracing::info!(
@@ -399,13 +396,10 @@ impl PeerManager {
             .map_err(|_| NetError::Transport("HELLO write timed out".to_string()))??;
 
         let (read_half, write_half) = Connection::split_stream(stream);
-        let connection = Arc::new(Connection::new(
-            transport,
-            write_half,
-            peer_addr,
-            peer_node_id,
-            capabilities,
-        ));
+        let mut connection =
+            Connection::new(transport, write_half, peer_addr, peer_node_id, capabilities);
+        connection.set_advertised_height(peer_hello.height);
+        let connection = Arc::new(connection);
         connection.park_read_half(read_half);
         self.register_connection(connection.clone())?;
         tracing::info!(
@@ -429,6 +423,12 @@ impl PeerManager {
         self.pool()
             .get_connection(node_id)
             .map(|conn| conn.capabilities())
+    }
+
+    pub fn peer_advertised_height(&self, node_id: &NodeId) -> Option<u64> {
+        self.pool()
+            .get_connection(node_id)
+            .map(|conn| conn.advertised_height())
     }
 
     /// Dial candidates from the peer store (verified + unverified, not
@@ -541,6 +541,20 @@ impl PeerManager {
     /// repeated ACP fraud exactly like repeated protocol violations
     /// (V-45: reject + ban peer).
     pub fn record_acp_violation(&self, node_id: NodeId, violation: scoring::AcpViolation) {
+        self.record_event_weighted(
+            node_id,
+            BanReason::ProtocolViolation,
+            Counter::Violation,
+            violation.units(),
+        );
+    }
+
+    #[cfg(feature = "snapshot")]
+    pub fn record_snapshot_violation(
+        &self,
+        node_id: NodeId,
+        violation: scoring::SnapshotViolation,
+    ) {
         self.record_event_weighted(
             node_id,
             BanReason::ProtocolViolation,

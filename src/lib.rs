@@ -44,6 +44,8 @@ pub mod metrics;
 #[cfg(feature = "metrics-otel")]
 pub mod metrics_otel;
 pub mod network;
+#[cfg(feature = "net")]
+pub mod snapshot_wire;
 pub mod storage;
 pub mod wallet;
 
@@ -102,6 +104,8 @@ pub struct Node {
     /// SyncEngine inbox, spawned by `start_server` (ADR-0010). `None` until
     /// the server starts; the sync task and mining inherit it from here.
     pub inbox: Option<Inbox>,
+    #[cfg(feature = "net")]
+    pub snapshot_source: Option<Arc<dyn strangecoin_net::SnapshotSource>>,
     /// S2-P19: connection orchestration (Noise accept/dial, bans, scoring).
     pub peer_manager: Arc<strangecoin_net::PeerManager>,
     /// S2-P19: per-peer gossip known-sets shared by the announcer and the
@@ -178,6 +182,8 @@ impl Node {
             network_id,
             // Spawned by `start_server`.
             inbox: None,
+            #[cfg(feature = "net")]
+            snapshot_source: None,
             peer_manager: peer_manager.clone(),
             gossip_state: gossip_state.clone(),
             reconciliation_state: reconciliation_state.clone(),
@@ -338,6 +344,10 @@ impl Node {
             ));
         }
         let blockchain = Arc::clone(&self.blockchain);
+        #[cfg(feature = "net")]
+        let accept_snapshot_source = self.snapshot_source.clone();
+        #[cfg(feature = "net")]
+        let dial_snapshot_source = self.snapshot_source.clone();
         let shutdown = Arc::clone(&self.shutdown);
         let peer_manager = Arc::clone(&self.peer_manager);
         let rate_limiter = Arc::clone(&self.rate_limiter);
@@ -485,6 +495,8 @@ impl Node {
                                 reconciliation: Arc::clone(&reconciliation_state),
                                 shutdown: Arc::clone(&shutdown),
                                 acp: Some(Arc::clone(&acp_accept)),
+                                #[cfg(feature = "net")]
+                                snapshot_source: accept_snapshot_source.clone(),
                             };
                             let pm = Arc::clone(&peer_manager);
                             let sd = Arc::clone(&shutdown);
@@ -578,6 +590,8 @@ impl Node {
                                         reconciliation: Arc::clone(&recon),
                                         shutdown: Arc::clone(&sd),
                                         acp: Some(Arc::clone(&acp_dial)),
+                                        #[cfg(feature = "net")]
+                                        snapshot_source: dial_snapshot_source.clone(),
                                     };
                                     tokio::spawn(
                                         strangecoin_net::run_connection(conn, ctx).instrument(
@@ -1095,6 +1109,8 @@ async fn mining_worker_loop(
                 event_bus: event_bus.clone(),
                 network_id,
                 inbox: inbox.clone(),
+                #[cfg(feature = "net")]
+                snapshot_source: None,
                 peer_manager: peer_manager.clone(),
                 gossip_state: gossip_state.clone(),
                 reconciliation_state: reconciliation_state.clone(),
@@ -1350,6 +1366,7 @@ pub async fn run_async() {
             // S4-core-P07: `[indexer]` absent in the migrated config → off.
             indexer: Default::default(),
             metrics: Default::default(),
+            sync: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
             allow_grant_blocks: false,
@@ -1459,7 +1476,14 @@ pub async fn run_async() {
     // AI-P06: separate HKDF domain of the same node seed for agent subkeys.
     #[cfg(all(feature = "rpc", feature = "net"))]
     let agent_identity = node_identity.clone();
+    #[cfg(feature = "net")]
+    let snapshot_identity = node_identity.clone();
     let mut peer_manager_config = config.peer_manager_config();
+    #[cfg(feature = "net")]
+    if config.sync.enabled {
+        peer_manager_config.local_capabilities |=
+            strangecoin_net::protocol::hello::Capability::Snapshot.bit();
+    }
     peer_manager_config.network_json_path = Some(network_path.clone());
     let peer_manager = Arc::new(strangecoin_net::PeerManager::new(
         peer_manager_config,
@@ -1469,6 +1493,27 @@ pub async fn run_async() {
     // Create shared shutdown signal for graceful shutdown
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_ctrlc = Arc::clone(&shutdown);
+
+    #[cfg(feature = "net")]
+    {
+        let bootstrap_limiter = Arc::new(strangecoin_net::RateLimiter::new(
+            config.rate_limit_config(),
+        ));
+        if !crate::snapshot_wire::try_bootstrap(
+            &config,
+            &peer_manager,
+            &bootstrap_limiter,
+            &snapshot_identity,
+            &shutdown,
+        )
+        .await
+        {
+            warn!(
+                target = "net::snapshot",
+                "wire snapshot unavailable — continuing with headers-first full replay"
+            );
+        }
+    }
 
     let mut node = Node::new(
         listen_addr.to_string(),
@@ -1485,6 +1530,13 @@ pub async fn run_async() {
         config.acp.lifecycle_sweep_every_blocks,
         escrow_identity.agent_subkey_seed(),
     );
+    #[cfg(feature = "net")]
+    {
+        node.snapshot_source = Some(Arc::new(crate::storage::NodeSnapshotSource::new(
+            node.blockchain.storage_engine(),
+            config.network_id,
+        )) as Arc<dyn strangecoin_net::SnapshotSource>);
+    }
     node.blockchain
         .set_allow_grant_blocks(config.allow_grant_blocks);
     node.blockchain
@@ -1853,6 +1905,8 @@ pub async fn run_async() {
             event_bus: node_event_bus,
             network_id: config.network_id,
             inbox: node_inbox,
+            #[cfg(feature = "net")]
+            snapshot_source: None,
             peer_manager: node_peer_manager,
             gossip_state: node_gossip_state,
             reconciliation_state: node_reconciliation_state,
@@ -1913,6 +1967,8 @@ pub async fn run_async() {
                     event_bus: Arc::clone(&node.event_bus),
                     network_id: config.network_id,
                     inbox: node.inbox.clone(),
+                    #[cfg(feature = "net")]
+                    snapshot_source: None,
                     peer_manager: Arc::clone(&node.peer_manager),
                     gossip_state: Arc::clone(&node.gossip_state),
                     reconciliation_state: Arc::clone(&node.reconciliation_state),
@@ -2324,6 +2380,8 @@ pub mod test_support {
             network_id: crate::consensus::CHAIN_ID_REGTEST,
             // Spawned by `start_server` when the test starts a server.
             inbox: None,
+            #[cfg(feature = "net")]
+            snapshot_source: None,
             peer_manager: test_peer_manager(),
             gossip_state: Arc::new(Mutex::new(strangecoin_net::GossipState::new())),
             reconciliation_state: Arc::new(Mutex::new(
@@ -2358,6 +2416,8 @@ pub mod test_support {
             event_bus: bc.event_bus(),
             network_id: crate::consensus::CHAIN_ID_REGTEST,
             inbox,
+            #[cfg(feature = "net")]
+            snapshot_source: None,
             peer_manager: test_peer_manager(),
             gossip_state: Arc::new(Mutex::new(strangecoin_net::GossipState::new())),
             reconciliation_state: Arc::new(Mutex::new(

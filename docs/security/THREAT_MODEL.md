@@ -1,9 +1,9 @@
 # THREAT_MODEL.md — Strangecoin Threat Model (STRIDE)
 
-**Версия:** 3.4 (AI-P07)
-**Дата:** 2026-12-05
-**Статус:** Stage 4 — MCP-векторы `V-MCP-01/02` добавлены в AI-P07 (Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
-**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c)
+**Версия:** 3.5 (S4-res-P01)
+**Дата:** 2026-12-07
+**Статус:** Stage 4 — wire snapshot-векторы `V-48..V-50` добавлены в S4-res-P01 (MCP — AI-P07; Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
+**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c) + `analytics/prompt-stage4.md` S4-res-P01 (V-48..V-50 — wire snapshot eclipse/flood/freshness)
 **Связанные документы:** `INCIDENT_RESPONSE.md`, `ARCHITECT3.md`, `ROADMAP3.md`, `docs/stage1/INVARIANTS_ENFORCED.md`, `docs/stage1.5/INVARIANTS_ENFORCED.md`, `docs/stage1.5/THREAT_MODEL_STAGE1_5.md`, `docs/stage2/INVARIANTS_ENFORCED.md`, `docs/stage2/THREAT_MODEL_STAGE2.md`, `docs/stage2/RESIDUAL_RISKS_STAGE3_PLUS.md`, `docs/stage3/INVARIANTS_ENFORCED.md`, `docs/stage3/THREAT_MODEL_STAGE3.md`, `docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md`, `fuzz/README.md`
 
 ---
@@ -949,6 +949,53 @@ Reproducible builds + cosign signatures для верификации бинар
 
 ---
 
+#### V-48: Wire Snapshot Peer Eclipse / Substitution
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-48 |
+| **Название** | Eclipse-подмена snapshot-пира (S4-res-P01, ADR-0026 Amendment B) |
+| **STRIDE** | Tampering / Information Disclosure |
+| **Описание** | Атакующий контролирует единственного snapshot-capable пира и отдаёт валидный, но чужой/старый снимок: новый узел импортирует состояние из непроверенного источника, минуя честную цепочку. File-based путь (S3-P13) эту угрозу не покрывал — подмена транспортного слоя не детектировалась протоколом. |
+| **Stage 4 Mitigation (S4-res-P01, ADR-0026 Amendment B)** | **Mitigated (commitment + freshness).** Обязательны capability `Snapshot=0x10` в HELLO и Noise-XX аутентификация (`node_id = blake3(pubkey)`); commitment-first заголовок проверяется до загрузки тела; полные 4 шага `verify_bytes` (checksum → network_id → SMT root → tip/linkage) и `import_bytes` с fresh-DB guard. Freshness считается по максимуму `hello.height` среди snapshot-capable пиров; при отсутствии честного height-источника узел отказывается от снимка и уходит в full-replay. Несколько независимых snapshot-пиров — около-протокольная мера (ADR-0026 withholding residual). |
+| **Stage** | S4-res-P01 (Stage 4) |
+| **Residual Risk** | Средний. Кворумная проверка между несколькими снимками не реализована; при едином compromised-источнике с корректным commitment и свежей высотой подмена детектируется только post-catch-up link проверкой (шаг d) и мониторингом. |
+| **Monitoring** | warn-log при отказе снимка / falleback; счётчик `SnapshotViolation::{CorruptCommitment,StaleHeader}` в peer scoring; сравнение tip'ов после catch-up. |
+| **Код** | `crates/strangecoin-net/src/snapshot/{mod,client}.rs`, `protocol/snapshot.rs::check_snapshot_header`, `crates/strangecoin-storage/src/snapshot.rs::verify_bytes/import_bytes`, `src/snapshot_wire.rs` |
+| **Тест** | `tests/snapshot_wire.rs::{new_node_syncs_snapshot_over_wire_without_full_replay,forged_chunk_is_rejected_by_storage_commitment_verify,wrong_network_id_is_rejected_before_body_download,stale_snapshot_is_rejected,peer_without_snapshot_capability_is_gated_out}` |
+
+#### V-49: Snapshot Chunk Flood (serving-side DoS)
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-49 |
+| **Название** | Chunk-flood / unbounded snapshot dump (S4-res-P01) |
+| **STRIDE** | Denial of Service |
+| **Описание** | Любой пир может требовать multy-GB снимок; без отдельного лимитера один GET_SNAPSHOT инициирует неограниченную серию chunk'ов и выбиваетerving-ноду по CPU/IO/bandwidth. |
+| **Stage 4 Mitigation (S4-res-P01, ADR-0026 Amendment B)** | **Mitigated (bounded).** App-level chunk 32 KiB, общий лимит 256 MiB, ≤8192 chunk'ов; отдельные токен-бакеты `get_snapshot` (100/10s) и `snapshot_chunk` (2000/10s) плюс основной бакет ADR-0023; мусорные/дублированные/non-monotonic chunk'ы получают `SnapshotViolation::JunkChunk` (2 violation units) по ADR-0022. Сервинг доступен только при согласованном capability bit. |
+| **Stage** | S4-res-P01 (Stage 4) |
+| **Residual Risk** | Низкий. Полностью легальный 256-MiB снимок остаётся дорогим; лимиты tun-able через `rate_limit_per_type`, но не адаптируются под реальный размер state. |
+| **Monitoring** | rate-limit ban events, `SnapshotViolation::JunkChunk` рост, метрика размера отдаваемого снимка. |
+| **Код** | `crates/strangecoin-net/src/protocol/snapshot.rs` (caps), `rate_limiter.rs` (buckets), `peer/connection_loop.rs::serve_snapshot_request`, `peer/scoring.rs::SnapshotViolation` |
+| **Тест** | `tests/snapshot_wire.rs::chunk_rate_limit_is_enforced`, unit `protocol/snapshot.rs::{chunk_round_trip_and_caps,malformed_header_is_rejected}`, `peer/scoring.rs::snapshot_violations_feed_scoring_units` |
+
+#### V-50: Snapshot Freshness / Rollback via Height Gossip
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-50 |
+| **Название** | Старый валидный снимок как rollback-вектор (S4-res-P01) |
+| **STRIDE** | Tampering / Replay |
+| **Описание** | `verify_bytes` подтверждает целостность и принадлежность сети, но не свежесть: корректный снимок другой высоты принимался за актуальный (RESIDUAL_RISKS_STAGE4_PLUS §1 freshness/rollback). |
+| **Stage 4 Mitigation (S4-res-P01, ADR-0026 Amendment B)** | **Mitigated (height-based).** Заголовок снимка проверяется до скачивания тела; `header.height + max_age_blocks >= reference_tip`, где reference tip = максимум `hello.height` среди snapshot-capable пиров. Отсутствие reference height = typed fail-closed + full-replay, never fabricated freshness. Порог настраивается `[sync] max_age_blocks`. |
+| **Stage** | S4-res-P01 (Stage 4) |
+| **Residual Risk** | Низкий. Один сокрытый/подменённый пир может завысить `hello.height` (sybil-повышение reference); защита — несколько независимых пиров и peer scoring (V-1/V-17). |
+| **Monitoring** | stale-reject log с `(height, reference_tip)`; расхождение между снимком и tip'ом после catch-up. |
+| **Код** | `crates/strangecoin-net/src/protocol/snapshot.rs::check_snapshot_header`, `peer/pool.rs::advertised_height`, `src/config.rs::[sync] max_age_blocks` |
+| **Тест** | `tests/snapshot_wire.rs::stale_snapshot_is_rejected`, `withholding_degrades_to_full_replay`, unit `protocol/snapshot.rs::header_round_trip_and_commitment` |
+
+---
+
 ## 5c. MCP-Specific Vectors (добавлено AI-P07)
 
 **Namespace.** В `ARCHITECT.md` §19.6 и `docs/spec/mcp_server.md` используются
@@ -1214,7 +1261,7 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 
 | Risk | Deferred To | Mitigation Status (Stage 3) | Impact |
 |------|-------------|-----------------------------|--------|
-| Wire snapshot sync (GET_SNAPSHOT P2P) | Stage 4+ | File-based (ADR-0026); transport + rate-limit class + capability gating не реализованы; withholding residual (V-44) | Medium |
+| Wire snapshot sync (GET_SNAPSHOT P2P) | S4-res-P01 (закрыт) | Noise-XX + capability `Snapshot` + commitment-first + 4-step `verify_bytes` + отдельные bucket'ы; новые векторы V-48/V-49/V-50; withholding → честный fallback на full-replay (несколько независимых источников — ops residual) | Low–Medium |
 | Wire witness integration (gossip/sync relay) | Stage 4+ | Node-API + codec есть (S3-P11); relay-путь witness не грузит; fuzz decoder — Stage 4+ | Medium |
 | State expiry (dormant accounts из current state) | Stage 3+ (SCIP) | Stage 3 — только touch-tracking маркеры (ADR-0025); удаление current state = consensus-changing | Medium |
 | Receipts prune / contract storage prune | Stage 3+ (SCIP) | Receipts — derived, не персистятся; prune-остаток carry-over Stage 1.5/2 | Low |

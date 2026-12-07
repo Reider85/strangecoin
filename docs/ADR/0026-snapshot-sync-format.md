@@ -20,6 +20,44 @@ keeps the same semantics — decode every body account, recompute the SMT
 root, compare to the header commitment. The forge test now mutates a binary
 balance byte and still fails step (c).
 
+**Amendment B (2026-12-07, [S4-res-P01]) — P2P wire transport
+(GET_SNAPSHOT / SNAPSHOT_HEADER / SNAPSHOT_CHUNK).** This closes the
+§Transport residual without changing the `.scsnap` v2 byte format: the wire
+carries slices of the exact same file bytes. Decisions:
+
+- Tags `0x12` (`GET_SNAPSHOT`), `0x13` (`SNAPSHOT_HEADER`), `0x14`
+  (`SNAPSHOT_CHUNK`) on the existing Noise_XX encrypted transport; all are
+  gated by a `snapshot` crate feature and advertised only by nodes that
+  opt in. Without the feature the tags are unknown (log + ignore, never ban).
+- Capability `Snapshot = 0x10` in the encrypted HELLO bitfield
+  (`local & remote` negotiation). A peer that does not advertise the bit is
+  never sent a snapshot or a chunk. `hello.height` is retained on the
+  connection as the freshness signal.
+- Commitment-first: the server sends the 117-byte canonical header before
+  any body chunk. The requester checks magic, format version (2),
+  `network_id` and freshness from the header *before* downloading the body;
+  the four-step `verify_bytes` (checksum → network → SMT root → tip/linkage)
+  runs on the assembled bytes and fails closed. No state is written before
+  verification completes; import additionally keeps the fresh-DB guard.
+- Chunk payload cap 32 KiB, total file cap 256 MiB, at most 8192 chunks.
+  Chunk indexes are dense 0-based; a duplicate, out-of-range or
+  wrong-total chunk is a scoring violation, not a fatal peer error.
+- Freshness: reference tip = maximum `hello.height` among snapshot-capable
+  peers. A snapshot whose `header.height + max_age_blocks` (default 1000)
+  is below the reference tip is rejected. A requester with no usable
+  reference height degrades honestly to headers-first full replay instead
+  of accepting an unverifiable "fresh" claim.
+- Rate limits: dedicated `get_snapshot` (default `100/10s`) and
+  `snapshot_chunk` (default `2000/10s`) sub-buckets; both charge the main
+  bucket as well (ADR-0023 model). ADR-0022 scoring adds
+  `SnapshotViolation::{JunkChunk, CorruptCommitment, StaleHeader}`.
+- Availability: if all snapshot peers withhold, answer with garbage or are
+  stale, the node logs a warning and falls back to headers-first replay.
+  Correctness is preserved; only speed is lost. Multiple independent
+  snapshot peers remain the operational mitigation for V-44.
+- Wire reuses the storage crate's `verify_bytes` / `import_bytes` /
+  `build_snapshot_bytes`; no second commitment implementation is allowed.
+
 ## Context
 
 ROADMAP3 Этап 3 requires "быстрая синхронизация новых узлов без скачивания

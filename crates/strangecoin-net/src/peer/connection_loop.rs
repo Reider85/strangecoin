@@ -96,6 +96,8 @@ pub struct ConnectionContext {
     /// carry a matching `#[cfg]`).
     #[cfg(feature = "acp")]
     pub acp: Option<Arc<crate::acp::AcpHandler>>,
+    #[cfg(feature = "snapshot")]
+    pub snapshot_source: Option<Arc<dyn crate::snapshot::SnapshotSource>>,
 }
 
 /// Drive one registered connection until shutdown, EOF, timeout or ban.
@@ -282,6 +284,8 @@ fn dispatch_frame(
             }
             true
         }
+        #[cfg(feature = "snapshot")]
+        Ok(InboundMessage::GetSnapshot(request)) => serve_snapshot_request(ctx, conn, request),
         Ok(InboundMessage::KnownTag(tag)) => {
             // ACP (AI-P03): app-layer messages between agents — the handler
             // owns validation + peer scoring; the session never closes on an
@@ -647,6 +651,64 @@ fn send_gossip_messages(ctx: &ConnectionContext, node_id: NodeId, messages: &[Go
     }
 }
 
+#[cfg(feature = "snapshot")]
+fn serve_snapshot_request(
+    ctx: &ConnectionContext,
+    conn: &Connection,
+    request: crate::protocol::snapshot::SnapshotRequest,
+) -> bool {
+    use crate::protocol::snapshot::{
+        chunk_total_len, encode_snapshot_chunk, encode_snapshot_header, SnapshotChunkMsg,
+        SnapshotHeaderMsg, MAX_SNAPSHOT_CHUNKS, MAX_SNAPSHOT_CHUNK_PAYLOAD, MAX_SNAPSHOT_TOTAL,
+        SNAPSHOT_HEADER_WIRE_LEN,
+    };
+    let node_id = conn.node_id();
+    if conn.capabilities() & Capability::Snapshot.bit() == 0 {
+        return true;
+    }
+    let Some(source) = ctx.snapshot_source.as_deref() else {
+        return true;
+    };
+    let Some(bytes) = source.snapshot_bytes(request.network_id) else {
+        return true;
+    };
+    if bytes.len() > MAX_SNAPSHOT_TOTAL || bytes.len() < SNAPSHOT_HEADER_WIRE_LEN + 32 {
+        return true;
+    }
+    let chunk_count = chunk_total_len(bytes.len());
+    if chunk_count == 0 || chunk_count > MAX_SNAPSHOT_CHUNKS {
+        return true;
+    }
+    let header = encode_snapshot_header(&SnapshotHeaderMsg {
+        network_id: request.network_id,
+        total_len: bytes.len() as u64,
+        chunk_count,
+        header: bytes[..SNAPSHOT_HEADER_WIRE_LEN].to_vec(),
+    });
+    match header {
+        Ok(out) => send_or_log(ctx, node_id, &out),
+        Err(err) => {
+            warn!(target = "net::conn", peer = %node_id, error = %err, "snapshot header encode failed");
+            return true;
+        }
+    }
+    for (index, part) in bytes.chunks(MAX_SNAPSHOT_CHUNK_PAYLOAD).enumerate() {
+        match encode_snapshot_chunk(&SnapshotChunkMsg {
+            network_id: request.network_id,
+            index: index as u32,
+            total: chunk_count,
+            payload: part.to_vec(),
+        }) {
+            Ok(out) => send_or_log(ctx, node_id, &out),
+            Err(err) => {
+                warn!(target = "net::conn", peer = %node_id, error = %err, "snapshot chunk encode failed");
+                break;
+            }
+        }
+    }
+    true
+}
+
 fn send_or_log(ctx: &ConnectionContext, node_id: NodeId, payload: &[u8]) {
     if let Err(err) = ctx.peer_manager.send_to_peer(&node_id, payload) {
         debug!(
@@ -685,6 +747,10 @@ fn message_type(tag: u8) -> Option<MessageType> {
         crate::protocol::acp::MSG_ACP_SETTLE => Some(MessageType::AcpSettle),
         #[cfg(feature = "acp")]
         crate::protocol::acp::MSG_ACP_REVOKE => Some(MessageType::AcpRevoke),
+        #[cfg(feature = "snapshot")]
+        crate::protocol::snapshot::MSG_GET_SNAPSHOT => Some(MessageType::GetSnapshot),
+        #[cfg(feature = "snapshot")]
+        crate::protocol::snapshot::MSG_SNAPSHOT_CHUNK => Some(MessageType::SnapshotChunk),
         _ => None,
     }
 }

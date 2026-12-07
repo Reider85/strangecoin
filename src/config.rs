@@ -342,6 +342,30 @@ impl MetricsConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub snapshot_peers: Vec<SocketAddr>,
+    #[serde(default = "default_snapshot_max_age_blocks")]
+    pub max_age_blocks: u64,
+}
+
+fn default_snapshot_max_age_blocks() -> u64 {
+    1000
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            snapshot_peers: Vec::new(),
+            max_age_blocks: default_snapshot_max_age_blocks(),
+        }
+    }
+}
+
 impl Default for IndexerConfig {
     fn default() -> Self {
         IndexerConfig {
@@ -475,6 +499,9 @@ pub struct Config {
     pub indexer: IndexerConfig,
     #[serde(default)]
     pub metrics: MetricsConfig,
+    /// Wire snapshot bootstrap surface (S4-res-P01, ADR-0026 Amendment B).
+    #[serde(default)]
+    pub sync: SyncConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -630,6 +657,10 @@ pub struct RateLimitPerTypeConfig {
     /// `ACP_REVOKE` sub-bucket (spec §7: 10/1s).
     #[serde(default = "default_rl_acp_revoke")]
     pub acp_revoke: String,
+    #[serde(default = "default_rl_get_snapshot")]
+    pub get_snapshot: String,
+    #[serde(default = "default_rl_snapshot_chunk")]
+    pub snapshot_chunk: String,
 }
 
 fn default_rl_inv() -> String {
@@ -669,6 +700,14 @@ fn default_rl_acp_settle() -> String {
 fn default_rl_acp_revoke() -> String {
     // capacity 10 / window 10 s ⇒ refill 1/s (spec §7 `revoke_refill = 1`).
     "10/10s".into()
+}
+
+fn default_rl_get_snapshot() -> String {
+    "100/10s".into()
+}
+
+fn default_rl_snapshot_chunk() -> String {
+    "2000/10s".into()
 }
 
 // S2-P17 peer-scoring defaults — mirrors of strangecoin_net::peer::scoring
@@ -726,6 +765,8 @@ impl Default for RateLimitPerTypeConfig {
             acp_task: default_rl_acp_task(),
             acp_settle: default_rl_acp_settle(),
             acp_revoke: default_rl_acp_revoke(),
+            get_snapshot: default_rl_get_snapshot(),
+            snapshot_chunk: default_rl_snapshot_chunk(),
         }
     }
 }
@@ -870,6 +911,13 @@ impl Config {
                 "allow_zero_state_root is only permitted on regtest (network_id = 3)".into(),
             ));
         }
+        if self.sync.enabled
+            && (self.sync.snapshot_peers.is_empty() || self.sync.max_age_blocks == 0)
+        {
+            return Err(StrangecoinError::ConfigError(
+                "[sync] enabled requires non-empty snapshot_peers and max_age_blocks > 0".into(),
+            ));
+        }
         if self.network.max_peers == 0 {
             return Err(StrangecoinError::ConfigError(
                 "max_peers must be > 0".into(),
@@ -988,6 +1036,8 @@ impl Config {
                 ("acp_task", &pt.acp_task),
                 ("acp_settle", &pt.acp_settle),
                 ("acp_revoke", &pt.acp_revoke),
+                ("get_snapshot", &pt.get_snapshot),
+                ("snapshot_chunk", &pt.snapshot_chunk),
             ] {
                 if let Err(err) = strangecoin_net::rate_limiter::parse_rate_spec(spec) {
                     return Err(StrangecoinError::ConfigError(format!(
@@ -1259,6 +1309,8 @@ impl Config {
             acp_task: spec(&pt.acp_task, defaults.acp_task),
             acp_settle: spec(&pt.acp_settle, defaults.acp_settle),
             acp_revoke: spec(&pt.acp_revoke, defaults.acp_revoke),
+            get_snapshot: spec(&pt.get_snapshot, defaults.get_snapshot),
+            snapshot_chunk: spec(&pt.snapshot_chunk, defaults.snapshot_chunk),
             ban_threshold: self.network.rate_limit_ban_threshold,
             ban_window: Duration::from_secs(self.network.rate_limit_ban_window_sec),
             ban_duration: Duration::from_secs(self.network.rate_limit_ban_duration_sec),
@@ -1281,6 +1333,7 @@ impl Default for Config {
             explorer: ExplorerConfig::default(),
             indexer: IndexerConfig::default(),
             metrics: MetricsConfig::default(),
+            sync: SyncConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
             allow_grant_blocks: false,
@@ -1960,6 +2013,83 @@ mod tests {
         let rl = Config::default().rate_limit_config();
         let dflt = strangecoin_net::RateLimitConfig::default();
         assert_eq!(rl, dflt);
+    }
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn snapshot_rate_buckets_map_from_config() {
+        let cfg = Config {
+            network: NetworkConfig {
+                rate_limit_per_type: RateLimitPerTypeConfig {
+                    get_snapshot: "20/10s".into(),
+                    snapshot_chunk: "400/10s".into(),
+                    ..RateLimitPerTypeConfig::default()
+                },
+                ..Config::default().network
+            },
+            ..Config::default()
+        };
+        cfg.validate().expect("snapshot specs are valid");
+        let rl = cfg.rate_limit_config();
+        assert_eq!(rl.get_snapshot.capacity, 20);
+        assert_eq!(rl.get_snapshot.refill, 2);
+        assert_eq!(rl.snapshot_chunk.capacity, 400);
+        assert_eq!(rl.snapshot_chunk.refill, 40);
+
+        let bad = Config {
+            network: NetworkConfig {
+                rate_limit_per_type: RateLimitPerTypeConfig {
+                    snapshot_chunk: "garbage".into(),
+                    ..RateLimitPerTypeConfig::default()
+                },
+                ..Config::default().network
+            },
+            ..Config::default()
+        };
+        assert!(bad.validate().is_err(), "malformed snapshot spec must fail");
+    }
+
+    #[test]
+    fn sync_config_defaults_parse_and_validate() {
+        let defaults = Config::default().sync;
+        assert!(!defaults.enabled);
+        assert!(defaults.snapshot_peers.is_empty());
+        assert_eq!(defaults.max_age_blocks, 1000);
+
+        let raw = r#"
+            network_id = 3
+            node = { mode = "full" }
+            log_level = "info"
+            data_dir = "./data"
+
+            [network]
+            listen_addr = "127.0.0.1:8081"
+            seeds = []
+            max_peers = 50
+
+            [storage]
+            path = "./data/rocksdb"
+
+            [sync]
+            enabled = true
+            snapshot_peers = ["127.0.0.1:8082", "127.0.0.1:8083"]
+            max_age_blocks = 500
+        "#;
+        let cfg: Config = toml::from_str(raw).expect("[sync] must parse");
+        cfg.validate().expect("valid sync config");
+        assert!(cfg.sync.enabled);
+        assert_eq!(cfg.sync.snapshot_peers.len(), 2);
+        assert_eq!(cfg.sync.max_age_blocks, 500);
+
+        let invalid = Config {
+            sync: SyncConfig {
+                enabled: true,
+                snapshot_peers: Vec::new(),
+                max_age_blocks: 500,
+            },
+            ..Config::default()
+        };
+        assert!(invalid.validate().is_err(), "enabled needs snapshot peers");
     }
 
     #[test]

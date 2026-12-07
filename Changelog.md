@@ -6,7 +6,7 @@
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-12-07
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -15,7 +15,9 @@ confirmed by commits).
   (MCP server), ADR-0030 (ACP transport + Amendment A: real settlement),
   ADR-0031 (professional UI, Amendments A–G), ADR-0036 (web UI stack:
   SolidJS + Vite + TS, npm pin policy — Amendments for S4-ui-P01/P02/B),
-  ADR-0024 Amendment C (indexer ACP payload + escrow lifecycle projections).
+  ADR-0024 Amendment C (indexer ACP payload + escrow lifecycle projections),
+  ADR-0026 Amendment B (P2P snapshot wire transport: commitment-first,
+  capability gating, freshness by height, dedicated rate-limit buckets).
 - **MCP** (AI-P02): `crates/strangecoin-mcp/` — 7 tools, 4 resources, JSON-RPC
   2.0 with Ed25519-signed responses, stdio + Noise-XX-over-HTTP/SSE; in-process
   `[mcp]` surface and `--mcp-stdio` mode.
@@ -35,6 +37,15 @@ confirmed by commits).
    `tests/agent_acp_relay.rs` proves identical on-chain settlement. Breaking:
    `ApiContext::new_live` gained a relay argument; `AcpClient::relay_send`
    now takes `(RpcClient, token, envelope)` instead of returning a stub.
+- **Wire snapshot sync** (S4-res-P01): new P2P `GET_SNAPSHOT` /
+  `SNAPSHOT_HEADER` / `SNAPSHOT_CHUNK` messages (`0x12..=0x14`, feature
+  `strangecoin-net/snapshot`) carry the unchanged `.scsnap` v2 bytes over the
+  existing Noise-XX transport. Commitment-first header check, 32 KiB chunks,
+  256 MiB cap, HELLO capability `Snapshot=0x10`, freshness by peer-advertised
+  height (`[sync]`), dedicated `get_snapshot`/`snapshot_chunk` buckets and
+  `SnapshotViolation` scoring. A fresh node imports before `Node::new` and
+  falls back honestly to full replay if no snapshot peer is usable;
+  `tests/snapshot_wire.rs` (7 tests). THREAT_MODEL v3.5 adds V-48..V-50.
 - **JSON-RPC server** (S4-core-P01): production `eth_*`/`sc_*` surface wired
   into the node — HTTP `/rpc` + WS `/ws` on axum, `ChainBackend` over
   `BlockchainFacade`, EventBus-driven subscriptions, opt-in `[rpc]` config and

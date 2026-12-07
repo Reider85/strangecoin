@@ -35,6 +35,7 @@ pub struct Connection {
     node_id: NodeId,
     peer_addr: SocketAddr,
     capabilities: u32,
+    advertised_height: u64,
     transport: Mutex<NoiseTransport>,
     write: OwnedWriteHalf,
     /// Read half parked until the async read worker picks it up
@@ -61,6 +62,7 @@ impl Connection {
             node_id,
             peer_addr,
             capabilities,
+            advertised_height: 0,
             transport: Mutex::new(transport),
             write,
             read_half: Mutex::new(None),
@@ -89,6 +91,14 @@ impl Connection {
     /// Negotiated capability bitfield (`local & remote`, S2-P10).
     pub fn capabilities(&self) -> u32 {
         self.capabilities
+    }
+
+    pub fn set_advertised_height(&mut self, height: u64) {
+        self.advertised_height = height;
+    }
+
+    pub fn advertised_height(&self) -> u64 {
+        self.advertised_height
     }
 
     /// Transport lock for the read path (the connection loop decrypts each

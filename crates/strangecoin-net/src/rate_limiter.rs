@@ -86,6 +86,10 @@ pub enum MessageType {
     /// `ACP_REVOKE` (spec §7: 10 burst / 1 per s).
     #[cfg(feature = "acp")]
     AcpRevoke,
+    #[cfg(feature = "snapshot")]
+    GetSnapshot,
+    #[cfg(feature = "snapshot")]
+    SnapshotChunk,
 }
 
 /// Legacy Stage 1 classification, kept as the type-to-sub-bucket mapping
@@ -220,6 +224,10 @@ pub struct RateLimitConfig {
     /// `ACP_REVOKE` sub-bucket (spec §7: 10/1s).
     #[cfg(feature = "acp")]
     pub acp_revoke: BucketSpec,
+    #[cfg(feature = "snapshot")]
+    pub get_snapshot: BucketSpec,
+    #[cfg(feature = "snapshot")]
+    pub snapshot_chunk: BucketSpec,
     /// Violations (inside `ban_window`) that trigger the fast-path ban.
     pub ban_threshold: u32,
     /// Rolling violation window.
@@ -245,6 +253,10 @@ impl Default for RateLimitConfig {
             acp_settle: BucketSpec::new(20, 2),
             #[cfg(feature = "acp")]
             acp_revoke: BucketSpec::new(10, 1),
+            #[cfg(feature = "snapshot")]
+            get_snapshot: BucketSpec::new(100, 10),
+            #[cfg(feature = "snapshot")]
+            snapshot_chunk: BucketSpec::new(2000, 200),
             ban_threshold: 5,
             ban_window: Duration::from_secs(60),
             ban_duration: Duration::from_secs(300),
@@ -390,6 +402,17 @@ impl PeerRateLimiter {
             TokenBucket::with_spec(config.block, now),
         );
         per_type_buckets.insert(MessageType::Tx, TokenBucket::with_spec(config.tx, now));
+        #[cfg(feature = "snapshot")]
+        {
+            per_type_buckets.insert(
+                MessageType::GetSnapshot,
+                TokenBucket::with_spec(config.get_snapshot, now),
+            );
+            per_type_buckets.insert(
+                MessageType::SnapshotChunk,
+                TokenBucket::with_spec(config.snapshot_chunk, now),
+            );
+        }
         // ACP sub-buckets (AI-P03, ADR-0030 spec §7 — V-44 spam surfacing).
         #[cfg(feature = "acp")]
         {

@@ -84,6 +84,7 @@ minisketch = ["dep:minisketch-rs"]
 # production node speaks ACP. A build without the feature treats ACP tags as
 # unknown future messages — log + ignore (S2-P18 forward-compat), never a ban.
 acp = ["dep:secp256k1"]
+snapshot = []
 
 [dev-dependencies]
 # `test-util` powers `#[tokio::test(start_paused = true)]` — the simulated

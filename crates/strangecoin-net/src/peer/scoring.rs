@@ -336,6 +336,59 @@ pub fn record_acp_violation(record: &mut PeerRecord, violation: AcpViolation) {
     record.violation_count = record.violation_count.saturating_add(violation.units());
 }
 
+#[cfg(feature = "snapshot")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotViolation {
+    JunkChunk,
+    CorruptCommitment,
+    StaleHeader,
+}
+
+#[cfg(feature = "snapshot")]
+impl SnapshotViolation {
+    pub fn units(self) -> u32 {
+        match self {
+            SnapshotViolation::JunkChunk => 2,
+            SnapshotViolation::CorruptCommitment => 6,
+            SnapshotViolation::StaleHeader => 4,
+        }
+    }
+}
+
+#[cfg(feature = "snapshot")]
+pub fn record_snapshot_violation(record: &mut PeerRecord, violation: SnapshotViolation) {
+    record.violation_count = record.violation_count.saturating_add(violation.units());
+}
+
+#[cfg(all(test, feature = "snapshot"))]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_violations_feed_scoring_units() {
+        assert_eq!(SnapshotViolation::JunkChunk.units(), 2);
+        assert_eq!(SnapshotViolation::StaleHeader.units(), 4);
+        assert_eq!(SnapshotViolation::CorruptCommitment.units(), 6);
+        let mut record = PeerRecord {
+            node_id: crate::noise::NodeId::from_public_bytes([0; 32]),
+            addr: "127.0.0.1:1".parse().expect("addr"),
+            last_seen: Instant::now(),
+            score: 1.0,
+            latency_ewma: Duration::ZERO,
+            invalid_count: 0,
+            violation_count: 0,
+            uptime_seconds: 0,
+            observed_seconds: 0,
+            uptime_anchor: Instant::now(),
+            responsive_since_anchor: false,
+            verified: false,
+        };
+        record_snapshot_violation(&mut record, SnapshotViolation::JunkChunk);
+        record_snapshot_violation(&mut record, SnapshotViolation::CorruptCommitment);
+        assert_eq!(record.violation_count, 8);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

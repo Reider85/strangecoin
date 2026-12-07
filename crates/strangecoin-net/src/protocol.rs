@@ -21,6 +21,9 @@ pub mod hello;
 #[cfg(feature = "acp")]
 pub mod acp;
 
+#[cfg(feature = "snapshot")]
+pub mod snapshot;
+
 /// Framing/parse size violation, folded into the Stage 2 `NetError`
 /// taxonomy (S2-P06 migration): a malformed or over-sized peer message is a
 /// protocol violation. Keeps the legacy `size limit exceeded: {0}` payload
@@ -61,10 +64,11 @@ pub const MAX_BLOCKS_BATCH: usize = 128;
 /// `0x0E..=0x11`. Anything outside this set — including the removed v0.8.6
 /// text protocol — is an unknown *future* message type.
 const ACP_TAG_COUNT: usize = if cfg!(feature = "acp") { 4 } else { 0 };
+const SNAPSHOT_TAG_COUNT: usize = if cfg!(feature = "snapshot") { 3 } else { 0 };
 
 /// Size of [`KNOWN_TAGS`] — 13 Stage 2 tags + 4 ACP tags under the
-/// `acp` feature.
-pub const KNOWN_TAGS_LEN: usize = 13 + ACP_TAG_COUNT;
+/// `acp` feature + 3 snapshot tags under the `snapshot` feature.
+pub const KNOWN_TAGS_LEN: usize = 13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT;
 
 /// Every known first-byte tag (see [`ACP_TAG_COUNT`] for the gated tail).
 pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
@@ -89,6 +93,12 @@ pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
     acp::MSG_ACP_SETTLE,
     #[cfg(feature = "acp")]
     acp::MSG_ACP_REVOKE,
+    #[cfg(feature = "snapshot")]
+    snapshot::MSG_GET_SNAPSHOT,
+    #[cfg(feature = "snapshot")]
+    snapshot::MSG_SNAPSHOT_HEADER,
+    #[cfg(feature = "snapshot")]
+    snapshot::MSG_SNAPSHOT_CHUNK,
 ];
 
 /// Whether `tag` is a message type this build knows ([`KNOWN_TAGS`]).
@@ -118,6 +128,8 @@ pub enum InboundMessage {
     GetHeaders(u64),
     /// `GET_BLOCKS [0x03]` — fully decoded requested hashes.
     GetBlocks(Vec<[u8; 32]>),
+    #[cfg(feature = "snapshot")]
+    GetSnapshot(snapshot::SnapshotRequest),
     /// A known tag whose body belongs to another codec (`HEADERS`/`BLOCKS`
     /// responses, `ADDR`, gossip `0x06..=0x0C`) — parse it one layer up.
     KnownTag(u8),
@@ -138,6 +150,10 @@ pub fn decode_message(bytes: &[u8]) -> Result<InboundMessage, NetError> {
     match tag {
         MSG_GET_HEADERS => parse_get_headers(bytes).map(InboundMessage::GetHeaders),
         MSG_GET_BLOCKS => parse_get_blocks(bytes).map(InboundMessage::GetBlocks),
+        #[cfg(feature = "snapshot")]
+        snapshot::MSG_GET_SNAPSHOT => {
+            snapshot::parse_get_snapshot(bytes).map(InboundMessage::GetSnapshot)
+        }
         t if is_known_tag(t) => Ok(InboundMessage::KnownTag(t)),
         _ => Ok(InboundMessage::UnknownMessage(bytes.to_vec())),
     }
@@ -681,8 +697,14 @@ mod tests {
 
     #[test]
     fn decode_message_marks_known_non_request_tags_as_known() {
+        #[cfg(feature = "snapshot")]
+        let fully_decoded = |tag: u8| {
+            tag == MSG_GET_HEADERS || tag == MSG_GET_BLOCKS || tag == snapshot::MSG_GET_SNAPSHOT
+        };
+        #[cfg(not(feature = "snapshot"))]
+        let fully_decoded = |tag: u8| tag == MSG_GET_HEADERS || tag == MSG_GET_BLOCKS;
         for tag in KNOWN_TAGS {
-            if tag == MSG_GET_HEADERS || tag == MSG_GET_BLOCKS {
+            if fully_decoded(tag) {
                 continue; // fully decoded above / malformed → Err
             }
             assert_eq!(
