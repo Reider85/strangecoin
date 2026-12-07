@@ -73,6 +73,50 @@ revert path); the console labels that as a known limitation instead of
 fabricating history. Node and indexer databases remain physically separate
 (Amendment B unchanged).
 
+**Amendment D (2026-12-08, `[S4-res-P02]`) — P2P witness wire semantics (v1 format).**
+Stage 3 left the canonical state-witness codec and `verify_incoming_block_with_witness`
+as node-API only; the residual risk was that a block arriving on the wire with a
+missing/forged witness was never exercised because witnesses did not travel on
+the wire at all. This amendment fixes the wire semantics before code lands:
+
+- **Two new tagged messages** behind the `witness` net feature (enabled by the
+  root `net` feature): `GET_WITNESS = 0x15` (`network_id` BE + 32-byte block hash)
+  and `WITNESS = 0x16` (same envelope + BE length + canonical witness bytes).
+  Tags are appended after S4-res-P01's `0x12..=0x14`; unknown tags keep the
+  S2-P18 log-and-ignore forward-compatibility rule. HELLO advertises
+  `Capability::Witness = 0x20` **only when `[sync] enabled`**, matching the
+  snapshot capability gate; a peer without the bit is never sent a witness.
+- **Canonical codec v1 is reused verbatim** (`WITNESS_FORMAT_VERSION = 1`,
+  `serialize_state_witness`/`deserialize_state_witness` from
+  `strangecoin-core`): no new witness body format, no version bump here. The
+  wire envelope only caps the body size and validates framing before
+  allocation. `WITNESS_FORMAT_VERSION = 2` with storage-sibling proofs belongs
+  to S4-res-P03 and is negotiated through capability/version, never by
+  silently reinterpreting v1 bytes.
+- **Witness is optional to the block and addressed by block hash**, in the
+  full-node-serves-light-peer model: a requester that already has a verified
+  parent root may ask any witness-capable peer for the witness of a known
+  block hash. The response is not a consensus input — it is an attestation
+  whose acceptance requires `verify_block_stateless(parent_root, block,
+  chain_id, witness)` to succeed against that already-verified parent.
+- **Fail-closed reception:** malformed envelope, wrong network id / block
+  hash, decoder rejection, or stateless verification failure all reject the
+  witness, never fall back to trusting it; the requesting peer records a
+  `WitnessViolation` (units feed the S2-P17 scoring ladder). Absence of a
+  witness-capable peer or capability mismatch is an honest typed error, not a
+  fabricated verification success.
+- **Deep-history witness cache is an implementation detail**: an in-memory
+  LRU on the full node keyed by `block_hash` (content-addressed, therefore
+  reorg-safe), capacity `[sync] witness_cache_capacity` (`0` = off), reusing
+  the `CachedEngine` LRU pattern (`lru = "=0.19.0"`, deterministic eviction,
+  no clock/RNG). A cached witness is byte-identical to the freshly built one
+  (BF-S3-P04 equivalence), so eviction order cannot change a verification
+  result. No storage schema or `SCHEMA_VERSION` change.
+- **Fuzzing:** `fuzz_targets/state_witness_decode.rs` drives the pure core
+  decoder with a round-trip property; coverage-guided runs live in the
+  nightly matrix (CI-only), with the documented stub-harness fallback on the
+  Windows host.
+
 ## Context
 
 ADR-0008 (Accepted) decided *that* Strangecoin migrates from `rusty-leveldb`

@@ -360,6 +360,62 @@ pub fn record_snapshot_violation(record: &mut PeerRecord, violation: SnapshotVio
     record.violation_count = record.violation_count.saturating_add(violation.units());
 }
 
+#[cfg(feature = "witness")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WitnessViolation {
+    /// Bad envelope framing / network id / block hash.
+    Malformed,
+    /// Canonical v1 decode failed or the witness body is forged.
+    Forged,
+    /// The requested witness is absent from the peer.
+    Missing,
+}
+
+#[cfg(feature = "witness")]
+impl WitnessViolation {
+    pub fn units(self) -> u32 {
+        match self {
+            WitnessViolation::Malformed => 2,
+            WitnessViolation::Forged => 6,
+            WitnessViolation::Missing => 4,
+        }
+    }
+}
+
+#[cfg(feature = "witness")]
+pub fn record_witness_violation(record: &mut PeerRecord, violation: WitnessViolation) {
+    record.violation_count = record.violation_count.saturating_add(violation.units());
+}
+
+#[cfg(all(test, feature = "witness"))]
+mod witness_tests {
+    use super::*;
+
+    #[test]
+    fn witness_violations_feed_scoring_units() {
+        assert_eq!(WitnessViolation::Malformed.units(), 2);
+        assert_eq!(WitnessViolation::Missing.units(), 4);
+        assert_eq!(WitnessViolation::Forged.units(), 6);
+        let mut record = PeerRecord {
+            node_id: crate::noise::NodeId::from_public_bytes([0; 32]),
+            addr: "127.0.0.1:1".parse().expect("addr"),
+            last_seen: Instant::now(),
+            score: 1.0,
+            latency_ewma: Duration::ZERO,
+            invalid_count: 0,
+            violation_count: 0,
+            uptime_seconds: 0,
+            observed_seconds: 0,
+            uptime_anchor: Instant::now(),
+            responsive_since_anchor: false,
+            verified: false,
+        };
+        record_witness_violation(&mut record, WitnessViolation::Malformed);
+        record_witness_violation(&mut record, WitnessViolation::Forged);
+        assert_eq!(record.violation_count, 8);
+    }
+}
+
 #[cfg(all(test, feature = "snapshot"))]
 mod snapshot_tests {
     use super::*;

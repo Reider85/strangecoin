@@ -62,6 +62,8 @@ pub enum Capability {
     Shadow = 0x08,
     /// P2P snapshot serving (S4-res-P01, ADR-0026 Amendment B).
     Snapshot = 0x10,
+    /// P2P state-witness serving (S4-res-P02, ADR-0024 Amendment D).
+    Witness = 0x20,
 }
 
 impl Capability {

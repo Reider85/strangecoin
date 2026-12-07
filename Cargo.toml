@@ -62,6 +62,9 @@ aes-gcm = "0.10"
 secp256k1 = { version = "0.29", features = ["rand-std", "serde", "global-context", "recovery"] }
 thiserror = "2"
 hex = "0.4"
+# S4-res-P02 witness LRU: exact pin per Stage 3 pin policy (data-layout-adjacent
+# read cache; same version as the storage crate's CachedEngine).
+lru = "=0.19.0"
 blake3 = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "=0.3.20", features = ["env-filter", "fmt"] }
@@ -101,7 +104,7 @@ default = ["net", "vm-wasm", "gui", "mcp", "ui", "rpc", "faucet"]
 # node speaks ACP over its Noise connections; the net crate keeps `acp`
 # default-off so a bare `-p strangecoin-net` build compiles both feature
 # states (КГ runs `cargo test -p strangecoin-net --features acp`).
-net = ["dep:strangecoin-net", "strangecoin-net/acp", "strangecoin-net/snapshot"]
+net = ["dep:strangecoin-net", "strangecoin-net/acp", "strangecoin-net/snapshot", "strangecoin-net/witness"]
 vm-wasm = ["dep:strangecoin-vm-wasm"]
 gui = ["dep:eframe"]
 # Marker feature for the dev-only `migrate-leveldb` tooling example and the

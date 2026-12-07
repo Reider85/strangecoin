@@ -5723,6 +5723,7 @@ dependencies = [
  "futures-util",
  "hex",
  "http-body-util",
+ "lru",
  "opentelemetry",
  "opentelemetry_sdk",
  "pbkdf2",

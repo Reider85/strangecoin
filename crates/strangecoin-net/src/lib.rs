@@ -45,6 +45,11 @@ pub mod acp;
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
 
+/// State-witness relay (S4-res-P02, ADR-0024 Amendment D). Gated on the
+/// `witness` feature with its wire tags and dispatch.
+#[cfg(feature = "witness")]
+pub mod witness;
+
 #[cfg(feature = "acp")]
 pub use acp::{
     task_hash, transition, AcpAccepted, AcpActivity, AcpActivitySink, AcpHandler, AcpHandlerConfig,
@@ -84,3 +89,5 @@ pub use shadow::{
 };
 #[cfg(feature = "snapshot")]
 pub use snapshot::{serve_snapshot, SnapshotSource};
+#[cfg(feature = "witness")]
+pub use witness::{serve_witness, WitnessSource};

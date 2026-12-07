@@ -25,6 +25,7 @@ deterministic value is a pass.**
 | `jsonrpc_decode` | JSON-RPC 2.0 request decoder + `eth_*`/`sc_*` dispatch over two independent mock backends (S4-core-P01, invariant #23) | no panic; deserialization failures / typed RPC errors are passes; any successfully decoded request produces byte-identical serialized output on both states |
 | `acp_settlement_decoder` | all four EscrowVault calldata codecs incl. the AI-P08 signature-free `refund_timeout` frame (ADR-0030 Amendment A) | no panic; decode or typed `EscrowCodecError`; trailing bytes never accepted |
 | `acp_lifecycle` | all five ACP lifecycle transitions over fuzzed records/events (AI-P08, ADR-0030 Amendment A) | no panic; legal advance or typed `LifecycleError`; state tags round-trip |
+| `state_witness_decode` | canonical state-witness v1 decoder on arbitrary bytes (S4-res-P02, ADR-0024 Amendment D) | no panic; decode or typed error; on success `serialize_state_witness` returns the input byte-for-byte |
 
 ### Differential methodology
 
@@ -73,6 +74,7 @@ cargo fuzz run noise_handshake -- -max_total_time=600
 cargo fuzz run gossip_inv -- -max_total_time=600
 cargo fuzz run compact_blocks_fill_up -- -max_total_time=600
 cargo fuzz run erlay_reconciliation -- -max_total_time=600
+cargo fuzz run state_witness_decode -- -max_total_time=600
 ```
 
 Requires a nightly toolchain; libFuzzer + ASan provide coverage guidance and
@@ -170,12 +172,13 @@ zeroed `Unstructured` buffer:
 | 2026-10-29 | stub-harness zeroed-input run | 4 | 0 | one deterministic zeroed input per target; all bodies complete |
 | 2026-11-18 | stub-harness run (AI-P02) | 1 | 0 | `mcp_determinism`: zeroed + 8 sample inputs across every dispatch arm, no panic; harness = temp crate with a stub `fuzz_target!` macro over the real target source (S2-P21 approach) |
 | 2026-11-19 | stub-harness run (AI-P03) | 1 | 0 | `acp_handler`: zeroed + raw-lane + signed-lane + tampered-lane (incl. tag-byte tamper and a 70 KiB oversize frame) inputs, no panic; the harness caught one over-strict contract in the target itself (write-ahead nonce consumption on post-auth rejects — ADR-0030 §6.2), fixed before green; same stub-crate approach (CARGO_TARGET_DIR on an ASCII path — the temp dir under the non-ASCII profile breaks GNU ld) |
+| 2026-12-08 | stub-harness run (S4-res-P02) | 1 | 0 | `state_witness_decode`: 8 deterministic inputs (empty, 1/64/256 zero/0xff bytes, a valid canonical v1 witness exercising the round-trip property, truncated, version-flipped and tail-flipped), no panic; stub crate outside the repo + `CARGO_TARGET_DIR` on an ASCII path (GNU ld cannot open the Cyrillic profile path) |
 
 **Not verified from this host:** the 10-minute coverage-guided soak per
 target (no cargo-fuzz — reasons above) and the CI matrix run (GitHub
 infrastructure this machine cannot observe); «CI extended» is verified by
-the workflow diff — the fuzz matrix now lives in `nightly.yml` (14 targets
-since AI-P08, uniform 1800 s each), per the precedent in the CI section.
+the workflow diff — the fuzz matrix now lives in `nightly.yml` (15 targets
+since S4-res-P02, uniform 1800 s each), per the precedent in the CI section.
 The two AI-P08 targets are type-checked locally by `cargo check --manifest-path
 fuzz/Cargo.toml` (cargo-fuzz itself is not runnable on this Windows host).
 

@@ -266,6 +266,8 @@ impl Node {
             acp: None,
             #[cfg(feature = "snapshot")]
             snapshot_source: None,
+            #[cfg(feature = "witness")]
+            witness_source: None,
         }
     }
 
@@ -692,6 +694,8 @@ async fn junk_flood_bans_peer_and_closes_connection() {
         acp: None,
         #[cfg(feature = "snapshot")]
         snapshot_source: None,
+        #[cfg(feature = "witness")]
+        witness_source: None,
     };
     let server_task = tokio::spawn(async move {
         let (stream, peer_addr) = listener.accept().await.expect("accept");

@@ -5,8 +5,8 @@
 **Status**: Unreleased / Stage 4 extension closeout — no `v4.0.0-stage4` tag is
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
-**Date**: 2026-12-07
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`
+**Date**: 2026-12-08
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`..`S4-res-P02`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -17,7 +17,9 @@ confirmed by commits).
   SolidJS + Vite + TS, npm pin policy — Amendments for S4-ui-P01/P02/B),
   ADR-0024 Amendment C (indexer ACP payload + escrow lifecycle projections),
   ADR-0026 Amendment B (P2P snapshot wire transport: commitment-first,
-  capability gating, freshness by height, dedicated rate-limit buckets).
+  capability gating, freshness by height, dedicated rate-limit buckets),
+  ADR-0024 Amendment D (P2P witness wire semantics, canonical v1 codec reused
+  without a version bump).
 - **MCP** (AI-P02): `crates/strangecoin-mcp/` — 7 tools, 4 resources, JSON-RPC
   2.0 with Ed25519-signed responses, stdio + Noise-XX-over-HTTP/SSE; in-process
   `[mcp]` surface and `--mcp-stdio` mode.
@@ -46,6 +48,18 @@ confirmed by commits).
   `SnapshotViolation` scoring. A fresh node imports before `Node::new` and
   falls back honestly to full replay if no snapshot peer is usable;
   `tests/snapshot_wire.rs` (7 tests). THREAT_MODEL v3.5 adds V-48..V-50.
+- **Wire witness relay** (S4-res-P02): `GET_WITNESS`/`WITNESS` (`0x15/0x16`,
+  feature `strangecoin-net/witness`) carry the canonical v1 `StateWitness`
+  bytes over Noise-XX; HELLO capability `Witness=0x20` is advertised only with
+  `[sync] enabled`. A light peer verifies the body statelessly against an
+  already-verified parent root; malformed/forged/missing witnesses are
+  rejected and feed `WitnessViolation` into peer scoring, with dedicated
+  `get_witness`/`witness` rate buckets. Full nodes serve from an optional
+  content-addressed LRU (`[sync] witness_cache_capacity`, `0` = off). The
+  format version stays `1` — v2/Create-Call remain a separate track.
+  `tests/stateless_light_client.rs` gains 4 network-path tests; the
+  `state_witness_decode` fuzz target is the 15th `nightly.yml` matrix job
+  (coverage run CI-only; local stub harness: 8 inputs, 0 panics).
 - **JSON-RPC server** (S4-core-P01): production `eth_*`/`sc_*` surface wired
   into the node — HTTP `/rpc` + WS `/ws` on axum, `ChainBackend` over
   `BlockchainFacade`, EventBus-driven subscriptions, opt-in `[rpc]` config and

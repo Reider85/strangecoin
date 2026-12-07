@@ -69,15 +69,20 @@ fn valid_sync_requests_still_decode() {
 
 #[test]
 fn known_gossip_and_response_tags_decode_as_known_tag() {
-    #[cfg(feature = "snapshot")]
     let fully_decoded = |tag: u8| {
-        tag == protocol::MSG_GET_HEADERS
-            || tag == protocol::MSG_GET_BLOCKS
-            || tag == protocol::snapshot::MSG_GET_SNAPSHOT
+        if tag == protocol::MSG_GET_HEADERS || tag == protocol::MSG_GET_BLOCKS {
+            return true;
+        }
+        #[cfg(feature = "snapshot")]
+        if tag == protocol::snapshot::MSG_GET_SNAPSHOT {
+            return true;
+        }
+        #[cfg(feature = "witness")]
+        if tag == protocol::witness::MSG_GET_WITNESS {
+            return true;
+        }
+        false
     };
-    #[cfg(not(feature = "snapshot"))]
-    let fully_decoded =
-        |tag: u8| tag == protocol::MSG_GET_HEADERS || tag == protocol::MSG_GET_BLOCKS;
     for tag in protocol::KNOWN_TAGS {
         if fully_decoded(tag) {
             continue; // fully decoded (or Err) above / below

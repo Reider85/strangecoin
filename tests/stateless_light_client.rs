@@ -9,15 +9,33 @@
 //! Verkle replacement is consensus-breaking and SCIP-gated (ADR-0006);
 //! no `strangecoin-net` wire integration — carrying witnesses over gossip
 //! is Stage 4+ residual, the wire form here is the in-process codec.
+//!
+//! S4-res-P02 extends this file with the network path: a full node serves the
+//! canonical v1 witness over a Noise session (`GET_WITNESS`/`WITNESS`) and the
+//! light peer verifies it statelessly without holding any state.
 
 mod common;
 
 use common::*;
+use std::net::SocketAddr;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use strangecoin::consensus::CHAIN_ID_REGTEST;
+use strangecoin::witness_wire::NodeWitnessSource;
 use strangecoin_core::state::witness::{
     deserialize_state_witness, serialize_state_witness, verify_block_stateless,
 };
 use strangecoin_core::CoreError;
+use strangecoin_net::peer::scoring::WitnessViolation;
+use strangecoin_net::protocol::hello::Capability;
+use strangecoin_net::sync_engine::EventSink;
+use strangecoin_net::witness::client::fetch_witness;
+use strangecoin_net::witness::WitnessSource;
+use strangecoin_net::{
+    run_connection, ConnectionContext, GossipState, NodeKeypair, PeerManager, PeerManagerConfig,
+    RateLimiter, ReconciliationState,
+};
+use tokio::net::TcpListener;
 
 /// Node A: grant block + two transfer blocks — a chain whose tip state
 /// contains accounts that exist only from height ≥ 1.
@@ -230,4 +248,305 @@ fn contract_deploy_block_is_typed_rejected_by_light_client() {
         "contract rejection must take precedence, got {:?}",
         result
     );
+}
+
+// ------------------------------------------------- S4-res-P02: wire witness
+
+struct WireSink;
+
+impl EventSink for WireSink {
+    fn block_applied(&self, _height: u64, _hash: String) {}
+    fn block_reorged(&self, _old_tip: String, _new_tip: String) {}
+    fn tx_accepted(&self, _txid: String) {}
+    fn tx_rejected(&self, _txid: String, _reason: String) {}
+    fn state_persisted(&self, _height: u64) {}
+}
+
+/// A source that returns a real witness with one proof byte flipped: the
+/// framing and canonical v1 codec still decode, but stateless verification
+/// must fail (the fail-closed path on the receiving peer).
+struct ForgedSource {
+    bytes: Vec<u8>,
+}
+
+impl WitnessSource for ForgedSource {
+    fn witness_bytes(&self, _block_hash: &[u8; 32]) -> Option<Vec<u8>> {
+        let mut bytes = self.bytes.clone();
+        let last = bytes.last_mut()?;
+        *last ^= 0x01;
+        Some(bytes)
+    }
+}
+
+async fn spawn_witness_server(
+    facade: Arc<strangecoin::BlockchainFacade>,
+    capabilities: u32,
+    source: Arc<dyn WitnessSource>,
+) -> (SocketAddr, Arc<PeerManager>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    let identity = NodeKeypair::from_seed([0xA1; 32]);
+    let peer_manager = Arc::new(PeerManager::new(
+        PeerManagerConfig {
+            network_id: CHAIN_ID_REGTEST,
+            local_capabilities: capabilities,
+            network_json_path: None,
+            ..PeerManagerConfig::default()
+        },
+        identity,
+    ));
+    let server_pm = Arc::clone(&peer_manager);
+    tokio::spawn(async move {
+        // First session: the client's long-lived `connect_to_peer` (which
+        // registers the peer so scoring has a record). The rest are the
+        // short-lived GET_WITNESS sessions opened by `fetch_witness`.
+        for _ in 0..3 {
+            let (stream, peer_addr) = listener.accept().await.expect("accept");
+            let conn = match server_pm.accept_inbound(stream, peer_addr).await {
+                Ok(conn) => conn,
+                Err(err) => {
+                    eprintln!("witness server accept failed: {err}");
+                    continue;
+                }
+            };
+            let view: Arc<dyn strangecoin_net::BlockchainView> = facade.clone();
+            let (sync_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let ctx = ConnectionContext {
+                peer_manager: Arc::clone(&server_pm),
+                blockchain: view.clone(),
+                inbox: strangecoin_net::sync_engine::spawn(
+                    view,
+                    Arc::new(WireSink),
+                    sync_tx,
+                    Arc::new(AtomicBool::new(false)),
+                    Arc::new(RateLimiter::default()),
+                ),
+                gossip: Arc::new(Mutex::new(GossipState::new())),
+                rate_limiter: Arc::new(RateLimiter::default()),
+                reconciliation: Arc::new(Mutex::new(ReconciliationState::with_defaults())),
+                shutdown: Arc::new(AtomicBool::new(false)),
+                acp: None,
+                snapshot_source: None,
+                witness_source: Some(source.clone()),
+            };
+            tokio::spawn(run_connection(conn, ctx));
+        }
+    });
+    (addr, peer_manager)
+}
+
+fn witness_client() -> Arc<PeerManager> {
+    Arc::new(PeerManager::new(
+        PeerManagerConfig {
+            network_id: CHAIN_ID_REGTEST,
+            local_capabilities: Capability::Noise.bit() | Capability::Witness.bit(),
+            network_json_path: None,
+            ..PeerManagerConfig::default()
+        },
+        NodeKeypair::from_seed([0xB2; 32]),
+    ))
+}
+
+fn witness_capabilities() -> u32 {
+    Capability::Noise.bit() | Capability::Witness.bit()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn witness_travels_over_wire_and_light_peer_verifies_statelessly() {
+    let (a, _dir, _wallet, alice) = mined_chain("stateless_wire_ok");
+    let chain = a.chain_snapshot();
+    let (height, block, parent_root) = pick_transfer_block(&chain);
+    assert!(
+        a.has_account(&alice),
+        "fixture: full node holds touched account"
+    );
+
+    let hash: [u8; 32] = hex::decode(&block.hash)
+        .expect("hash hex")
+        .try_into()
+        .expect("hash len");
+    let facade = Arc::new(a);
+    let source: Arc<dyn WitnessSource> = Arc::new(NodeWitnessSource::new(facade.clone(), 1));
+    let (addr, server_pm) = spawn_witness_server(facade, witness_capabilities(), source).await;
+    let client_pm = witness_client();
+    let peer_id = client_pm
+        .connect_to_peer(addr, None)
+        .await
+        .expect("connect witness server");
+    // Free the server-side slot (keyed by the *client's* node id on accept):
+    // `fetch_witness` opens its own short-lived session with that identity.
+    // The client's peer record for the server stays, so scoring can land.
+    server_pm.disconnect_peer(&NodeKeypair::from_seed([0xB2; 32]).node_id());
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let fetched = fetch_witness(
+        addr,
+        CHAIN_ID_REGTEST,
+        CHAIN_ID_REGTEST,
+        &NodeKeypair::from_seed([0xB2; 32]),
+        hash,
+        &block,
+        &parent_root,
+        &RateLimiter::default(),
+        &client_pm,
+        peer_id,
+        &shutdown,
+    )
+    .await
+    .expect("witness must arrive over the wire and verify");
+    assert!(
+        fetched.proofs.contains_key(&alice),
+        "wire witness must cover the touched address"
+    );
+    // The client never opened the full node's state database.
+    assert!(height > 0, "fixture: transfer block has a parent");
+    client_pm.disconnect_peer(&peer_id);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forged_wire_witness_is_rejected_and_scores_the_peer() {
+    let (a, _dir, _wallet, _alice) = mined_chain("stateless_wire_forged");
+    let chain = a.chain_snapshot();
+    let (height, block, parent_root) = pick_transfer_block(&chain);
+    let hash: [u8; 32] = hex::decode(&block.hash)
+        .expect("hash hex")
+        .try_into()
+        .expect("hash len");
+    let good = a
+        .build_witness_for_block(height as u64)
+        .expect("witness must build");
+    let source: Arc<dyn WitnessSource> = Arc::new(ForgedSource {
+        bytes: serialize_state_witness(&good),
+    });
+    let (addr, server_pm) = spawn_witness_server(Arc::new(a), witness_capabilities(), source).await;
+    let client_pm = witness_client();
+    let peer_id = client_pm
+        .connect_to_peer(addr, None)
+        .await
+        .expect("connect witness server");
+    // Free the server-side slot (keyed by the *client's* node id on accept):
+    // `fetch_witness` opens its own short-lived session with that identity.
+    // The client's peer record for the server stays, so scoring can land.
+    server_pm.disconnect_peer(&NodeKeypair::from_seed([0xB2; 32]).node_id());
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let err = fetch_witness(
+        addr,
+        CHAIN_ID_REGTEST,
+        CHAIN_ID_REGTEST,
+        &NodeKeypair::from_seed([0xB2; 32]),
+        hash,
+        &block,
+        &parent_root,
+        &RateLimiter::default(),
+        &client_pm,
+        peer_id,
+        &shutdown,
+    )
+    .await
+    .expect_err("forged witness must be rejected");
+    assert!(
+        err.to_string().contains("verification failed"),
+        "expected fail-closed verification error, got {err}"
+    );
+    let record = client_pm
+        .all_peers_sorted()
+        .into_iter()
+        .find(|record| record.node_id == peer_id)
+        .expect("peer record");
+    assert_eq!(
+        record.violation_count,
+        WitnessViolation::Forged.units(),
+        "forged witness must feed the ADR-0022 scoring ladder"
+    );
+    client_pm.disconnect_peer(&peer_id);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn peer_without_witness_capability_is_gated_out() {
+    let (a, _dir, _wallet, _alice) = mined_chain("stateless_wire_capability");
+    let chain = a.chain_snapshot();
+    let (_height, block, parent_root) = pick_transfer_block(&chain);
+    let hash: [u8; 32] = hex::decode(&block.hash)
+        .expect("hash hex")
+        .try_into()
+        .expect("hash len");
+    let source: Arc<dyn WitnessSource> = Arc::new(NodeWitnessSource::new(Arc::new(a.clone()), 0));
+    let (addr, server_pm) =
+        spawn_witness_server(Arc::new(a), Capability::Noise.bit(), source).await;
+    let client_pm = witness_client();
+    let peer_id = client_pm
+        .connect_to_peer(addr, None)
+        .await
+        .expect("connect witness server");
+    // Free the server-side slot (keyed by the *client's* node id on accept):
+    // `fetch_witness` opens its own short-lived session with that identity.
+    // The client's peer record for the server stays, so scoring can land.
+    server_pm.disconnect_peer(&NodeKeypair::from_seed([0xB2; 32]).node_id());
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let err = fetch_witness(
+        addr,
+        CHAIN_ID_REGTEST,
+        CHAIN_ID_REGTEST,
+        &NodeKeypair::from_seed([0xB2; 32]),
+        hash,
+        &block,
+        &parent_root,
+        &RateLimiter::default(),
+        &client_pm,
+        peer_id,
+        &shutdown,
+    )
+    .await
+    .expect_err("non-capable peer must be gated out");
+    assert!(
+        err.to_string().contains("WITNESS capability"),
+        "expected capability error, got {err}"
+    );
+    client_pm.disconnect_peer(&peer_id);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_and_fresh_wire_witnesses_are_byte_identical() {
+    let (a, _dir, _wallet, _alice) = mined_chain("stateless_wire_cache");
+    let chain = a.chain_snapshot();
+    let (height, block, parent_root) = pick_transfer_block(&chain);
+    let hash: [u8; 32] = hex::decode(&block.hash)
+        .expect("hash hex")
+        .try_into()
+        .expect("hash len");
+    let fresh = serialize_state_witness(
+        &a.build_witness_for_block(height as u64)
+            .expect("witness must build"),
+    );
+    let facade = Arc::new(a);
+    let source: Arc<dyn WitnessSource> = Arc::new(NodeWitnessSource::new(facade.clone(), 1));
+    let (addr, server_pm) = spawn_witness_server(facade, witness_capabilities(), source).await;
+    let client_pm = witness_client();
+    let peer_id = client_pm
+        .connect_to_peer(addr, None)
+        .await
+        .expect("connect witness server");
+    // Free the server-side slot (keyed by the *client's* node id on accept):
+    // `fetch_witness` opens its own short-lived session with that identity.
+    // The client's peer record for the server stays, so scoring can land.
+    server_pm.disconnect_peer(&NodeKeypair::from_seed([0xB2; 32]).node_id());
+    let shutdown = Arc::new(AtomicBool::new(false));
+    for _ in 0..2 {
+        let fetched = fetch_witness(
+            addr,
+            CHAIN_ID_REGTEST,
+            CHAIN_ID_REGTEST,
+            &NodeKeypair::from_seed([0xB2; 32]),
+            hash,
+            &block,
+            &parent_root,
+            &RateLimiter::default(),
+            &client_pm,
+            peer_id,
+            &shutdown,
+        )
+        .await
+        .expect("cached witness must still verify");
+        assert_eq!(serialize_state_witness(&fetched), fresh);
+    }
+    client_pm.disconnect_peer(&peer_id);
 }

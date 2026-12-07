@@ -98,6 +98,10 @@ pub struct ConnectionContext {
     pub acp: Option<Arc<crate::acp::AcpHandler>>,
     #[cfg(feature = "snapshot")]
     pub snapshot_source: Option<Arc<dyn crate::snapshot::SnapshotSource>>,
+    /// Canonical v1 witness source (S4-res-P02). `None` = the node cannot
+    /// serve witnesses; a request is ignored, never answered with a fake.
+    #[cfg(feature = "witness")]
+    pub witness_source: Option<Arc<dyn crate::witness::WitnessSource>>,
 }
 
 /// Drive one registered connection until shutdown, EOF, timeout or ban.
@@ -286,6 +290,8 @@ fn dispatch_frame(
         }
         #[cfg(feature = "snapshot")]
         Ok(InboundMessage::GetSnapshot(request)) => serve_snapshot_request(ctx, conn, request),
+        #[cfg(feature = "witness")]
+        Ok(InboundMessage::GetWitness(request)) => serve_witness_request(ctx, conn, request),
         Ok(InboundMessage::KnownTag(tag)) => {
             // ACP (AI-P03): app-layer messages between agents — the handler
             // owns validation + peer scoring; the session never closes on an
@@ -709,6 +715,37 @@ fn serve_snapshot_request(
     true
 }
 
+#[cfg(feature = "witness")]
+fn serve_witness_request(
+    ctx: &ConnectionContext,
+    conn: &Connection,
+    request: crate::protocol::witness::WitnessRequest,
+) -> bool {
+    use crate::protocol::witness::WitnessMsg;
+    let node_id = conn.node_id();
+    if conn.capabilities() & Capability::Witness.bit() == 0 {
+        return true;
+    }
+    let Some(source) = ctx.witness_source.as_deref() else {
+        return true;
+    };
+    let Some(bytes) = source.witness_bytes(&request.block_hash) else {
+        return true;
+    };
+    let message = WitnessMsg {
+        network_id: request.network_id,
+        block_hash: request.block_hash,
+        witness: bytes,
+    };
+    match crate::protocol::witness::encode_witness(&message) {
+        Ok(out) => send_or_log(ctx, node_id, &out),
+        Err(err) => {
+            warn!(target = "net::witness", peer = %node_id, error = %err, "witness response encode failed");
+        }
+    }
+    true
+}
+
 fn send_or_log(ctx: &ConnectionContext, node_id: NodeId, payload: &[u8]) {
     if let Err(err) = ctx.peer_manager.send_to_peer(&node_id, payload) {
         debug!(
@@ -751,6 +788,10 @@ fn message_type(tag: u8) -> Option<MessageType> {
         crate::protocol::snapshot::MSG_GET_SNAPSHOT => Some(MessageType::GetSnapshot),
         #[cfg(feature = "snapshot")]
         crate::protocol::snapshot::MSG_SNAPSHOT_CHUNK => Some(MessageType::SnapshotChunk),
+        #[cfg(feature = "witness")]
+        crate::protocol::witness::MSG_GET_WITNESS => Some(MessageType::GetWitness),
+        #[cfg(feature = "witness")]
+        crate::protocol::witness::MSG_WITNESS => Some(MessageType::Witness),
         _ => None,
     }
 }

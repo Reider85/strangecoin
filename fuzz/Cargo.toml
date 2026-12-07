@@ -178,4 +178,13 @@ test = false
 doc = false
 bench = false
 
+# S4-res-P02: canonical state-witness v1 decoder — pure core codec, no new
+# fuzz dependencies (strangecoin-core is already a path dep).
+[[bin]]
+name = "state_witness_decode"
+path = "fuzz_targets/state_witness_decode.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

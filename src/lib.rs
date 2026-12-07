@@ -48,6 +48,8 @@ pub mod network;
 pub mod snapshot_wire;
 pub mod storage;
 pub mod wallet;
+#[cfg(feature = "net")]
+pub mod witness_wire;
 
 pub use blockchain::{
     Blockchain, BlockchainDeserialize, BlockchainFacade, ConsensusManager, WitnessBuildMode,
@@ -106,6 +108,9 @@ pub struct Node {
     pub inbox: Option<Inbox>,
     #[cfg(feature = "net")]
     pub snapshot_source: Option<Arc<dyn strangecoin_net::SnapshotSource>>,
+    /// S4-res-P02: canonical v1 witness source for `GET_WITNESS` requests.
+    #[cfg(feature = "net")]
+    pub witness_source: Option<Arc<dyn strangecoin_net::WitnessSource>>,
     /// S2-P19: connection orchestration (Noise accept/dial, bans, scoring).
     pub peer_manager: Arc<strangecoin_net::PeerManager>,
     /// S2-P19: per-peer gossip known-sets shared by the announcer and the
@@ -184,6 +189,8 @@ impl Node {
             inbox: None,
             #[cfg(feature = "net")]
             snapshot_source: None,
+            #[cfg(feature = "net")]
+            witness_source: None,
             peer_manager: peer_manager.clone(),
             gossip_state: gossip_state.clone(),
             reconciliation_state: reconciliation_state.clone(),
@@ -348,6 +355,10 @@ impl Node {
         let accept_snapshot_source = self.snapshot_source.clone();
         #[cfg(feature = "net")]
         let dial_snapshot_source = self.snapshot_source.clone();
+        #[cfg(feature = "net")]
+        let accept_witness_source = self.witness_source.clone();
+        #[cfg(feature = "net")]
+        let dial_witness_source = self.witness_source.clone();
         let shutdown = Arc::clone(&self.shutdown);
         let peer_manager = Arc::clone(&self.peer_manager);
         let rate_limiter = Arc::clone(&self.rate_limiter);
@@ -497,6 +508,8 @@ impl Node {
                                 acp: Some(Arc::clone(&acp_accept)),
                                 #[cfg(feature = "net")]
                                 snapshot_source: accept_snapshot_source.clone(),
+                                #[cfg(feature = "net")]
+                                witness_source: accept_witness_source.clone(),
                             };
                             let pm = Arc::clone(&peer_manager);
                             let sd = Arc::clone(&shutdown);
@@ -592,6 +605,8 @@ impl Node {
                                         acp: Some(Arc::clone(&acp_dial)),
                                         #[cfg(feature = "net")]
                                         snapshot_source: dial_snapshot_source.clone(),
+                                        #[cfg(feature = "net")]
+                                        witness_source: dial_witness_source.clone(),
                                     };
                                     tokio::spawn(
                                         strangecoin_net::run_connection(conn, ctx).instrument(
@@ -1111,6 +1126,8 @@ async fn mining_worker_loop(
                 inbox: inbox.clone(),
                 #[cfg(feature = "net")]
                 snapshot_source: None,
+                #[cfg(feature = "net")]
+                witness_source: None,
                 peer_manager: peer_manager.clone(),
                 gossip_state: gossip_state.clone(),
                 reconciliation_state: reconciliation_state.clone(),
@@ -1482,7 +1499,8 @@ pub async fn run_async() {
     #[cfg(feature = "net")]
     if config.sync.enabled {
         peer_manager_config.local_capabilities |=
-            strangecoin_net::protocol::hello::Capability::Snapshot.bit();
+            strangecoin_net::protocol::hello::Capability::Snapshot.bit()
+                | strangecoin_net::protocol::hello::Capability::Witness.bit();
     }
     peer_manager_config.network_json_path = Some(network_path.clone());
     let peer_manager = Arc::new(strangecoin_net::PeerManager::new(
@@ -1536,6 +1554,10 @@ pub async fn run_async() {
             node.blockchain.storage_engine(),
             config.network_id,
         )) as Arc<dyn strangecoin_net::SnapshotSource>);
+        node.witness_source = Some(Arc::new(crate::witness_wire::NodeWitnessSource::new(
+            Arc::clone(&node.blockchain),
+            config.sync.witness_cache_capacity,
+        )) as Arc<dyn strangecoin_net::WitnessSource>);
     }
     node.blockchain
         .set_allow_grant_blocks(config.allow_grant_blocks);
@@ -1907,6 +1929,8 @@ pub async fn run_async() {
             inbox: node_inbox,
             #[cfg(feature = "net")]
             snapshot_source: None,
+            #[cfg(feature = "net")]
+            witness_source: None,
             peer_manager: node_peer_manager,
             gossip_state: node_gossip_state,
             reconciliation_state: node_reconciliation_state,
@@ -1969,6 +1993,8 @@ pub async fn run_async() {
                     inbox: node.inbox.clone(),
                     #[cfg(feature = "net")]
                     snapshot_source: None,
+                    #[cfg(feature = "net")]
+                    witness_source: None,
                     peer_manager: Arc::clone(&node.peer_manager),
                     gossip_state: Arc::clone(&node.gossip_state),
                     reconciliation_state: Arc::clone(&node.reconciliation_state),
@@ -2382,6 +2408,8 @@ pub mod test_support {
             inbox: None,
             #[cfg(feature = "net")]
             snapshot_source: None,
+            #[cfg(feature = "net")]
+            witness_source: None,
             peer_manager: test_peer_manager(),
             gossip_state: Arc::new(Mutex::new(strangecoin_net::GossipState::new())),
             reconciliation_state: Arc::new(Mutex::new(
@@ -2418,6 +2446,8 @@ pub mod test_support {
             inbox,
             #[cfg(feature = "net")]
             snapshot_source: None,
+            #[cfg(feature = "net")]
+            witness_source: None,
             peer_manager: test_peer_manager(),
             gossip_state: Arc::new(Mutex::new(strangecoin_net::GossipState::new())),
             reconciliation_state: Arc::new(Mutex::new(

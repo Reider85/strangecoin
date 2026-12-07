@@ -563,6 +563,18 @@ impl PeerManager {
         );
     }
 
+    /// Witness wire violation (S4-res-P02, ADR-0024 Amendment D): a bad or
+    /// unverifiable witness body feeds the same ADR-0022 violation channel.
+    #[cfg(feature = "witness")]
+    pub fn record_witness_violation(&self, node_id: NodeId, violation: scoring::WitnessViolation) {
+        self.record_event_weighted(
+            node_id,
+            BanReason::ProtocolViolation,
+            Counter::Violation,
+            violation.units(),
+        );
+    }
+
     /// Apply a rate-limiter verdict to the slow path (ADR-0023 §Integration,
     /// S2-P16).
     ///

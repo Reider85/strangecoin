@@ -113,6 +113,7 @@ async fn spawn_server(
             shutdown: Arc::new(AtomicBool::new(false)),
             acp: None,
             snapshot_source: Some(Arc::new(WireSource { bytes, network_id })),
+            witness_source: None,
         };
         run_connection(conn, ctx).await;
     });
@@ -365,6 +366,7 @@ async fn withholding_degrades_to_full_replay() {
             enabled: true,
             snapshot_peers: vec![addr],
             max_age_blocks: 1000,
+            ..SyncConfig::default()
         },
         storage: StorageConfig {
             path: dir.path().to_path_buf(),

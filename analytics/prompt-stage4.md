@@ -686,7 +686,7 @@ Precondition: тег v3.0.0-stage3 verified
 - [x] Forgery/staleness/network-mismatch → fail-closed reject (все 4 шага verify на wire-пути — storage `verify_bytes` + wire `check_snapshot_header`)
 - [x] Rate limit + capability gating enforced (тесты — отдельные bucket'ы, `SnapshotViolation`, HELLO bit `0x10`)
 - [x] Fallback на full-replay при недоступности snapshot-пиров (тест `withholding_degrades_to_full_replay` + pre-start warn)
-- [ ] Коммит `[S4-res-P01] net: wire snapshot sync (GET_SNAPSHOT, commitment-first, capability gating)` — **не создан по запросу пользователя** (changeset в working tree)
+- [x] Коммит `[S4-res-P01] net: wire snapshot sync (GET_SNAPSHOT, commitment-first, capability gating)` — создан отдельным коммитом перед S4-res-P02
 
 ---
 
@@ -708,11 +708,11 @@ Precondition: тег v3.0.0-stage3 verified
 - net witness relay + fuzz target + e2e + аменда ADR-0024
 
 **КГ:**
-- [ ] Witness ходит по wire: light-пир верифицирует через сеть (e2e green)
-- [ ] Forged/missing witness на wire → reject + peer penalty (тест)
-- [ ] Fuzz target в CI matrix, 0 crash-баз
-- [ ] Witness-cache опционален, детерминирован (LRU evict не влияет на verification-результат)
-- [ ] Коммит `[S4-res-P02] net: witness wire relay + decoder fuzz + light-client network e2e`
+- [x] Witness ходит по wire: light-пир верифицирует через сеть (e2e green, `tests/stateless_light_client.rs`)
+- [x] Forged/missing witness на wire → reject + peer penalty (тест: `WitnessViolation::Forged`)
+- [x] Fuzz target в CI matrix, 0 crash-баз (15-я цель `nightly.yml`; coverage-run — CI-only, локально stub-harness 8 входов / 0 паник)
+- [x] Witness-cache опционален, детерминирован (LRU evict не влияет на verification-результат)
+- [x] Коммит `[S4-res-P02] net: witness wire relay + decoder fuzz + light-client network e2e`
 
 ---
 

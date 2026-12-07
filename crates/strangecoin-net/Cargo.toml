@@ -85,6 +85,10 @@ minisketch = ["dep:minisketch-rs"]
 # unknown future messages — log + ignore (S2-P18 forward-compat), never a ban.
 acp = ["dep:secp256k1"]
 snapshot = []
+# State-witness relay (S4-res-P02, ADR-0024 Amendment D): GET_WITNESS /
+# WITNESS tags 0x15/0x16, capability 0x20, witness buckets + violations.
+# No new dependencies — the canonical codec lives in strangecoin-core.
+witness = []
 
 [dev-dependencies]
 # `test-util` powers `#[tokio::test(start_paused = true)]` — the simulated

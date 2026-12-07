@@ -24,6 +24,12 @@ pub mod acp;
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
 
+/// Witness relay codecs (S4-res-P02, ADR-0024 Amendment D). Gated on the
+/// `witness` feature so a build without it treats the tags as unknown future
+/// messages (S2-P18 forward-compat), never as protocol violations.
+#[cfg(feature = "witness")]
+pub mod witness;
+
 /// Framing/parse size violation, folded into the Stage 2 `NetError`
 /// taxonomy (S2-P06 migration): a malformed or over-sized peer message is a
 /// protocol violation. Keeps the legacy `size limit exceeded: {0}` payload
@@ -65,10 +71,12 @@ pub const MAX_BLOCKS_BATCH: usize = 128;
 /// text protocol — is an unknown *future* message type.
 const ACP_TAG_COUNT: usize = if cfg!(feature = "acp") { 4 } else { 0 };
 const SNAPSHOT_TAG_COUNT: usize = if cfg!(feature = "snapshot") { 3 } else { 0 };
+const WITNESS_TAG_COUNT: usize = if cfg!(feature = "witness") { 2 } else { 0 };
 
 /// Size of [`KNOWN_TAGS`] — 13 Stage 2 tags + 4 ACP tags under the
-/// `acp` feature + 3 snapshot tags under the `snapshot` feature.
-pub const KNOWN_TAGS_LEN: usize = 13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT;
+/// `acp` feature + 3 snapshot tags under the `snapshot` feature + 2 witness
+/// tags under the `witness` feature.
+pub const KNOWN_TAGS_LEN: usize = 13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT + WITNESS_TAG_COUNT;
 
 /// Every known first-byte tag (see [`ACP_TAG_COUNT`] for the gated tail).
 pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
@@ -99,6 +107,10 @@ pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
     snapshot::MSG_SNAPSHOT_HEADER,
     #[cfg(feature = "snapshot")]
     snapshot::MSG_SNAPSHOT_CHUNK,
+    #[cfg(feature = "witness")]
+    witness::MSG_GET_WITNESS,
+    #[cfg(feature = "witness")]
+    witness::MSG_WITNESS,
 ];
 
 /// Whether `tag` is a message type this build knows ([`KNOWN_TAGS`]).
@@ -130,6 +142,9 @@ pub enum InboundMessage {
     GetBlocks(Vec<[u8; 32]>),
     #[cfg(feature = "snapshot")]
     GetSnapshot(snapshot::SnapshotRequest),
+    /// `GET_WITNESS [0x15]` — fully decoded network id + block hash.
+    #[cfg(feature = "witness")]
+    GetWitness(witness::WitnessRequest),
     /// A known tag whose body belongs to another codec (`HEADERS`/`BLOCKS`
     /// responses, `ADDR`, gossip `0x06..=0x0C`) — parse it one layer up.
     KnownTag(u8),
@@ -153,6 +168,10 @@ pub fn decode_message(bytes: &[u8]) -> Result<InboundMessage, NetError> {
         #[cfg(feature = "snapshot")]
         snapshot::MSG_GET_SNAPSHOT => {
             snapshot::parse_get_snapshot(bytes).map(InboundMessage::GetSnapshot)
+        }
+        #[cfg(feature = "witness")]
+        witness::MSG_GET_WITNESS => {
+            witness::parse_get_witness(bytes).map(InboundMessage::GetWitness)
         }
         t if is_known_tag(t) => Ok(InboundMessage::KnownTag(t)),
         _ => Ok(InboundMessage::UnknownMessage(bytes.to_vec())),
@@ -697,12 +716,20 @@ mod tests {
 
     #[test]
     fn decode_message_marks_known_non_request_tags_as_known() {
-        #[cfg(feature = "snapshot")]
         let fully_decoded = |tag: u8| {
-            tag == MSG_GET_HEADERS || tag == MSG_GET_BLOCKS || tag == snapshot::MSG_GET_SNAPSHOT
+            if tag == MSG_GET_HEADERS || tag == MSG_GET_BLOCKS {
+                return true;
+            }
+            #[cfg(feature = "snapshot")]
+            if tag == snapshot::MSG_GET_SNAPSHOT {
+                return true;
+            }
+            #[cfg(feature = "witness")]
+            if tag == witness::MSG_GET_WITNESS {
+                return true;
+            }
+            false
         };
-        #[cfg(not(feature = "snapshot"))]
-        let fully_decoded = |tag: u8| tag == MSG_GET_HEADERS || tag == MSG_GET_BLOCKS;
         for tag in KNOWN_TAGS {
             if fully_decoded(tag) {
                 continue; // fully decoded above / malformed → Err
@@ -712,6 +739,20 @@ mod tests {
                 InboundMessage::KnownTag(tag)
             );
         }
+    }
+
+    #[cfg(feature = "witness")]
+    #[test]
+    fn decode_message_roundtrips_witness_request() {
+        let request = witness::WitnessRequest {
+            network_id: 3,
+            block_hash: [0xab; 32],
+        };
+        assert_eq!(
+            decode_message(&witness::encode_get_witness(&request)).unwrap(),
+            InboundMessage::GetWitness(request)
+        );
+        assert!(decode_message(&[witness::MSG_GET_WITNESS, 0]).is_err());
     }
 
     #[test]

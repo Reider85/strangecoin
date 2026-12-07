@@ -90,6 +90,12 @@ pub enum MessageType {
     GetSnapshot,
     #[cfg(feature = "snapshot")]
     SnapshotChunk,
+    /// `GET_WITNESS` (S4-res-P02) — dedicated request bucket.
+    #[cfg(feature = "witness")]
+    GetWitness,
+    /// `WITNESS` (S4-res-P02) — dedicated response bucket.
+    #[cfg(feature = "witness")]
+    Witness,
 }
 
 /// Legacy Stage 1 classification, kept as the type-to-sub-bucket mapping
@@ -228,6 +234,12 @@ pub struct RateLimitConfig {
     pub get_snapshot: BucketSpec,
     #[cfg(feature = "snapshot")]
     pub snapshot_chunk: BucketSpec,
+    /// `GET_WITNESS` sub-bucket (ADR-0024 Amendment D).
+    #[cfg(feature = "witness")]
+    pub get_witness: BucketSpec,
+    /// `WITNESS` sub-bucket (ADR-0024 Amendment D).
+    #[cfg(feature = "witness")]
+    pub witness: BucketSpec,
     /// Violations (inside `ban_window`) that trigger the fast-path ban.
     pub ban_threshold: u32,
     /// Rolling violation window.
@@ -257,6 +269,10 @@ impl Default for RateLimitConfig {
             get_snapshot: BucketSpec::new(100, 10),
             #[cfg(feature = "snapshot")]
             snapshot_chunk: BucketSpec::new(2000, 200),
+            #[cfg(feature = "witness")]
+            get_witness: BucketSpec::new(100, 10),
+            #[cfg(feature = "witness")]
+            witness: BucketSpec::new(200, 20),
             ban_threshold: 5,
             ban_window: Duration::from_secs(60),
             ban_duration: Duration::from_secs(300),
@@ -411,6 +427,17 @@ impl PeerRateLimiter {
             per_type_buckets.insert(
                 MessageType::SnapshotChunk,
                 TokenBucket::with_spec(config.snapshot_chunk, now),
+            );
+        }
+        #[cfg(feature = "witness")]
+        {
+            per_type_buckets.insert(
+                MessageType::GetWitness,
+                TokenBucket::with_spec(config.get_witness, now),
+            );
+            per_type_buckets.insert(
+                MessageType::Witness,
+                TokenBucket::with_spec(config.witness, now),
             );
         }
         // ACP sub-buckets (AI-P03, ADR-0030 spec §7 — V-44 spam surfacing).

@@ -124,8 +124,8 @@ jobs:
         # S1.5-P16: canonical decode + four VM targets; S2-P21: + four
         # network targets; AI-P02: + MCP determinism (#23); AI-P03: + ACP
         # handler (#24/#25); S4-core-P01: + JSON-RPC decoder; AI-P08: +
-        # settlement decoder + lifecycle transitions — 14 targets total
-        # (moved out of ci.yml in P2).
+        # settlement decoder + lifecycle transitions; S4-res-P02: + canonical
+        # state-witness decoder — 15 targets total (moved out of ci.yml in P2).
         target:
           - canonical_decode
           - host_functions
@@ -141,6 +141,7 @@ jobs:
           - jsonrpc_decode
           - acp_settlement_decoder
           - acp_lifecycle
+          - state_witness_decode
     steps:
       - uses: actions/checkout@v7
 

@@ -350,10 +350,19 @@ pub struct SyncConfig {
     pub snapshot_peers: Vec<SocketAddr>,
     #[serde(default = "default_snapshot_max_age_blocks")]
     pub max_age_blocks: u64,
+    /// S4-res-P02: in-memory witness LRU capacity on a full node. `0` = off;
+    /// the cache is keyed by block hash (content-addressed), so eviction
+    /// cannot change a verification result.
+    #[serde(default = "default_witness_cache_capacity")]
+    pub witness_cache_capacity: usize,
 }
 
 fn default_snapshot_max_age_blocks() -> u64 {
     1000
+}
+
+fn default_witness_cache_capacity() -> usize {
+    1024
 }
 
 impl Default for SyncConfig {
@@ -362,6 +371,7 @@ impl Default for SyncConfig {
             enabled: false,
             snapshot_peers: Vec::new(),
             max_age_blocks: default_snapshot_max_age_blocks(),
+            witness_cache_capacity: default_witness_cache_capacity(),
         }
     }
 }
@@ -661,6 +671,12 @@ pub struct RateLimitPerTypeConfig {
     pub get_snapshot: String,
     #[serde(default = "default_rl_snapshot_chunk")]
     pub snapshot_chunk: String,
+    /// `GET_WITNESS` sub-bucket (S4-res-P02, ADR-0024 Amendment D).
+    #[serde(default = "default_rl_get_witness")]
+    pub get_witness: String,
+    /// `WITNESS` sub-bucket (S4-res-P02).
+    #[serde(default = "default_rl_witness")]
+    pub witness: String,
 }
 
 fn default_rl_inv() -> String {
@@ -708,6 +724,14 @@ fn default_rl_get_snapshot() -> String {
 
 fn default_rl_snapshot_chunk() -> String {
     "2000/10s".into()
+}
+
+fn default_rl_get_witness() -> String {
+    "100/10s".into()
+}
+
+fn default_rl_witness() -> String {
+    "200/10s".into()
 }
 
 // S2-P17 peer-scoring defaults — mirrors of strangecoin_net::peer::scoring
@@ -767,6 +791,8 @@ impl Default for RateLimitPerTypeConfig {
             acp_revoke: default_rl_acp_revoke(),
             get_snapshot: default_rl_get_snapshot(),
             snapshot_chunk: default_rl_snapshot_chunk(),
+            get_witness: default_rl_get_witness(),
+            witness: default_rl_witness(),
         }
     }
 }
@@ -1038,6 +1064,8 @@ impl Config {
                 ("acp_revoke", &pt.acp_revoke),
                 ("get_snapshot", &pt.get_snapshot),
                 ("snapshot_chunk", &pt.snapshot_chunk),
+                ("get_witness", &pt.get_witness),
+                ("witness", &pt.witness),
             ] {
                 if let Err(err) = strangecoin_net::rate_limiter::parse_rate_spec(spec) {
                     return Err(StrangecoinError::ConfigError(format!(
@@ -1311,6 +1339,8 @@ impl Config {
             acp_revoke: spec(&pt.acp_revoke, defaults.acp_revoke),
             get_snapshot: spec(&pt.get_snapshot, defaults.get_snapshot),
             snapshot_chunk: spec(&pt.snapshot_chunk, defaults.snapshot_chunk),
+            get_witness: spec(&pt.get_witness, defaults.get_witness),
+            witness: spec(&pt.witness, defaults.witness),
             ban_threshold: self.network.rate_limit_ban_threshold,
             ban_window: Duration::from_secs(self.network.rate_limit_ban_window_sec),
             ban_duration: Duration::from_secs(self.network.rate_limit_ban_duration_sec),
@@ -2086,6 +2116,7 @@ mod tests {
                 enabled: true,
                 snapshot_peers: Vec::new(),
                 max_age_blocks: 500,
+                ..SyncConfig::default()
             },
             ..Config::default()
         };
