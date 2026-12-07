@@ -62,7 +62,7 @@ has no replay, so this path is mandatory.
 
 | Kind | Source | Fields |
 |------|--------|--------|
-| `acp_negotiate` / `acp_task` / `acp_settle` / `acp_revoke` | `AcpActivitySink` in `strangecoin-net` → `NodeEvent::AcpActivity` → indexer | authenticated `sender`/`counterparty` agent ids, message nonce, escrow txid (TASK/SETTLE/REVOKE), acceptance height |
+| `acp_negotiate` / `acp_task` / `acp_settle` / `acp_revoke` | `AcpActivitySink` in `strangecoin-net` → `NodeEvent::AcpActivity` → indexer | authenticated `sender`/`counterparty` agent ids, message nonce, escrow txid (TASK/SETTLE/REVOKE), acceptance height, decoded canonical-JSON `message` + `sender_agent_id` + `signature` of the handler-verified envelope (all four kinds) |
 | `batch` | `Transaction::Call` whose `to == [indexer] batch_executor` and whose calldata decodes with `strangecoin_core::batch::decode_execute` | outer txid, entry count, total value |
 | `faucet` | outgoing transfer whose `from ∈ [indexer] faucet_addresses` | destination address, amount, txid |
 | sponsor tx | no live paymaster before Stage 5 | **not fabricated**; no row is produced and no fake "sponsored" marker is emitted |
@@ -70,16 +70,31 @@ has no replay, so this path is mandatory.
 Activity ids are `blake3(kind|agent|counterparty|height|seq)` — stable and
 deterministic. Rows are ordered `(height desc, id asc)` and page-capped.
 
+### 4.1 Escrow lifecycle projection (`[S4-ui-P02]`, ADR-0024 Amendment C)
+
+`NodeEvent::AcpLifecycle` is emitted by a read-only decorator over
+`MetaLifecycleStore` after every successful `put()` — including the
+height-based `sweep_timeouts_at` transition to `Timeout`. The indexer stores one
+record per task under `IndexPrefix::EscrowLifecycle` plus a reverse
+`EscrowByTxid` index; fields mirror `LifecycleRecord`:
+`taskHash`, `agentA`, `agentB`, `state` (`Negotiated`/`Tasked`/`Settled`/
+`Revoked`/`Timeout`), `escrowTxid`, `idBytes`, `deadlineBlock`,
+`createdHeight`, `updatedHeight`. Lifecycle rows follow the node store's
+semantics: keyed by task, **not reverted on reorg**. `INDEXER_FORMAT_VERSION=2`
+(S4-ui-P02); a version-1 indexer DB is rejected with a regenerate hint.
+
 ## 5. GraphQL API
 
 Opt-in listener on `127.0.0.1:<http_port>` (default 8550), `async-graphql
 =7.0.17` + `async-graphql-axum =7.0.17`:
 
 - `POST /graphql` — `blocks(fromHeight,toHeight,limit)`,
-  `txs(...)`, `events(...)`, `agentActivity(agentId,counterparty,fromHeight,
-  toHeight,limit)`.
-- `GET /graphql/ws` — subscriptions `newHeads` and `agentActivity` over the
-  indexer's broadcast feed (graphql-transport-ws protocol).
+  `txs(...)`, `events(...)`, `agentActivity(agentId,counterparty,kind,fromHeight,
+  toHeight,limit)` and
+  `escrowLifecycle(agentA,agentB,escrowTxid,state,fromHeight,toHeight,limit)`.
+- `GET /graphql/ws` — subscriptions `newHeads`, `agentActivity` (now a full
+  `ActivityGql` row, including batch/faucet rows) and `escrowLifecycleUpdates`
+  over the indexer's broadcast feed (graphql-transport-ws protocol).
 - All lists are height-sorted and capped by `[indexer] max_page`. No wall-clock
   fields appear in any type; `limit` is clamped server-side (1..=max_page).
 
@@ -140,6 +155,15 @@ Config validation fails at load on port collisions, `max_page ∉ 1..=1000`, or
 8. **Bootstrap from genesis is O(chain length)** on first run — no snapshot
    format for the indexer in this stage; the persisted cursor makes later
    restarts incremental.
+9. **ACP payload is the handler-verified envelope, not raw wire bytes** (ADR-0024
+   Amendment C): `details.message` is the canonical JSON of the decoded
+   `AcpMessage`; the 64 KiB wire cap still applies. Rejected frames never reach
+   the sink, so the console never displays unauthenticated activity.
+10. **Escrow lifecycle is not reorg-aware** — `MetaLifecycleStore` has no revert
+    path and the projection mirrors it; reorgs do not roll terminal states back.
+    This is labelled in the console, never presented as canonical-chain truth.
+11. **`INDEXER_FORMAT_VERSION=2` is fail-closed** — old (v1) indexer databases
+    are derived transport artifacts and must be regenerated, not auto-upgraded.
 
 ## 9. Verification evidence
 
@@ -153,6 +177,10 @@ Config validation fails at load on port collisions, `max_page ∉ 1..=1000`, or
   idempotent reindex; reorg rollback/reindex with a switched chain view;
   two-agent ACP negotiation through the real `AcpHandler` → index →
   `agent_getActivity`; one-signature batch recognition from `encode_execute`.
+- `tests/agent_console_e2e.rs` (`[S4-ui-P02]`) — full node with `[indexer]` +
+  agent relay, two agents negotiate→task→settle plus a height-driven timeout
+  sweep; asserts real `agentActivity`/`escrowLifecycle` rows over GraphQL and
+  exports the recorded responses as the console's golden fixture.
 - CI: `cargo test -p strangecoin-indexer`, `cargo test -p strangecoin-api`,
   `cargo test -p strangecoin-net --features acp`, root
   `cargo test --features indexer --test indexer -j 2`; clippy `-D warnings`.

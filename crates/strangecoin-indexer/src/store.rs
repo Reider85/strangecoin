@@ -4,7 +4,7 @@
 //! reads are point-gets or sorted prefix scans. The store never consults a
 //! clock or RNG.
 
-use crate::model::{ActivityRecord, BlockRecord, EventRecord, TxRecord};
+use crate::model::{ActivityRecord, BlockRecord, EventRecord, LifecycleRecord, TxRecord};
 use crate::schema::*;
 use std::path::Path;
 use std::sync::Arc;
@@ -22,6 +22,10 @@ pub enum IndexerError {
     Corrupt(&'static str),
     #[error("indexer has no cursor; bootstrap from the chain first")]
     NoCursor,
+    #[error(
+        "indexer format version {found}, expected {expected}; regenerate the derived indexer DB"
+    )]
+    FormatVersion { found: u32, expected: u32 },
 }
 
 pub type Result<T> = std::result::Result<T, IndexerError>;
@@ -39,7 +43,22 @@ impl std::fmt::Debug for IndexerStore {
 
 impl IndexerStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Ok(Self::from_engine(Arc::new(RocksDbEngine::open(path)?)))
+        let store = Self::from_engine(Arc::new(RocksDbEngine::open(path)?));
+        match store.format_version()? {
+            Some(INDEXER_FORMAT_VERSION) => {}
+            Some(found) => {
+                return Err(IndexerError::FormatVersion {
+                    found,
+                    expected: INDEXER_FORMAT_VERSION,
+                })
+            }
+            None => store.write_batch(vec![WriteBatchOp::Put {
+                cf: Cf::Meta,
+                key: format_version_key(),
+                value: INDEXER_FORMAT_VERSION.to_be_bytes().to_vec(),
+            }])?,
+        }
+        Ok(store)
     }
 
     pub fn from_engine(engine: Arc<dyn StorageEngine>) -> Self {
@@ -225,6 +244,7 @@ impl ActivityIndex for IndexerActivityClient {
                     .counterparty
                     .as_ref()
                     .is_none_or(|id| id == &row.counterparty || id == &row.agent_id)
+                && query.kind.as_ref().is_none_or(|kind| kind == &row.kind)
                 && query.from_height.is_none_or(|h| row.height >= h)
                 && query.to_height.is_none_or(|h| row.height <= h)
         });
@@ -238,5 +258,23 @@ impl ActivityIndex for IndexerActivityClient {
 impl IndexerStore {
     pub fn activities_all(&self) -> Result<Vec<ActivityRecord>> {
         self.scan_values(Cf::State, &[IndexPrefix::ActivityByHeight.byte()])
+    }
+
+    /// All projected AI-P08 lifecycle records, sorted by task hash (V-21).
+    pub fn lifecycles_all(&self) -> Result<Vec<LifecycleRecord>> {
+        self.scan_values(Cf::State, &escrow_lifecycle_prefix())
+    }
+
+    /// O(1) reverse lookup: escrow txid → task record.
+    pub fn lifecycle_by_txid(&self, escrow_txid: &str) -> Result<Option<LifecycleRecord>> {
+        let task_hash = match self
+            .engine
+            .get(Cf::State, &escrow_by_txid_key(escrow_txid))?
+        {
+            Some(bytes) => String::from_utf8(bytes)
+                .map_err(|_| IndexerError::Corrupt("escrow by-txid index"))?,
+            None => return Ok(None),
+        };
+        self.get(Cf::State, &escrow_lifecycle_key(&task_hash))
     }
 }

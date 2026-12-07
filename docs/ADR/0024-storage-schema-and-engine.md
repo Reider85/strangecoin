@@ -52,6 +52,27 @@ construction. All index keys use fixed-width BE integers so lexicographic
 order equals height order (V-21). GraphQL/TOML subgraph mapping are API-layer
 concerns, not part of the storage schema.
 
+**Amendment C (2026-12-07, `[S4-ui-P02]`) — indexer ACP payload and escrow
+lifecycle projection.** The indexer's *own* database gains two additional
+namespaces (still no CF change, node `SCHEMA_VERSION` stays 2):
+`IndexPrefix::EscrowLifecycle` and `EscrowByTxid` hold the authoritative
+AI-P08 lifecycle record projected from `NodeEvent::AcpLifecycle` on every
+`AcpLifecycleStore::put` — including `sweep_timeouts_at`'s `Timeout` transition
+(higher-than-deadline block height, never wall clock). Accepted ACP messages
+currently export only `kind/sender/counterparty/nonce/escrow_txid`; the
+`AcpActivity` seam now also carries the **decoded canonical-JSON message** from
+the handler-verified envelope (all four `ACP_*` kinds; 64 KiB wire cap still
+applies), stored inside the existing opaque `details` JSON of the activity row.
+Neither surface stores private keys, wall-clock fields or unverified payloads
+(the handler rejects before the sink fires). `INDEXER_FORMAT_VERSION` moves 1 →
+2 because old rows lack the new projections; an existing indexer DB is rejected
+with an actionable "regenerate index" message — it is derived data, never
+consensus. Lifecycle records follow the node's `MetaLifecycleStore` semantics:
+they are keyed by task and **not reverted on reorg** (the node store has no
+revert path); the console labels that as a known limitation instead of
+fabricating history. Node and indexer databases remain physically separate
+(Amendment B unchanged).
+
 ## Context
 
 ADR-0008 (Accepted) decided *that* Strangecoin migrates from `rusty-leveldb`

@@ -114,6 +114,27 @@ remains the deterministic pure-Rust `a11y-audit` suite; vendored axe-core
 **Unreleased / extension closeout**: AI-P05 SDK and Stage 4 core DoD are not
 committed, so no `v4.0.0-stage4` tag is claimed (FBP10).
 
+**Amendment F (2026-12-07, `[S4-ui-P02]`) — web agent console and shared web
+kit.** A second browser product, `tools/agent-console/`, is built on the
+ADR-0036 stack (SolidJS + Vite + TS, exact pins, hash routing, runtime config
+sidecar, `tools/web-kit/tokens.css` from `assets/design/tokens.toml`). The
+genuinely shared UI primitives (config loader, i18n loader, a11y primitives and
+presentational components) move from `tools/explorer/web/src/` into
+`tools/web-kit/ts/` and are imported by both SPAs; render markup stays
+byte-identical, so the explorer's committed snapshots remain valid. The console
+has five surfaces: activity feed (real indexed ACP/batch rows), ACP inspector
+(decoded canonical-JSON payloads of all four message kinds, escrow-txid link),
+escrow monitor (authoritative AI-P08 lifecycle states incl. TIMEOUT from the
+height sweep), `agent_*` playground (session-key auth, write methods only after
+explicit session entry with a warning) and MCP catalogue (generated
+`sdk/catalog/catalog.json` + snippets). No mock data in production mode:
+fixture backends are injected only in tests. A session token acquired in the
+browser via RFC 6979 signing lives in memory only — never in config/localStorage.
+`axe-core` 4.9.1, 100 % en/ru/zh key parity and the Python token/contrast check
+remain the same gates as the explorer; the new Rust-side read seams are covered
+by ADR-0024 Amendment C. Node.js is unavailable on the dev host, so npm evidence
+for both SPAs is CI-only (FBP).
+
 ## Context
 
 Strangecoin today ships an `eframe`/`egui 0.22` immediate-mode GUI in

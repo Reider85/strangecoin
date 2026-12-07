@@ -401,12 +401,24 @@ impl Node {
                 Arc::clone(&self.metrics) as Arc<dyn strangecoin_net::AcpMetricsSink>
             );
         }
-        acp_builder = acp_builder.with_lifecycle(
-            Arc::new(crate::storage::MetaLifecycleStore::new(
-                blockchain.storage_engine(),
-            )),
-            timeout_refund,
+        // S4-ui-P02 (ADR-0024 Amendment C): with the indexer enabled every
+        // persisted transition — including the height-driven timeout sweep —
+        // is projected to `NodeEvent::AcpLifecycle`. Without it the node keeps
+        // the original storage-only path (zero EventBus traffic).
+        #[cfg(feature = "indexer")]
+        let lifecycle_store: Arc<dyn strangecoin_net::AcpLifecycleStore> = Arc::new(
+            crate::acp::lifecycle_notifier::NotifyingLifecycleStore::new(
+                Arc::new(crate::storage::MetaLifecycleStore::new(
+                    blockchain.storage_engine(),
+                )),
+                Arc::clone(&self.event_bus),
+            ),
         );
+        #[cfg(not(feature = "indexer"))]
+        let lifecycle_store: Arc<dyn strangecoin_net::AcpLifecycleStore> = Arc::new(
+            crate::storage::MetaLifecycleStore::new(blockchain.storage_engine()),
+        );
+        acp_builder = acp_builder.with_lifecycle(lifecycle_store, timeout_refund);
         let acp = Arc::new(acp_builder);
         self.acp = Some(Arc::clone(&acp));
         // Both async blocks are `move`: hand each its own handle so `acp`

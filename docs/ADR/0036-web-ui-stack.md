@@ -10,6 +10,20 @@ land before this decision. Number 0036 has planning claims in
 either, so the number is used here per `prompt-stage4.md:105-110` with the
 renumbering precedent available if a competing ADR lands first.
 
+**Amendment A (2026-12-07, `[S4-ui-P02]`)** — the stack is reused by a second
+SPA, `tools/agent-console/`, and the shared primitives move to
+`tools/web-kit/ts/` (see ADR-0031 Amendment F). One exact-pinned npm dependency
+is added for the playground's in-browser `agent_getSession` challenge signing:
+`@noble/curves =2.4.0` (secp256k1 + deterministic RFC 6979) and its transitive
+`@noble/hashes =2.4.0` (blake3 for the bearer-token signature), both fixed in
+`tools/agent-console/package.json`/`package-lock.json`; upgrades need this
+amendment. The browser signature is pinned against Rust-generated vectors in
+`tests/agent_console_e2e.rs` → `tools/agent-console/tests/fixtures/`.
+Alternative considered: asking the operator to paste a bearer token — rejected
+as the sole path because it hides session expiry and encourages key sharing; a
+paste field remains available for read-only methods. The token always stays in
+memory; no browser storage, config file or logged value contains it.
+
 ## Context
 
 `docs/ADR/0031-professional-ui-replacement.md` retained eframe/egui for the
@@ -140,9 +154,12 @@ render paths. Golden fixtures mirror the real API shapes in
 ### Non-goals
 
 No consensus changes, no backend endpoint changes, no modification of the
-desktop egui UI (`ADR-0031` remains authoritative there). `S4-ui-P02` (agent
-console), `S4-ui-P03` (faucet/docs web) and `S4-ui-P04` (token unification)
-consume this stack later.
+desktop egui UI (`ADR-0031` remains authoritative there). `S4-ui-P03` (faucet/docs
+web) and `S4-ui-P04` (token unification) consume this stack later.
+**Amendment A qualification:** `S4-ui-P02` added read-only indexer GraphQL
+projections (ADR-0024 Amendment C) but no consensus change and no egui UI
+change; the ADR's original "no backend endpoint changes" non-goal is scoped to
+`S4-ui-P01` and is explicitly superseded for the agent console.
 
 ## References
 

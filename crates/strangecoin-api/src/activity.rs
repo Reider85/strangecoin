@@ -39,6 +39,8 @@ pub struct ActivityRecord {
 pub struct ActivityQuery {
     pub agent_id: Option<String>,
     pub counterparty: Option<String>,
+    /// S4-ui-P02: exact activity kind filter (`acp_task`, `batch`, …).
+    pub kind: Option<String>,
     pub from_height: Option<u64>,
     pub to_height: Option<u64>,
     pub limit: usize,

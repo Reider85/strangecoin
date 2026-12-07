@@ -666,6 +666,7 @@ impl AgentMethodImpl {
         let query = crate::activity::ActivityQuery {
             agent_id: req.agent_id,
             counterparty: req.counterparty,
+            kind: req.kind,
             from_height: req.from_height,
             to_height: req.to_height,
             limit: req.limit.unwrap_or(50).clamp(1, 100),
@@ -863,6 +864,8 @@ struct ActivityRequest {
     end_time: Option<String>,
     agent_id: Option<String>,
     counterparty: Option<String>,
+    /// S4-ui-P02: exact activity-kind filter (`acp_task`, `batch`, …).
+    kind: Option<String>,
     from_height: Option<u64>,
     to_height: Option<u64>,
 }

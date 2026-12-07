@@ -19,15 +19,27 @@ use tokio::sync::{broadcast, mpsc};
 use tracing::{error, info, warn};
 
 /// Node-originated events the indexer reacts to. Only chain-derived fields.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum IndexerEvent {
-    BlockApplied { height: u64, hash: String },
-    BlockReorged { old_tip: String, new_tip: String },
+    BlockApplied {
+        height: u64,
+        hash: String,
+    },
+    BlockReorged {
+        old_tip: String,
+        new_tip: String,
+    },
     AcpActivity(AcpActivity),
+    /// S4-ui-P02: authoritative AI-P08 lifecycle state after a successful
+    /// `AcpLifecycleStore::put` (including the height-driven timeout sweep).
+    Lifecycle(LifecycleRecord),
+    /// Broadcast-only form of a fully indexed activity row. GraphQL activity
+    /// subscriptions emit this so live frames carry the same shape as queries.
+    ActivityApplied(ActivityRecord),
 }
 
 /// An accepted ACP message exported by the net observer adapter.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AcpActivity {
     /// `negotiate` / `task` / `settle` / `revoke` (lowercase wire kind).
     pub kind: String,
@@ -37,6 +49,9 @@ pub struct AcpActivity {
     pub escrow_txid: Option<String>,
     /// Tip height at acceptance time (chain-derived, never wall clock).
     pub height: u64,
+    /// Handler-verified canonical-JSON envelope; merged into `details` by the
+    /// indexer (S4-ui-P02, ADR-0024 Amendment C). `None` only for legacy sinks.
+    pub payload: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -109,20 +124,36 @@ impl<V: IndexerChainView> IndexerService<V> {
             let Some(event) = self.events.recv().await else {
                 break;
             };
-            if let Err(err) = self.apply(&event) {
-                error!(target: "indexer", %err, ?event, "index event rejected");
-                continue;
-            }
+            let applied = match self.apply(&event) {
+                Ok(rows) => rows,
+                Err(err) => {
+                    error!(target: "indexer", %err, ?event, "index event rejected");
+                    continue;
+                }
+            };
             let _ = self.broadcaster.send(event);
+            for row in applied {
+                let _ = self.broadcaster.send(IndexerEvent::ActivityApplied(row));
+            }
         }
         info!(target: "indexer", "indexer event loop stopped");
     }
 
-    fn apply(&self, event: &IndexerEvent) -> Result<()> {
+    fn apply(&self, event: &IndexerEvent) -> Result<Vec<ActivityRecord>> {
         match event {
             IndexerEvent::BlockApplied { height, hash } => self.index_block(*height, hash),
-            IndexerEvent::BlockReorged { old_tip, new_tip } => self.reorg(old_tip, new_tip),
-            IndexerEvent::AcpActivity(activity) => self.index_acp_activity(activity),
+            IndexerEvent::BlockReorged { old_tip, new_tip } => {
+                self.reorg(old_tip, new_tip)?;
+                Ok(Vec::new())
+            }
+            IndexerEvent::AcpActivity(activity) => Ok(vec![self.index_acp_activity(activity)?]),
+            IndexerEvent::Lifecycle(record) => {
+                self.index_lifecycle(record)?;
+                Ok(Vec::new())
+            }
+            // Broadcast-only; the row has already been persisted by the
+            // originating event. Never re-apply or duplicate it.
+            IndexerEvent::ActivityApplied(_) => Ok(Vec::new()),
         }
     }
 
@@ -140,31 +171,34 @@ impl<V: IndexerChainView> IndexerService<V> {
                 warn!(target: "indexer", height, "bootstrap block missing; stopping");
                 break;
             };
-            self.index_block(height, &block.hash)?;
+            let _ = self.index_block(height, &block.hash)?;
         }
         Ok(())
     }
 
-    fn index_block(&self, height: u64, hash: &str) -> Result<()> {
+    fn index_block(&self, height: u64, hash: &str) -> Result<Vec<ActivityRecord>> {
         let mut ops = Vec::new();
-        self.collect_block_ops(height, hash, &mut ops)?;
-        self.store.write_batch(ops)
+        let activities = self.collect_block_ops(height, hash, &mut ops)?;
+        self.store.write_batch(ops)?;
+        Ok(activities)
     }
 
     /// Build (but do not commit) every write for one block. Deleting the old
     /// rows first makes reindexing the same height idempotent.
+    #[allow(clippy::too_many_arguments)]
     fn collect_block_ops(
         &self,
         height: u64,
         hash: &str,
         ops: &mut Vec<WriteBatchOp>,
-    ) -> Result<()> {
+    ) -> Result<Vec<ActivityRecord>> {
         let block = self.view.block_at(height).ok_or(IndexerError::Corrupt(
             "indexed height missing from chain view",
         ))?;
         if block.hash != hash || block.index != height {
             return Err(IndexerError::Corrupt("block hash/height mismatch"));
         }
+        let mut activities = Vec::new();
         self.store.delete_height_ops(height, ops)?;
         ops.push(WriteBatchOp::Put {
             cf: strangecoin_storage::Cf::Blocks,
@@ -230,7 +264,7 @@ impl<V: IndexerChainView> IndexerService<V> {
                 }
             }
             if let Some((kind, agent, counterparty, details)) = activity {
-                self.activity_ops(
+                activities.push(self.activity_ops(
                     height,
                     &mut seq,
                     &kind,
@@ -240,7 +274,7 @@ impl<V: IndexerChainView> IndexerService<V> {
                     None,
                     details,
                     ops,
-                )?;
+                )?);
             }
         }
 
@@ -274,7 +308,7 @@ impl<V: IndexerChainView> IndexerService<V> {
             key: cursor_key(),
             value: encode_cursor(height, hash),
         });
-        Ok(())
+        Ok(activities)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -289,7 +323,7 @@ impl<V: IndexerChainView> IndexerService<V> {
         escrow_txid: Option<String>,
         details: serde_json::Value,
         ops: &mut Vec<WriteBatchOp>,
-    ) -> Result<()> {
+    ) -> Result<ActivityRecord> {
         let seq_value = *seq;
         *seq = seq.saturating_add(1);
         let mut digest = blake3::Hasher::new();
@@ -304,7 +338,7 @@ impl<V: IndexerChainView> IndexerService<V> {
         digest.update(&seq_value.to_be_bytes());
         let id = digest.finalize().to_hex().to_string();
         let row = ActivityRecord {
-            id: id.clone(),
+            id,
             height,
             seq: seq_value,
             kind: kind.to_string(),
@@ -325,14 +359,22 @@ impl<V: IndexerChainView> IndexerService<V> {
             key: activity_agent_key(agent_id, height, seq_value),
             value: bytes,
         });
-        let _ = id;
-        Ok(())
+        Ok(row)
     }
 
-    fn index_acp_activity(&self, activity: &AcpActivity) -> Result<()> {
+    fn index_acp_activity(&self, activity: &AcpActivity) -> Result<ActivityRecord> {
         let mut ops = Vec::new();
         let mut seq = self.store.activities_at(activity.height)?.len() as u32;
-        self.activity_ops(
+        let mut details = serde_json::json!({ "nonce": activity.nonce });
+        if let (Some(fields), Some(payload)) = (
+            details.as_object_mut(),
+            activity.payload.as_ref().and_then(|p| p.as_object()),
+        ) {
+            for (key, value) in payload {
+                fields.insert(key.clone(), value.clone());
+            }
+        }
+        let row = self.activity_ops(
             activity.height,
             &mut seq,
             &format!("acp_{}", activity.kind),
@@ -340,9 +382,29 @@ impl<V: IndexerChainView> IndexerService<V> {
             &activity.counterparty,
             None,
             activity.escrow_txid.clone(),
-            serde_json::json!({ "nonce": activity.nonce }),
+            details,
             &mut ops,
         )?;
+        self.store.write_batch(ops)?;
+        Ok(row)
+    }
+
+    /// One atomic batch: lifecycle record + escrow-txid reverse index.
+    /// Mirrors the node's `MetaLifecycleStore::put` semantics (task-keyed,
+    /// no reorg revert — ADR-0024 Amendment C).
+    fn index_lifecycle(&self, record: &LifecycleRecord) -> Result<()> {
+        let mut ops = vec![WriteBatchOp::Put {
+            cf: strangecoin_storage::Cf::State,
+            key: escrow_lifecycle_key(&record.task_hash),
+            value: serde_json::to_vec(record)?,
+        }];
+        if let Some(escrow_txid) = &record.escrow_txid {
+            ops.push(WriteBatchOp::Put {
+                cf: strangecoin_storage::Cf::State,
+                key: escrow_by_txid_key(escrow_txid),
+                value: record.task_hash.as_bytes().to_vec(),
+            });
+        }
         self.store.write_batch(ops)
     }
 

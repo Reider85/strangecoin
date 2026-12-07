@@ -21,7 +21,7 @@ pub mod subgraph;
 
 pub use chain::IndexerChainView;
 pub use graphql::{IndexerSchema, IndexerSchemaData};
-pub use model::{ActivityRecord, BlockRecord, EventRecord, TxRecord};
+pub use model::{ActivityRecord, BlockRecord, EventRecord, LifecycleRecord, TxRecord};
 pub use service::{AcpActivity, IndexerEvent, IndexerOptions, IndexerService};
 pub use store::{IndexerActivityClient, IndexerError, IndexerStore};
 pub use subgraph::{FieldSource, MappingRule, SubgraphError, SubgraphMappingFile};

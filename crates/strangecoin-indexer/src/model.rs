@@ -9,6 +9,24 @@ use strangecoin_core::types::Transaction;
 
 pub use strangecoin_api::{ActivityIndex, ActivityQuery, ActivityRecord, UnavailableIndex};
 
+/// Authoritative projection of the node's AI-P08 `LifecycleRecord`
+/// (ADR-0024 Amendment C). Derived data: ids are strings, heights are
+/// chain-derived, no wall clock or key material crosses into the index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LifecycleRecord {
+    pub agent_a: String,
+    pub agent_b: String,
+    pub task_hash: String,
+    /// `Negotiated` / `Tasked` / `Settled` / `Revoked` / `Timeout`.
+    pub state: String,
+    pub escrow_txid: Option<String>,
+    /// 8-byte escrow id as lowercase hex, when the deposit is known.
+    pub id_bytes: Option<String>,
+    pub deadline_block: u64,
+    pub created_height: u64,
+    pub updated_height: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockRecord {
     pub height: u64,

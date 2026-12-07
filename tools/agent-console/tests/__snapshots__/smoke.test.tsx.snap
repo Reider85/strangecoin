@@ -1,0 +1,224 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > acp: fetch → decode → render 1`] = `
+"<div data-testid="acp-page"><section class="section" aria-label="ACP inspector"><div class="section-head"><h2>ACP inspector</h2></div><dl><dt>Method</dt><dd>ACP_NEGOTIATE</dd><dt>Agent id</dt><dd><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></dd><dt>Counterparty</dt><dd><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></dd><dt>Escrow txid</dt><dd><span class="badge badge-unavailable" role="status" data-unavailable="true" title="No live backend data for this field">Unavailable</span></dd><dt>Quote</dt><dd><span class="badge badge-unavailable" role="status" data-unavailable="true" title="No live backend data for this field">Unavailable</span></dd><dt>Deadline block</dt><dd><span class="badge badge-unavailable" role="status" data-unavailable="true" title="No live backend data for this field">Unavailable</span></dd><dt>Decoded locally from verified payload</dt><dd><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code><pre data-testid="acp-payload">{
+  "task_spec": {
+    "description": "deadline sweep task"
+  },
+  "signature_a": null,
+  "signature_b": null,
+  "deadline_passed": null,
+  "envelope_signature": "6af7c508ba16b85a167d49c841ea6b283cf4e708f5420c49e6712c404dc328302759330e0f1256c33b585ad001775636e0844a47fe513fc59eae428263782527"
+}</pre></dd></dl><h3>Session timeline</h3><ol class="timeline"><li data-kind="acp_negotiate"><strong>Negotiate</strong> · <time>6</time><div><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code> → <code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></div></li><li data-kind="acp_negotiate"><strong>Negotiate</strong> · <time>4</time><div><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code> → <code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></div></li><li data-kind="acp_negotiate"><strong>Negotiate</strong> · <time>2</time><div><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code> → <code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></div></li><li data-kind="acp_negotiate"><strong>Negotiate</strong> · <time>2</time><div><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code> → <code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></div></li><li data-kind="acp_task"><strong>Task</strong> · <time>7</time><div><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code> → <code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></div><a rel="noreferrer" href="http://explorer.test/api/v1/txs/16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470">Escrow txid: <code class="mono truncate" data-testid="mono" title="16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470">16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470</code></a></li><li data-kind="acp_task"><strong>Task</strong> · <time>5</time><div><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code> → <code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></div><a rel="noreferrer" href="http://explorer.test/api/v1/txs/f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032">Escrow txid: <code class="mono truncate" data-testid="mono" title="f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032">f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032</code></a></li><li data-kind="acp_task"><strong>Task</strong> · <time>3</time><div><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code> → <code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></div><a rel="noreferrer" href="http://explorer.test/api/v1/txs/85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187">Escrow txid: <code class="mono truncate" data-testid="mono" title="85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187">85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187</code></a></li><li data-kind="acp_settle"><strong>Settle</strong> · <time>4</time><div><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code> → <code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></div><a rel="noreferrer" href="http://explorer.test/api/v1/txs/85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187">Escrow txid: <code class="mono truncate" data-testid="mono" title="85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187">85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187</code></a></li><li data-kind="acp_revoke"><strong>Revoke</strong> · <time>6</time><div><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code> → <code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></div><a rel="noreferrer" href="http://explorer.test/api/v1/txs/f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032">Escrow txid: <code class="mono truncate" data-testid="mono" title="f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032">f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032</code></a></li></ol><pre>Canonical JSON payload: {
+  "type": "ACP_NEGOTIATE",
+  "agentA": "03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d",
+  "agentB": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
+  "nonce": 9,
+  "taskSpec": {
+    "description": "deadline sweep task"
+  },
+  "quote": null,
+  "escrowTxid": null,
+  "deadlineBlock": null,
+  "signatureA": null,
+  "signatureB": null,
+  "deadlinePassed": null,
+  "senderAgentId": "03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d",
+  "envelopeSignature": "6af7c508ba16b85a167d49c841ea6b283cf4e708f5420c49e6712c404dc328302759330e0f1256c33b585ad001775636e0844a47fe513fc59eae428263782527"
+}</pre></section></div>"
+`;
+
+exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > activity: fetch → decode → render 1`] = `"<div data-testid="activity-page"><section class="section" aria-label="Activity feed"><div class="section-head"><h2>Activity feed</h2><span class="feed-status" role="status" data-live="true">Live subscription connected</span></div><p>Real indexed ACP, batch and faucet rows</p><div class="filters" role="group" aria-label="Activity filters"><label>Agent id<input type="text"></label><label>Counterparty<input type="text"></label><label>Kind<select><option value="">—</option><option value="acp_negotiate">acp_negotiate</option><option value="acp_task">acp_task</option><option value="acp_settle">acp_settle</option><option value="acp_revoke">acp_revoke</option><option value="batch">batch</option><option value="faucet">faucet</option></select></label><label>From height<input type="number" min="0"></label><label>To height<input type="number" min="0"></label><button type="button">Refresh</button></div><table aria-label="Agent activity feed"><thead><tr><th scope="col">From height</th><th scope="col">Kind</th><th scope="col">Agent id</th><th scope="col">Counterparty</th><th scope="col">Escrow txid</th></tr></thead><tbody><tr><td>7</td><td><a href="#/acp/b3a3f4a7eb79e318be7b1d88a5467167b96615f7272ca57a1e660453e4a92220" class="inactive" link="">acp_task</a></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><code class="mono truncate" data-testid="mono" title="16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470">16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470</code></td></tr><tr><td>6</td><td><a href="#/acp/3524933dfbe7241d77d35b7dfbb96480282ce8ab8ba8f275920482ca31fb65dd" class="inactive" link="">acp_revoke</a></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><code class="mono truncate" data-testid="mono" title="f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032">f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032</code></td></tr><tr><td>6</td><td><a href="#/acp/97539bb4da578a0035af6430ac2cd6026aa12d53f4aa62cb235cde74e717971c" class="inactive" link="">acp_negotiate</a></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><span class="badge badge-unavailable" role="status" data-unavailable="true" title="This indexed row has no verified payload (legacy index).">Unavailable</span></td></tr><tr><td>5</td><td><a href="#/acp/3aa6b53030c19c5a37f52e3fe7685eb9001253c6279f42a8be687a0d9c49416d" class="inactive" link="">acp_task</a></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><code class="mono truncate" data-testid="mono" title="f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032">f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032</code></td></tr><tr><td>4</td><td><a href="#/acp/03aecb35cddf3b9303e0b2c254d433cecdfff77c05f94c3d7ac2a33ede3a9222" class="inactive" link="">acp_negotiate</a></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><span class="badge badge-unavailable" role="status" data-unavailable="true" title="This indexed row has no verified payload (legacy index).">Unavailable</span></td></tr><tr><td>4</td><td><a href="#/acp/9fc34d9be91eff624372a4b0c14683f208eae435888fe8d424b2f6fe70ec9b94" class="inactive" link="">acp_settle</a></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><code class="mono truncate" data-testid="mono" title="85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187">85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187</code></td></tr><tr><td>3</td><td><a href="#/acp/22ca8d5af84ded12764860bba8075fcd94fbea2db3230885753307272f7a0352" class="inactive" link="">acp_task</a></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><code class="mono truncate" data-testid="mono" title="85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187">85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187</code></td></tr><tr><td>2</td><td><a href="#/acp/564b6b0911a0e9507908264c3be8835b7158d3a20aba5d2f3ca07198b1c93ba1" class="inactive" link="">acp_negotiate</a></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><span class="badge badge-unavailable" role="status" data-unavailable="true" title="This indexed row has no verified payload (legacy index).">Unavailable</span></td></tr><tr><td>2</td><td><a href="#/acp/fe913cff42e30bab10e7e6e20afed0758bc2222465435d283a65a2f2236f468c" class="inactive" link="">acp_negotiate</a></td><td><code class="mono truncate" data-testid="mono" title="03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d">03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d</code></td><td><code class="mono truncate" data-testid="mono" title="036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78">036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78</code></td><td><span class="badge badge-unavailable" role="status" data-unavailable="true" title="This indexed row has no verified payload (legacy index).">Unavailable</span></td></tr></tbody></table></section></div>"`;
+
+exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > escrow: fetch → decode → render 1`] = `"<div data-testid="escrow-page"><section class="section" aria-label="Escrow monitor"><div class="section-head"><h2>Escrow monitor</h2></div><p role="note" class="notice notice-warn">Lifecycle state follows the node store and is not reverted on reorg.</p><div class="filters" role="group" aria-label="Activity filters"><label>State<select><option value="">—</option><option value="Negotiated">Negotiated</option><option value="Tasked">Tasked</option><option value="Settled">Settled</option><option value="Revoked">Revoked</option><option value="Timeout">Timeout</option></select></label><label>Escrow txid<input type="text"></label><button type="button">Refresh</button></div><p data-testid="escrow-summary">Tracked tasks: 3<!----> · Known escrow volume<!---->: <span class="badge badge-unavailable" role="status" data-unavailable="true" title="No live backend data for this field">Unavailable</span></p><table aria-label="Escrow lifecycle records"><thead><tr><th scope="col">Escrow monitor</th><th scope="col">State</th><th scope="col">Escrow txid</th><th scope="col">Deadline block</th><th scope="col">Updated at height</th></tr></thead><tbody><tr data-state="Timeout"><td><code class="mono truncate" data-testid="mono" title="cc08f5f7cd46dd7d15a81dcd221dfb346755c08116ee88474a6df519de0ce250">cc08f5f7cd46dd7d15a81dcd221dfb346755c08116ee88474a6df519de0ce250</code></td><td><span class="badge badge-Timeout" data-status="Timeout">Timeout</span></td><td><code class="mono truncate" data-testid="mono" title="16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470">16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470</code></td><td>9</td><td>10</td></tr><tr data-state="Revoked"><td><code class="mono truncate" data-testid="mono" title="a8d1ce90f9e7639572ed3b77531351302d936181a77409627c7b76ebe05620ab">a8d1ce90f9e7639572ed3b77531351302d936181a77409627c7b76ebe05620ab</code></td><td><span class="badge badge-Revoked" data-status="Revoked">Revoked</span></td><td><code class="mono truncate" data-testid="mono" title="f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032">f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032</code></td><td>4999</td><td>5</td></tr><tr data-state="Settled"><td><code class="mono truncate" data-testid="mono" title="8782aa3762355fdd20b55b62a895ea6bfe39bf156efd839f530b07fc0302e305">8782aa3762355fdd20b55b62a895ea6bfe39bf156efd839f530b07fc0302e305</code></td><td><span class="badge badge-Settled" data-status="Settled">Settled</span></td><td><code class="mono truncate" data-testid="mono" title="85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187">85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187</code></td><td>5000</td><td>3</td></tr></tbody></table><ul class="timeline"><li data-state-count="Revoked">Revoked: 1</li><li data-state-count="Settled">Settled: 1</li><li data-state-count="Timeout">Timeout: 1</li></ul></section></div>"`;
+
+exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > mcp: fetch → decode → render 1`] = `
+"<div data-testid="mcp-page"><section class="section" aria-label="MCP catalogue"><div class="section-head"><h2>MCP catalogue</h2></div><p>stdio: strangecoin --mcp-stdio --mcp-data-dir &lt;path&gt;</p><p>HTTP+SSE (Noise-XX handshake, one in-flight RPC per session): <code class="mono truncate" data-testid="mono" title="sdk/catalog/catalog.json">sdk/catalog/catalog.json</code></p><pre data-testid="mcp-stdio-snippet">{
+  "mcpServers": {
+    "strangecoin": {
+      "command": "strangecoin",
+      "args": ["--mcp-stdio", "--mcp-data-dir", "&lt;path&gt;"]
+    }
+  }
+}</pre><pre data-testid="mcp-sse-snippet">{
+  "mcpServers": {
+    "strangecoin": {
+      "url": "http://127.0.0.1:9001/mcp",
+      "transport": "sse"
+    }
+  }
+}</pre><p>submit_tx is a write tool: every transport requires session_token.</p><h3>Tools</h3><table aria-label="Tools"><thead><tr><th scope="col">Method</th><th scope="col">Input schema</th></tr></thead><tbody><tr><td><strong>get_block</strong><br><small></small></td><td><pre>{
+  "oneOf": [
+    {
+      "required": [
+        "height"
+      ]
+    },
+    {
+      "required": [
+        "hash"
+      ]
+    }
+  ],
+  "properties": {
+    "hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "height": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "type": "object"
+}</pre></td></tr><tr><td><strong>get_balance</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "address": {
+      "pattern": "^(sc1|tsc1|rsc1)[a-z0-9]{38,}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "address"
+  ],
+  "type": "object"
+}</pre></td></tr><tr><td><strong>get_nonce</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "address": {
+      "pattern": "^(sc1|tsc1|rsc1)[a-z0-9]{38,}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "address"
+  ],
+  "type": "object"
+}</pre></td></tr><tr><td><strong>submit_tx</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "session_token": {
+      "description": "AI-P06 session token; required on every transport (ADR-0029 amendment 13)",
+      "type": "string"
+    },
+    "signed_tx_bytes": {
+      "description": "hex-encoded canonical signed tx bytes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "signed_tx_bytes",
+    "session_token"
+  ],
+  "type": "object"
+}</pre></td></tr><tr><td><strong>call_contract</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "address": {
+      "pattern": "^(sc1|tsc1|rsc1)[a-z0-9]{38,}$",
+      "type": "string"
+    },
+    "args": {
+      "type": "array"
+    },
+    "calldata": {
+      "description": "raw hex calldata; overrides method/args when present",
+      "type": "string"
+    },
+    "method": {
+      "description": "4-byte blake3 method selector (hex) or ABI method name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "address",
+    "method",
+    "args"
+  ],
+  "type": "object"
+}</pre></td></tr><tr><td><strong>estimate_fee</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "tx": {
+      "properties": {
+        "amount": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array"
+        },
+        "calldata": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "transfer",
+            "call",
+            "create"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "tx"
+  ],
+  "type": "object"
+}</pre></td></tr><tr><td><strong>subscribe_events</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "cursor": {
+      "description": "opaque continuation cursor returned as nextCursor",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "filter": {
+      "properties": {
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "event_sigs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "event_types": {
+          "items": {
+            "enum": [
+              "BlockApplied",
+              "TxConfirmed",
+              "EventLog"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "from_height": {
+      "description": "replay history from this block height (inclusive)",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "limit": {
+      "description": "history page size, capped by [mcp] max_page",
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "type": "object"
+}</pre></td></tr></tbody></table><h3>Resources</h3><ul><li><code class="mono truncate" data-testid="mono" title="chain://tip">chain://tip</code> — Latest block header of the canonical chain.</li><li><code class="mono truncate" data-testid="mono" title="chain://block/{height_or_hash}">chain://block/{height_or_hash}</code> — Full block (header + transactions) by decimal height or 64-char hex hash.</li><li><code class="mono truncate" data-testid="mono" title="chain://tx/{txid}">chain://tx/{txid}</code> — Confirmed transaction with its receipt (receipt null when the tx is not in the current tip block).</li><li><code class="mono truncate" data-testid="mono" title="chain://contract/{address}">chain://contract/{address}</code> — Contract account: WASM code (base64), storage root, ABI (null — the node does not persist ABIs).</li></ul></section></div>"
+`;
+
+exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > playground: fetch → decode → render 1`] = `"<div data-testid="playground-page"><section class="section" aria-label="agent_* playground"><div class="section-head"><h2>agent_* playground</h2></div><p role="note" class="notice notice-info">Write methods require you to paste a session token and confirm explicitly. Nothing is submitted automatically.</p><div class="form-grid"><label>Agent secret key (hex, in-memory only)<input type="password" autocomplete="off"><small>Never use a funded mainnet key — this is a diagnostic playground.</small></label><div class="form-actions"><button type="button">Open session</button><button type="button" disabled="">Close session</button><span role="status" data-testid="session-status"><span>Unavailable</span></span></div><label>Method<select><option value="agent_getSession">agent_getSession</option><option value="agent_getSessionInfo">agent_getSessionInfo</option><option value="agent_getBalance">agent_getBalance</option><option value="agent_getNonce">agent_getNonce</option><option value="agent_getActivity">agent_getActivity</option><option value="agent_getBatchStatus">agent_getBatchStatus</option><option value="agent_getBatchReceipts">agent_getBatchReceipts</option><option value="agent_estimateTaskCost">agent_estimateTaskCost</option><option value="agent_signAndSubmitBatch">agent_signAndSubmitBatch</option><option value="agent_acpSend">agent_acpSend</option><option value="agent_sponsorTx">agent_sponsorTx</option><option value="agent_sponsorTransaction">agent_sponsorTransaction</option><option value="agent_getSponsorships">agent_getSponsorships</option><option value="agent_revokeSponsorship">agent_revokeSponsorship</option></select></label><label>Params (JSON)<textarea></textarea></label><label>Bearer session token (read-only paste)<textarea></textarea></label><div class="form-actions"><button type="button">Call</button><small>Read methods: agent_getSessionInfo / getBalance / getNonce / getActivity / getBatchStatus / getBatchReceipts / estimateTaskCost</small></div></div></section></div>"`;

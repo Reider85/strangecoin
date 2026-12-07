@@ -12,6 +12,12 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "baseUrl": ".",
+    "paths": {
+      "solid-js": ["./node_modules/solid-js"],
+      "solid-js/jsx-runtime": ["./node_modules/solid-js/jsx-runtime"],
+      "solid-js/web": ["./node_modules/solid-js/web"]
+    },
     "types": ["vite/client", "vitest/globals", "node"]
   },
   "include": ["src", "tests", "vite.config.ts"]

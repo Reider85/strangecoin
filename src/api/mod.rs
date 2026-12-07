@@ -358,6 +358,8 @@ impl EventDigest {
             NodeEvent::MiningStarted | NodeEvent::MiningFinished => {}
             #[cfg(feature = "indexer")]
             NodeEvent::AcpActivity { .. } => {}
+            #[cfg(feature = "indexer")]
+            NodeEvent::AcpLifecycle { .. } => {}
         }
     }
 }

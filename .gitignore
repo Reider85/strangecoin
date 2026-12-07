@@ -50,3 +50,7 @@ sdk/typescript/dist/
 # S4-ui-P01 web explorer build artifacts (lockfile is committed)
 tools/explorer/web/node_modules/
 tools/explorer/web/dist/
+
+# S4-ui-P02 agent console build artifacts (lockfile is committed)
+tools/agent-console/node_modules/
+tools/agent-console/dist/

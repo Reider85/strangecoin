@@ -335,6 +335,8 @@ impl Metrics {
             NodeEvent::StatePersisted { .. } => self.handles.state_persisted.inc(),
             #[cfg(feature = "indexer")]
             NodeEvent::AcpActivity { .. } => {}
+            #[cfg(feature = "indexer")]
+            NodeEvent::AcpLifecycle { .. } => {}
         }
     }
 

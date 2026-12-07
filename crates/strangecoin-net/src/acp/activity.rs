@@ -18,6 +18,11 @@ pub struct AcpActivity {
     pub escrow_txid: Option<[u8; 32]>,
     /// Tip height at acceptance time (from `BlockchainView::chain_len`).
     pub height: u64,
+    /// Decoded canonical JSON of the handler-verified envelope:
+    /// `{ "message": {...}, "sender_agent_id": "...", "signature": "..." }`.
+    /// `None` only for sinks that do not consume payloads; never filled with
+    /// unverified/parsed-outside-the-handler data (S4-ui-P02, ADR-0024 C).
+    pub payload: Option<serde_json::Value>,
 }
 
 /// Sink for accepted ACP activity. Implementations must be non-blocking from
@@ -49,6 +54,7 @@ mod tests {
             nonce: 1,
             escrow_txid: None,
             height: 0,
+            payload: None,
         });
     }
 }

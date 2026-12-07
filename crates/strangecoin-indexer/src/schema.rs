@@ -22,6 +22,10 @@ pub enum IndexPrefix {
     ActivityByHeight = 0x06,
     ActivityByAgent = 0x07,
     SubgraphEntity = 0x08,
+    /// S4-ui-P02 / ADR-0024 C: authoritative AI-P08 lifecycle record.
+    EscrowLifecycle = 0x09,
+    /// Reverse index: escrow txid → task hash.
+    EscrowByTxid = 0x0A,
 }
 
 impl IndexPrefix {
@@ -31,7 +35,9 @@ impl IndexPrefix {
 }
 
 /// Schema marker stored in the indexer's own meta CF.
-pub const INDEXER_FORMAT_VERSION: u32 = 1;
+/// v2 adds the ACP payload-in-details projection and the escrow lifecycle
+/// namespaces (ADR-0024 Amendment C); v1 indexer DBs are regenerated.
+pub const INDEXER_FORMAT_VERSION: u32 = 2;
 
 pub fn cursor_key() -> Vec<u8> {
     vec![IndexPrefix::Cursor.byte()]
@@ -122,6 +128,24 @@ pub fn activity_agent_key(agent_id: &str, height: u64, seq: u32) -> Vec<u8> {
     let mut key = activity_agent_prefix(agent_id);
     key.extend_from_slice(&height.to_be_bytes());
     key.extend_from_slice(&encode_u32_be(seq));
+    key
+}
+
+/// Task-hash-keyed lifecycle projection (fixed 64-hex task hash, so the
+/// lexicographic order is the task-hash order — V-21).
+pub fn escrow_lifecycle_key(task_hash: &str) -> Vec<u8> {
+    let mut key = vec![IndexPrefix::EscrowLifecycle.byte()];
+    key.extend_from_slice(task_hash.as_bytes());
+    key
+}
+
+pub fn escrow_lifecycle_prefix() -> Vec<u8> {
+    vec![IndexPrefix::EscrowLifecycle.byte()]
+}
+
+pub fn escrow_by_txid_key(escrow_txid: &str) -> Vec<u8> {
+    let mut key = vec![IndexPrefix::EscrowByTxid.byte()];
+    key.extend_from_slice(escrow_txid.as_bytes());
     key
 }
 

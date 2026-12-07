@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest';
+import { catalog } from '../src/catalog';
+
+describe('generated MCP catalogue (sdk/catalog/catalog.json)', () => {
+  it('matches the authoritative 7 tools / 4 resources registry', () => {
+    expect(catalog.version).toBe(1);
+    expect(catalog.source).toBe('crates/strangecoin-mcp');
+    expect(catalog.tools.map((tool) => tool.name)).toEqual([
+      'get_block',
+      'get_balance',
+      'get_nonce',
+      'submit_tx',
+      'call_contract',
+      'estimate_fee',
+      'subscribe_events',
+    ]);
+    expect(catalog.resources).toHaveLength(4);
+  });
+
+  it('marks submit_tx as a session-bound write tool', () => {
+    const submit = catalog.tools.find((tool) => tool.name === 'submit_tx')!;
+    expect(JSON.stringify(submit.inputSchema)).toContain('session_token');
+  });
+});

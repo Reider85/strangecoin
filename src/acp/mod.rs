@@ -3,4 +3,7 @@
 
 pub mod settlement;
 
+#[cfg(feature = "indexer")]
+pub mod lifecycle_notifier;
+
 pub use settlement::{RealEscrowVault, UnconfiguredEscrowVault};

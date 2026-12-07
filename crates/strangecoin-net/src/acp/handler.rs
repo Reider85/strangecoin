@@ -395,6 +395,22 @@ impl AcpHandler {
 
         let sender = envelope.sender_agent_id;
         let message = envelope.message;
+        // S4-ui-P02 (ADR-0024 Amendment C): the observer exports only a
+        // handler-verified envelope, captured before `message` is consumed by
+        // the match below. No wall clock, keys or raw untrusted frames cross.
+        let payload = serde_json::to_value(&message).ok().map(|body| {
+            let mut obj = serde_json::Map::new();
+            obj.insert("message".to_string(), body);
+            obj.insert(
+                "sender_agent_id".to_string(),
+                serde_json::Value::String(sender.to_hex()),
+            );
+            obj.insert(
+                "signature".to_string(),
+                serde_json::Value::String(hex::encode(envelope.signature)),
+            );
+            serde_json::Value::Object(obj)
+        });
         let (agent_id_a, agent_id_b) = message.pair();
         let counterparty = if sender == agent_id_a {
             agent_id_b
@@ -596,6 +612,7 @@ impl AcpHandler {
                 nonce,
                 escrow_txid: accepted.escrow_txid,
                 height: self.view.chain_len().saturating_sub(1) as u64,
+                payload: payload.clone(),
             });
         }
         Ok(accepted)

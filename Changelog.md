@@ -6,15 +6,16 @@
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-12-06
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P02`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
 
 - **ADRs**: ADR-0028 (agent vision + account model, Amendments A–C), ADR-0029
   (MCP server), ADR-0030 (ACP transport + Amendment A: real settlement),
-  ADR-0031 (professional UI, Amendments A–E), ADR-0036 (web UI stack:
-  SolidJS + Vite + TS, npm pin policy — S4-ui-P01).
+  ADR-0031 (professional UI, Amendments A–F), ADR-0036 (web UI stack:
+  SolidJS + Vite + TS, npm pin policy — Amendments for S4-ui-P01/P02),
+  ADR-0024 Amendment C (indexer ACP payload + escrow lifecycle projections).
 - **MCP** (AI-P02): `crates/strangecoin-mcp/` — 7 tools, 4 resources, JSON-RPC
   2.0 with Ed25519-signed responses, stdio + Noise-XX-over-HTTP/SSE; in-process
   `[mcp]` surface and `--mcp-stdio` mode.
@@ -49,7 +50,26 @@ confirmed by commits).
   artifact. Honest `unavailable` markers for difficulty/emission/peers,
   tip-only receipts/events, ABI/verification and witness data. FBPs in
   `docs/spec/ui_web.md` §9 (no live devnet+explorer, `0x`-hash workaround,
-  hash routing, artifact-only Pages publication until S4-ui-P03).
+     hash routing, artifact-only Pages publication until S4-ui-P03).
+- **Agent console web SPA** (S4-ui-P02): `tools/agent-console/` — five hash-routed
+   pages (activity feed, ACP inspector, escrow monitor, `agent_*` playground,
+   MCP catalogue) over real S4-core-P07 GraphQL + agent RPC data; shared
+   `tools/web-kit/ts/` config/i18n/UI primitives extracted from the explorer
+   (snapshots unchanged), shared design tokens, 100 % en/ru/zh i18n, 0 critical
+   axe findings. The indexer now stores handler-verified decoded ACP envelopes
+   and authoritative AI-P08 lifecycle states (including the height-swept
+   `Timeout`) with `INDEXER_FORMAT_VERSION=2`; `agent_getActivity` and GraphQL
+   `agentActivity` gain a kind filter and full live rows, and
+   `escrowLifecycle`/`escrowLifecycleUpdates` expose the state machine. The
+   playground signs session challenges in-browser with pinned `@noble/curves`
+   and `@noble/hashes` (RFC 6979 + blake3), keeps tokens in memory only and
+   requires explicit confirmation for write methods. `tests/agent_console_e2e.rs`
+   drives two real agents through negotiate/task/settle/revoke/timeout and
+   records the responses as the TS golden fixture; new `agent-console-web` CI job.
+   Lifecycle records are not reorg-reverted (node store semantics), sponsor
+   methods remain typed `-32601`. Node is not on the developer host PATH:
+   build/test/axe were run with the portable Node 22.23.5, while `npm ci`/audit
+   and artifact upload remain CI-authoritative (FBPs in `docs/spec/agent_console.md` §6).
 - **Agent JSON-RPC surface** (AI-P04): `crates/strangecoin-api/` with 12
   `agent_*` methods, session/challenge auth and permission matrix. Honesty
   note: several methods still return hard-coded data and are not yet wired
@@ -167,8 +187,8 @@ confirmed by commits).
 ### Not in this change
 
 - **Stage 4 core**: all P01..P08 prompts and the AI-P05..AI-P09 extension are
-  implemented; web track: `S4-ui-P01` (explorer SPA) closed, `S4-ui-P02..P04`
-  (agent console, faucet/docs web, token unification) remain. Remaining Stage 4
+  implemented; web track: `S4-ui-P01` (explorer SPA) and `S4-ui-P02` (agent
+  console) closed, `S4-ui-P03..P04` (faucet/docs web, token unification) remain. Remaining Stage 4
   work is the residual and verification tracks (`S4-res-P01..P04`,
   `S4-VER-P01/P02`).
 - **MCP write tools require a session token on stdio too** (AI-P07) — clients

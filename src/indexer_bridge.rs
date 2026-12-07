@@ -14,6 +14,7 @@ use strangecoin_core::types::Block;
 use strangecoin_core::vm::Receipt;
 use strangecoin_indexer::{
     AcpActivity, IndexerChainView, IndexerEvent, IndexerOptions, IndexerService, IndexerStore,
+    LifecycleRecord,
 };
 use strangecoin_net::AcpActivitySink;
 use tokio::sync::mpsc;
@@ -81,6 +82,7 @@ impl AcpActivitySink for EventBusAcpSink {
             nonce: activity.nonce,
             escrow_txid: activity.escrow_txid.map(hex::encode),
             height: activity.height,
+            payload: activity.payload.clone(),
         });
     }
 }
@@ -112,6 +114,7 @@ pub fn spawn_event_bridge(
                     nonce,
                     escrow_txid,
                     height,
+                    payload,
                 } => Some(IndexerEvent::AcpActivity(AcpActivity {
                     kind,
                     sender,
@@ -119,6 +122,28 @@ pub fn spawn_event_bridge(
                     nonce,
                     escrow_txid,
                     height,
+                    payload,
+                })),
+                NodeEvent::AcpLifecycle {
+                    agent_a,
+                    agent_b,
+                    task_hash,
+                    state,
+                    escrow_txid,
+                    id_bytes,
+                    deadline_block,
+                    created_height,
+                    updated_height,
+                } => Some(IndexerEvent::Lifecycle(LifecycleRecord {
+                    agent_a,
+                    agent_b,
+                    task_hash,
+                    state,
+                    escrow_txid,
+                    id_bytes,
+                    deadline_block,
+                    created_height,
+                    updated_height,
                 })),
                 _ => None,
             };

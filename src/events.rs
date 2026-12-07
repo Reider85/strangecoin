@@ -45,6 +45,23 @@ pub enum NodeEvent {
         nonce: u64,
         escrow_txid: Option<String>,
         height: u64,
+        /// Decoded canonical-JSON envelope (S4-ui-P02 / ADR-0024 C).
+        /// `None` only when the emitting build predates the payload seam.
+        payload: Option<serde_json::Value>,
+    },
+    /// S4-ui-P02: authoritative AI-P08 lifecycle projection, emitted after
+    /// every successful `AcpLifecycleStore::put` (including timeout sweeps).
+    #[cfg(feature = "indexer")]
+    AcpLifecycle {
+        agent_a: String,
+        agent_b: String,
+        task_hash: String,
+        state: String,
+        escrow_txid: Option<String>,
+        id_bytes: Option<String>,
+        deadline_block: u64,
+        created_height: u64,
+        updated_height: u64,
     },
 }
 
