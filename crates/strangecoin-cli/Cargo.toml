@@ -12,7 +12,7 @@ strangecoin-wallet = { path = "../strangecoin-wallet" }
 tokio = { version = "=1.50.0", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util"] }
 toml = "=1.1.8"
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 hex = "=0.4.3"
 blake3 = "=1.8.7"
 

@@ -136,7 +136,7 @@ Strangecoin — Rust cryptocurrency (**v3.0.0**, edition 2021): PoW blockchain �
 | `unicode-normalization` | **`=0.1.26`** | ADR-0028 (Amendment A) | S4-core-P02 | NFKD-нормализация ввода для ru/mnemonic lookup |
 | `ledger-transport` / `ledger-transport-hid` | **`=0.11.0`** (feature `ledger`, default-off) | ADR-0028 (Amendment A) | S4-core-P02 | APDU-подпись через HID; CI — mock-транспорт, на железе не верифицировано |
 | `axum` | `=0.8.9` (резолв 2026-11-18) | ADR-0029 | AI-P02 | HTTP+SSE transport strangecoin-mcp (POST /mcp, SSE /mcp/events); upgrade требует ADR-0029 amendment |
-| `serde_json` (mcp) | `=1.0.154` (резолв lock 2026-11-18) | ADR-0029 | AI-P02 | Canonical JSON для response signing (Value = BTreeMap, #23); pin в крейте mcp (root — исторический caret `1.0.142`) |
+| `serde_json` (mcp) | `=1.0.157` (security-бамп 1.0.154 → 1.0.157, RUSTSEC-2026-0649/0650, 2026-12-07; исходный резолв lock 2026-11-18) | ADR-0029 | AI-P02 | Canonical JSON для response signing (Value = BTreeMap, #23); pin во всех RPC/SDK/UI-крейтах (root — исторический caret `1.0.142`) |
 | `futures-core` | `=0.3.34` (резолв lock) | ADR-0029 | AI-P02 | Stream-адаптер SSE-ответа (вручную impl поверх tokio mpsc — без tokio-stream) |
 | `tower` (dev) | `=0.5.3` (резолв 2026-11-18) | ADR-0029 | AI-P02 | In-process HTTP tests (`ServiceExt::oneshot`) — без сокетов/reqwest |
 | `http-body-util` (dev) | `=0.1.5` (резолв lock) | ADR-0029 | AI-P02 | Покадровое чтение SSE-стрима в тестах |

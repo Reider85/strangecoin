@@ -173,6 +173,10 @@ crates/strangecoin-mcp/
   inherited transitively (see amendments).
 - `serde_json` — pinned (Stage 3 storage precedent, ADR-0024).
   *Resolved:* `=1.0.154` (Cargo.lock resolution, 2026-11-18).
+  *Amendment 2026-12-07:* bumped to `=1.0.157` for RUSTSEC-2026-0649
+  (RawValue validation skip) and RUSTSEC-2026-0650 (stack overflow on
+  untrusted input); patch-level change within the same 1.0.x pin, applied
+  across all exact-pinned RPC/SDK/wallet/indexer crates.
 - `axum` or `hyper` (HTTP+SSE server) — pinned `=x.y.z`.
   *Resolved:* `axum = "=0.8.9"` (2026-11-18); test-only `tower = "=0.5.3"`,
   `http-body-util = "=0.1.5"`.

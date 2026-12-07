@@ -9,9 +9,9 @@ strangecoin-core = { path = "../strangecoin-core" }
 strangecoin-mcp = { path = "../strangecoin-mcp", optional = true }
 # S4-core-P01 pin policy: transport/serialization deps on the RPC hot path
 # are exact (`=`), mirroring the MCP crate (ADR-0029) and Stage 2/3 pins.
-# Resolution kept from the existing Cargo.lock — no upgrades here.
+# serde_json bumped 1.0.154 -> 1.0.157 for RUSTSEC-2026-0649/0650 (patched).
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 tokio = { version = "=1.50.0", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 axum = { version = "=0.8.9", features = ["json", "ws", "query"] }
 tower = { version = "=0.5.3", features = ["util"] }
