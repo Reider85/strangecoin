@@ -5,7 +5,7 @@ expression: component_style(&probe)
 role=textbox
 label=rust
 foreground=#fafafa
-background=#27272a
+background=#18181b
 width=44.0
 height=44.0
 focus=true

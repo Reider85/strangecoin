@@ -51,11 +51,15 @@ dev origin.
 ## 4. Design system, i18n, a11y
 
 - Tokens: `assets/design/tokens.toml` → `tools/web-kit/gen_tokens.py` →
-  `tools/web-kit/tokens.css` (7×11 shades, spacing, typography, radius, shadow;
-  light + dark). `gen_tokens.py --check` verifies byte-identical regeneration
-  and WCAG AA contrast ≥4.5:1 (12 semantic pairs, both themes).
-- i18n: `src/i18n/{en,ru,zh}.json`, 139 keys each; `tests/i18n.test.ts` enforces
-  100% key parity and non-empty values. English is the fallback.
+  `tools/web-kit/tokens.css` (7×11 shades, spacing, typography, radius, shadow,
+  semantic roles; light + dark). Since `S4-ui-P04` the same TOML also generates
+  `crates/strangecoin-ui/src/tokens_generated.rs` for egui. `--check` verifies
+  byte-identical regeneration and WCAG AA ≥4.5:1 (both themes, 20 pairs incl.
+  status/danger/info; the unified egui+web gate is `tests/token_contrast.rs`).
+- i18n: `src/i18n/{en,ru,zh}.json`, 139 keys each, generated from
+  `assets/design/i18n/{en,ru,zh}/explorer.ftl` + `key_map.toml` by
+  `tools/web-kit/gen_i18n.py --check`; `tests/i18n.test.ts` enforces 100% key
+  parity and non-empty values. English is the fallback.
 - A11y: 2px focus ring, 44px minimum targets, `aria-label` on search/tables/
   pagination, skip link, semantic headings. `tests/a11y.test.tsx` runs
   axe-core 4.9.1 against all six pages (0 critical violations). `color-contrast`
@@ -126,7 +130,7 @@ over real HTTP; live-browser Playwright e2e is opt-in
 1. No single-process devnet + explorer; smoke against recorded responses, not a live devnet.
 2. `0x` block-hash prefix stripped in the SPA (backend/facade mismatch out of scope).
 3. Hash routing (`#/…`) for static hosting without rewrites.
-4. Dual token source (`tokens.rs` + `assets/design/tokens.toml`) until S4-ui-P04.
+4. Dual token source (`tokens.rs` + `assets/design/tokens.toml`) until S4-ui-P04 — closed: `tokens.rs` now consumes generated data from the single TOML source; web JSON catalogs likewise generate from `assets/design/i18n/*.ftl`.
 5. Artifact-only publication here; Pages deployment in S4-ui-P03.
 6. Block summary resolved via `/search` + `/blocks?cursor=<height>`: there is no
    single-block summary endpoint in S4-core-P05.

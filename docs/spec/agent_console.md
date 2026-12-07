@@ -116,7 +116,10 @@ typed unavailable marker.
 
 - `tools/web-kit/ts/` owns the config loader, i18n loader and presentational
   primitives; both SPAs import them and use `tools/web-kit/tokens.css`. No
-  second token source; `python tools/web-kit/gen_tokens.py --check` is a gate.
+  second token source: since S4-ui-P04 `tools/web-kit/gen_tokens.py --check`
+  verifies both the CSS and the egui data generated from the same TOML; the
+  console's previously undefined semantic vars (`--sc-font-mono`,
+  `--sc-info-*`, `--sc-*-bg`, `--sc-surface-alt`) are now generated roles.
 - Render output is a pure function of backend responses + locale + theme: no
   `Date.now()`, `Math.random()`, wall-clock fields or unsorted maps in render
   paths. Feed is sorted `(height desc, id asc)`; peers/accounts sort by id.
@@ -125,7 +128,10 @@ typed unavailable marker.
   jsdom (`color-contrast` disabled there; the Python contrast check is the
   real contrast gate), light/dark themes.
 - i18n: flat dot-namespaced keys, 100 % key parity across en/ru/zh, no empty
-  values, deterministic `{name}` interpolation.
+  values, deterministic `{name}` interpolation. Catalogs are generated from
+  `assets/design/i18n/{en,ru,zh}/console.ftl` + `key_map.toml` by
+  `tools/web-kit/gen_i18n.py --check` (S4-ui-P04); web focus/DOM assertions were
+  added to `tests/a11y.test.tsx`.
 
 ## 5. Tests and evidence
 

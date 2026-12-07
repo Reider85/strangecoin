@@ -81,11 +81,15 @@ submit with an honest balance notice.
 - No `Date.now()`, `Math.random()` or wall-clock rendering; all values come from
   `/status` and `/fund`; injected `fetch` in tests.
 - en/ru/zh 100% key parity (`tools/i18n.test.ts`); locale stored under
-  `sc.faucet.locale` via the shared web-kit i18n helper.
+  `sc.faucet.locale` via the shared web-kit i18n helper. Catalogs are generated
+  from `assets/design/i18n/{en,ru,zh}/faucet.ftl` + `key_map.toml` by
+  `tools/web-kit/gen_i18n.py --check` (S4-ui-P04).
 - axe-core 4.9.1: 0 critical violations on the page; `color-contrast` disabled in
-  jsdom (no layout), contrast gated by `tools/web-kit/gen_tokens.py --check`.
-  Skip link, labelled controls, focus ring and 44×44 targets inherited from
-  `tools/web-kit/ts/ui.tsx` + `tokens.css`.
+  jsdom (no layout), contrast gated by `tools/web-kit/gen_tokens.py --check`
+  plus the unified Rust `tests/token_contrast.rs` (egui + web). Skip link,
+  labelled controls, focus ring and 44×44 targets inherited from
+  `tools/web-kit/ts/ui.tsx` + `tokens.css`; `tests/a11y.test.tsx` also asserts
+  focus/DOM invariants (S4-ui-P04).
 
 ## 7. Tests / evidence
 

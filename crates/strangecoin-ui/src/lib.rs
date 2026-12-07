@@ -29,6 +29,7 @@ pub mod i18n;
 pub mod screens;
 pub mod theme;
 pub mod tokens;
+pub mod tokens_generated;
 
 pub use crate::backend::{
     AbiMethod, AcpSessionRow, AcpSettings, ActivityEventType, ActivityFilterSpec, ActivityRecord,

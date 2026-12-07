@@ -4,8 +4,8 @@ expression: component_style(&probe)
 ---
 role=button
 label=OK
-foreground=#09090b
-background=#3b82f6
+foreground=#ffffff
+background=#2563eb
 width=44.0
 height=44.0
 focus=true

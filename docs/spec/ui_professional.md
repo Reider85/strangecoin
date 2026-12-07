@@ -1,12 +1,12 @@
 # Strangecoin Professional UI Spec
 
-**Status:** Proposed (2026-11-04)
-**Implementation prompts:** `analytics/prompt-stage3.md` §10 `UI-P01`..`UI-P05`
+**Status:** Implemented (2026-12-07); design-system 2.0 closeout by `S4-ui-P04`
+**Implementation prompts:** `analytics/prompt-stage3.md` §10 `UI-P01`..`UI-P05`, `analytics/prompt-stage4.md` §`S4-ui-P04`
 **Authoritative ADR:** [ADR-0031](../ADR/0031-professional-ui-replacement.md)
 **Related specs:** [agent_integration.md](agent_integration.md) (Agent Activity screen), [acp_messages.md](acp_messages.md) (Agent Activity content), [mcp_server.md](mcp_server.md) (Settings toggles)
 **Invariants enforced:** #27 (Professional UI WCAG AA)
 **Threat vectors mitigated:** V-47 (UI accessibility regression)
-**Spec version:** 1.0
+**Spec version:** 2.0
 
 ---
 
@@ -20,8 +20,10 @@ operation and for monitoring agent activity.
 This spec defines the **professional UI replacement** (ADR-0031): a new
 crate `crates/strangecoin-ui/` with a hand-rolled design system, 14
 reusable components, and 5 screens, retaining `eframe`/`egui` as the
-render backend, with WCAG AA accessibility enforced by an axe-core CI gate,
-light/dark themes, and i18n (en/ru/zh) via the `fluent` crate.
+render backend, with WCAG AA enforced by the deterministic pure-Rust CI gate
+(vendored axe-core remains advisory), light/dark themes, and i18n (en/ru/zh)
+via the `fluent` crate. Since `S4-ui-P04` the design tokens and i18n catalogs
+are generated from shared sources also used by the three web SPAs.
 
 The migration uses the **strangler pattern** (ARCHITECT.md §10.5): `src/gui/`
 becomes a thin launcher delegating to `strangecoin_ui::App`. The headline
@@ -29,27 +31,44 @@ test `tests/two_clients.rs` remains green throughout the migration.
 
 ---
 
-## 2. Design tokens
+## 2. Design tokens (v2 pipeline)
 
-Single source of truth in `crates/strangecoin-ui/src/tokens.rs`.
+```
+assets/design/tokens.toml  (single source: 7×11 shades, spacing, typography,
+                            radius, shadow, semantic roles, [a11y])
+        ├── tools/web-kit/gen_tokens.py ──> tools/web-kit/tokens.css
+        │                                   (CSS vars, light/dark)
+        └── tools/web-kit/gen_tokens.py ──> crates/strangecoin-ui/src/
+                                            tokens_generated.rs
+                                            (egui data; tokens.rs = types only)
+```
 
-### 2.1. Color palette
+`python tools/web-kit/gen_tokens.py --check` fails if either generated artifact
+is stale; `--write` regenerates both byte-identically. `tools/web-kit/check_token_duplicates.py`
+fails on hand-duplicated color/scalar literals in production sources. Syntax
+highlighting (`codeblock.rs`) and the computed chart palette (`chart.rs`) are
+documented non-token allowlist exceptions.
 
-7 hues × 10 shades (50..950):
+### 2.1. Color palette and semantic roles
 
-| Hue | 50 | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900 | 950 |
-|-----|----|-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|
-| primary | #eff6ff | #dbeafe | #bfdbfe | #93c5fd | #60a5fa | #3b82f6 | #2563eb | #1d4ed8 | #1e40af | #1e3a8a | #172554 |
-| secondary | #f8fafc | #f1f5f9 | #e2e8f0 | #cbd5e1 | #94a3b8 | #64748b | #475569 | #334155 | #1e293b | #0f172a | #020617 |
-| accent | #fdf4ff | #fae8ff | #f5d0fe | #f0abfc | #e879f9 | #d946ef | #c026d3 | #a21caf | #86198f | #701a75 | #4a044e |
-| success | #f0fdf4 | #dcfce7 | #bbf7d0 | #86efac | #4ade80 | #22c55e | #16a34a | #15803d | #166534 | #14532d | #052e16 |
-| warning | #fffbeb | #fef3c7 | #fde68a | #fcd34d | #fbbf24 | #f59e0b | #d97706 | #b45309 | #92400e | #78350f | #451a03 |
-| error | #fef2f2 | #fee2e2 | #fecaca | #fca5a5 | #f87171 | #ef4444 | #dc2626 | #b91c1c | #991b1b | #7f1d1d | #450a0a |
-| neutral | #fafafa | #f4f4f5 | #e4e4e7 | #d4d4d8 | #a1a1aa | #71717a | #52525b | #3f3f46 | #27272a | #18181b | #09090b |
+The authoritative 7 hues × 11 shades (50..950) live in `tokens.toml`; values
+are no longer transcribed into this spec. Components must use semantic roles,
+resolved identically on both platforms as `--sc-<role>` (CSS) and
+`DesignTokens::semantic(role, is_dark)` (egui):
 
-**WCAG AA contrast:** body text uses `neutral-900` on `neutral-50` (light
-theme) or `neutral-50` on `neutral-950` (dark theme) — both ≥ 12:1 contrast
-ratio, well above the 4.5:1 minimum.
+| Role | Light | Dark |
+|------|-------|------|
+| `bg` / `surface` / `surface-alt` | neutral-50 / neutral-50 / neutral-100 | neutral-950 / neutral-900 / neutral-800 |
+| `fg` / `muted` / `border` | neutral-900 / neutral-600 / neutral-200 | neutral-50 / neutral-400 / neutral-700 |
+| `primary` / `primary-fg` | primary-600 / `#ffffff` | primary-400 / neutral-950 |
+| `success-fg` / `warning-fg` / `error-fg` | 700 / 800 / 700 | 300 / 300 / 300 |
+| `danger` / `danger-fg` | error-600 / `#ffffff` | error-500 / neutral-950 |
+| `info-fg` / `info-bg` | accent-700 / accent-50 | accent-300 / accent-950 |
+| `success-bg` / `warning-bg` / `error-bg` | 50 / 50 / 50 | 950 / 950 / 950 |
+
+**WCAG AA contrast:** `tests/token_contrast.rs` reads `tokens.toml` and checks
+the same pairs for both renderers against `[a11y].contrast_normal` (4.5) and
+`contrast_large` (3.0); `gen_tokens.py --check` applies the web half in CI.
 
 ### 2.2. Spacing scale
 
@@ -75,9 +94,10 @@ ratio, well above the 4.5:1 minimum.
 | `xl` | 20 | 600 | 1.3 | Inter, system-ui, sans-serif |
 | `2xl` | 24 | 700 | 1.2 | Inter, system-ui, sans-serif |
 | `display` | 32 | 700 | 1.1 | Inter, system-ui, sans-serif |
+| `mono` | 14 | 400 | 1.5 | JetBrains Mono, Consolas, monospace |
 
-Mono: `JetBrains Mono`, `Consolas`, monospace (for code blocks, addresses,
-hashes).
+Reference transcription of `tokens.toml`; edit the TOML, never this table.
+`--sc-font-mono` aliases `--sc-font-mono-family` for web components.
 
 ### 2.4. Radius
 
@@ -118,8 +138,10 @@ enum Theme {
 - Resolves `System` to `Light` or `Dark` via `eframe::Visuals::dark()`
   detection.
 - Persists user choice to `config.toml` on change.
-- Applies theme to all components via design tokens (color values swap
-  between light/dark palettes).
+- Applies theme to all components via design tokens (semantic roles swap
+  between light/dark palettes). Status and surface roles use the same names
+  as the web CSS variables; web products use system
+  preference plus a toggle, egui uses `[ui] theme`.
 
 **Config:**
 
@@ -134,7 +156,12 @@ locale = "en"     # "en" | "ru" | "zh" | "system"
 ## 4. i18n
 
 `Localization` struct in `crates/strangecoin-ui/src/i18n.rs`, using the
-`fluent` crate (L20n-style).
+`fluent` crate (L20n-style). Since `S4-ui-P04` the catalog keys come from
+`assets/design/i18n/{en,ru,zh}/*.ftl` + `key_map.toml`;
+`tools/web-kit/gen_i18n.py --check` enforces byte-identical generation of the
+egui `.ftl` files and the explorer/console/faucet JSON catalogs with 100 %
+en/ru/zh key parity in every product. Edit the source catalogs, not the
+generated ones.
 
 ### 4.1. Locale files
 
@@ -474,6 +501,28 @@ settings}_a11y.rs` plus the aggregate `tests/screens_a11y.rs` run the pure-Rust
 WCAG AA gate for all five screens in light and dark themes. The vendored
 axe-core harness remains opt-in and advisory (§7.2).
 
+#### 7.4.2 Web focus / keyboard checklist (S4-ui-P04)
+
+Automated in all three SPAs (`tests/a11y.test.tsx`, no new npm dependencies):
+
+- Skip link (`.skip-link`) has a nonempty accessible name; `main#main` is
+  programmatically focusable (`tabindex="-1"`) and is the skip target.
+- Tab order follows DOM order: no positive `tabindex` on any control.
+- Every `button` / link / input / select / textarea has an accessible name
+  (`aria-label`, `title`, associated `<label>`, or text content).
+- Focus visibility uses the shared token (`--sc-focus-ring` from `tokens.toml`)
+  via `:focus-visible`; contrast of focus/foreground pairs is verified by
+  `tests/token_contrast.rs` and `gen_tokens.py --check`.
+
+Manual PR review (jsdom has no layout or real focus simulation — honest FBP):
+
+- Modal/drawer traps focus while open and restores it to the invoking control
+  on close; Escape closes and returns focus.
+- Toast and status changes are announced once (live region), not repeatedly.
+- Heading hierarchy (h1 → h2 → h3) is logical on each page; deep links move
+  focus to the new page heading rather than leaving focus in the header.
+- Touch targets respect `--sc-target-min` (44 px) on mobile widths.
+
 ---
 
 ## 8. Strangler migration
@@ -542,9 +591,10 @@ crates/strangecoin-ui/
 ├── Cargo.toml           # strangecoin-ui = "0.1.0", features = ["eframe_egui", "a11y-audit"]
 ├── src/
 │   ├── lib.rs           # UiBackend trait, EframeEguiBackend impl, App struct
-│   ├── tokens.rs        # Design tokens (single source of truth)
-│   ├── theme.rs         # Theme enum, ThemeManager
-│   ├── i18n.rs          # Localization via fluent-bundle
+│   ├── tokens.rs        # Token types/accessors (data generated from TOML)
+│   ├── tokens_generated.rs # generated data (do not edit)
+│   ├── theme.rs         # Theme enum, ThemeManager (semantic roles)
+│   ├── i18n.rs          # Localization via fluent (catalogs generated)
 │   ├── components/      # 14 components
 │   │   ├── button.rs
 │   │   ├── input.rs
@@ -585,13 +635,13 @@ crates/strangecoin-ui/
 
 **Dependencies:**
 
-- `eframe = "=0.22.x"` (render backend; pinned per ADR-0031)
-- `egui = "=0.22.x"`
-- `fluent = "=x.y.z"` (i18n)
-- `fluent-bundle`, `unic-langid`
-- `strangecoin-core = { path = "../strangecoin-core" }` (pure types)
-- `secp256k1` (for identicon address hashing in Avatar component)
-- `blake3` (same)
+Actual pins in `crates/strangecoin-ui/Cargo.toml` (ADR-0031 Amendment A/B,
+Stage 4 Pin Policy): `eframe = "=0.30.0"`, `egui = "=0.30.0"`,
+`fluent = "=0.16.1"`, `unic-langid = "=0.9.6"`, `toml = "=1.1.8"`, plus
+`serde`, `serde_json`, `tracing`, `hex`, `regex`; dev `insta = "=1.49.0"`.
+The crate is headless: no `strangecoin-core`/monolith dependency, data arrives
+through backend seams. `fluent-bundle`, `secp256k1` and `blake3` are not direct
+UI dependencies (the earlier list was stale).
 
 ---
 

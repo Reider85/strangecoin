@@ -137,33 +137,24 @@ impl ThemeManager {
         };
 
         let bg = self.tokens.background(is_dark).as_egui();
-        let border = if is_dark {
-            self.tokens.colors.neutral(Shade::_600).as_egui()
-        } else {
-            self.tokens.colors.neutral(Shade::_300).as_egui()
-        };
+        let border = self.tokens.semantic("border", is_dark).as_egui();
         let text = self.tokens.body_text(is_dark).as_egui();
+        let surface = self.tokens.semantic("surface", is_dark).as_egui();
+        let surface_alt = self.tokens.semantic("surface-alt", is_dark).as_egui();
+        let primary = self.tokens.semantic("primary", is_dark).as_egui();
+        let primary_fg = self.tokens.semantic("primary-fg", is_dark).as_egui();
 
         visuals.dark_mode = is_dark;
         visuals.override_text_color = Some(text);
         visuals.window_fill = bg;
-        visuals.panel_fill = bg;
-        visuals.faint_bg_color = if is_dark {
-            self.tokens.colors.neutral(Shade::_800).as_egui()
-        } else {
-            self.tokens.colors.neutral(Shade::_200).as_egui()
-        };
-        visuals.extreme_bg_color = if is_dark {
-            self.tokens.colors.neutral(Shade::_900).as_egui()
-        } else {
-            self.tokens.colors.neutral(Shade::_100).as_egui()
-        };
+        visuals.panel_fill = surface;
+        visuals.faint_bg_color = surface_alt;
+        visuals.extreme_bg_color = surface_alt;
         visuals.code_bg_color = visuals.extreme_bg_color;
-        visuals.hyperlink_color = self.tokens.colors.primary(Shade::_500).as_egui();
+        visuals.hyperlink_color = primary;
         visuals.window_stroke = egui::Stroke::new(1.0_f32, border);
-        visuals.panel_fill = bg;
 
-        let widget_rounding = egui::Rounding::same(4.0);
+        let widget_rounding = egui::Rounding::same(self.tokens.radius.sm);
         let stroke = |color: egui::Color32| egui::Stroke::new(1.0_f32, color);
 
         visuals.widgets.noninteractive = egui::style::WidgetVisuals {
@@ -175,22 +166,10 @@ impl ThemeManager {
             expansion: 0.0,
         };
         visuals.widgets.inactive = egui::style::WidgetVisuals {
-            weak_bg_fill: if is_dark {
-                self.tokens.colors.neutral(Shade::_800).as_egui()
-            } else {
-                self.tokens.colors.neutral(Shade::_100).as_egui()
-            },
-            bg_fill: if is_dark {
-                self.tokens.colors.neutral(Shade::_800).as_egui()
-            } else {
-                self.tokens.colors.neutral(Shade::_100).as_egui()
-            },
+            weak_bg_fill: surface_alt,
+            bg_fill: surface_alt,
             bg_stroke: stroke(border),
-            fg_stroke: stroke(if is_dark {
-                self.tokens.colors.neutral(Shade::_100).as_egui()
-            } else {
-                self.tokens.colors.neutral(Shade::_900).as_egui()
-            }),
+            fg_stroke: stroke(text),
             rounding: widget_rounding,
             expansion: 0.0,
         };
@@ -211,31 +190,27 @@ impl ThemeManager {
             expansion: 1.0,
         };
         visuals.widgets.active = egui::style::WidgetVisuals {
-            weak_bg_fill: self.tokens.colors.primary(Shade::_500).as_egui(),
-            bg_fill: self.tokens.colors.primary(Shade::_500).as_egui(),
+            weak_bg_fill: primary,
+            bg_fill: primary,
             bg_stroke: stroke(self.tokens.colors.primary(Shade::_700).as_egui()),
-            fg_stroke: stroke(egui::Color32::WHITE),
+            fg_stroke: stroke(primary_fg),
             rounding: widget_rounding,
             expansion: 1.0,
         };
         visuals.widgets.open = egui::style::WidgetVisuals {
-            weak_bg_fill: if is_dark {
-                self.tokens.colors.neutral(Shade::_800).as_egui()
-            } else {
-                self.tokens.colors.neutral(Shade::_200).as_egui()
-            },
-            bg_fill: bg,
+            weak_bg_fill: surface_alt,
+            bg_fill: surface,
             bg_stroke: stroke(border),
             fg_stroke: stroke(text),
             rounding: widget_rounding,
             expansion: 0.0,
         };
         visuals.selection = egui::style::Selection {
-            bg_fill: self.tokens.colors.primary(Shade::_500).as_egui(),
+            bg_fill: primary,
             stroke: stroke(self.tokens.colors.primary(Shade::_600).as_egui()),
         };
-        visuals.warn_fg_color = self.tokens.colors.warning(Shade::_500).as_egui();
-        visuals.error_fg_color = self.tokens.colors.error(Shade::_500).as_egui();
+        visuals.warn_fg_color = self.tokens.semantic("warning-fg", is_dark).as_egui();
+        visuals.error_fg_color = self.tokens.semantic("error-fg", is_dark).as_egui();
 
         ctx.set_visuals(visuals);
     }
@@ -292,29 +267,20 @@ impl ThemeManager {
         let is_dark = self.is_dark();
         ThemeColors {
             background: self.tokens.background(is_dark),
-            surface: if is_dark {
-                self.tokens.colors.neutral(Shade::_800)
-            } else {
-                self.tokens.colors.neutral(Shade::_100)
-            },
+            surface: self.tokens.semantic("surface", is_dark),
             text: self.tokens.body_text(is_dark),
-            text_secondary: if is_dark {
-                self.tokens.colors.neutral(Shade::_400)
-            } else {
-                self.tokens.colors.neutral(Shade::_600)
-            },
-            border: if is_dark {
-                self.tokens.colors.neutral(Shade::_600)
-            } else {
-                self.tokens.colors.neutral(Shade::_300)
-            },
-            primary: self.tokens.colors.primary(Shade::_500),
+            text_secondary: self.tokens.semantic("muted", is_dark),
+            border: self.tokens.semantic("border", is_dark),
+            primary: self.tokens.semantic("primary", is_dark),
             secondary: self.tokens.colors.secondary(Shade::_500),
             accent: self.tokens.colors.accent(Shade::_500),
             success: self.tokens.colors.success(Shade::_500),
             warning: self.tokens.colors.warning(Shade::_500),
             error: self.tokens.colors.error(Shade::_500),
             info: self.tokens.colors.primary(Shade::_500),
+            primary_fg: self.tokens.semantic("primary-fg", is_dark),
+            danger: self.tokens.semantic("danger", is_dark),
+            danger_fg: self.tokens.semantic("danger-fg", is_dark),
         }
     }
 }
@@ -334,12 +300,15 @@ pub struct ThemeColors {
     pub text_secondary: Color,
     pub border: Color,
     pub primary: Color,
+    pub primary_fg: Color,
     pub secondary: Color,
     pub accent: Color,
     pub success: Color,
     pub warning: Color,
     pub error: Color,
     pub info: Color,
+    pub danger: Color,
+    pub danger_fg: Color,
 }
 
 #[cfg(test)]

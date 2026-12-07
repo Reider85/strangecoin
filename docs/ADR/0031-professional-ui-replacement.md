@@ -135,6 +135,26 @@ remain the same gates as the explorer; the new Rust-side read seams are covered
 by ADR-0024 Amendment C. Node.js is unavailable on the dev host, so npm evidence
 for both SPAs is CI-only (FBP).
 
+**Amendment G (2026-12-07, `[S4-ui-P04]`) — one token/i18n source for egui and
+web.** `assets/design/tokens.toml` (now with semantic role tables and
+`version = 2`) is the single source; `tools/web-kit/gen_tokens.py` emits both
+`tools/web-kit/tokens.css` and `crates/strangecoin-ui/src/tokens_generated.rs`.
+`crates/strangecoin-ui/src/tokens.rs` keeps its public types and contrast math
+but contains no duplicated color/scalar literals; `theme.rs`, `focus.rs` and
+`accessibility.rs` resolve semantic roles and AA thresholds from generated data.
+The semantic names are identical across platforms, so `DesignTokens::semantic`
+and `--sc-<role>` yield the same colors in both themes. egui keeps `[ui] theme`
+persistence; the web products keep system+toggle. i18n moves to
+`assets/design/i18n/*.ftl` + `key_map.toml`, generating the existing egui Fluent
+catalogs and three web JSON catalogs byte-identically. A single Rust test
+(`tests/token_contrast.rs`) verifies AA pairs from the TOML for both renderers;
+`tests/token_codegen.rs` snapshots generated output; a grep gate rejects
+hand-duplicated token literals (syntax-highlighting/chart palettes are explicit
+non-token exceptions). The 28 component insta snapshots were regenerated and
+reviewed: changes are limited to semantic surface/border/primary/ink colors; no
+layout, component set, or a11y gate semantics changed. No consensus change and
+no `v4.0.0-stage4` tag (FBP10; tag is S4-VER-P02).
+
 ## Context
 
 Strangecoin today ships an `eframe`/`egui 0.22` immediate-mode GUI in

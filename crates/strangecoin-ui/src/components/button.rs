@@ -3,7 +3,7 @@
 use crate::accessibility::WidgetProbe;
 use crate::focus::{self, WidgetMeta, FOCUS_OUTLINE_WIDTH, MIN_TOUCH_TARGET};
 use crate::theme::{ThemeColors, ThemeManager};
-use crate::tokens::{Color, DesignTokens, Shade};
+use crate::tokens::{Color, DesignTokens};
 use eframe::egui;
 
 /// Button component with variants and accessibility support
@@ -81,8 +81,12 @@ impl Button {
         self
     }
 
-    fn variant_colors(&self, colors: &ThemeColors, tokens: &DesignTokens) -> (Color, Color, Color) {
-        let ink = tokens.colors.neutral(Shade::_950);
+    fn variant_colors(
+        &self,
+        colors: &ThemeColors,
+        _tokens: &DesignTokens,
+    ) -> (Color, Color, Color) {
+        let ink = colors.primary_fg;
         match (self.variant, self.disabled, self.loading) {
             (ButtonVariant::Primary, true, _) => {
                 (colors.surface, colors.text_secondary, colors.border)
@@ -99,7 +103,7 @@ impl Button {
             (ButtonVariant::Danger, true, _) => {
                 (colors.surface, colors.text_secondary, colors.border)
             }
-            (ButtonVariant::Danger, false, _) => (colors.error, ink, colors.error),
+            (ButtonVariant::Danger, false, _) => (colors.danger, colors.danger_fg, colors.danger),
         }
     }
 

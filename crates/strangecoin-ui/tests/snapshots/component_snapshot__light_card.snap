@@ -5,7 +5,7 @@ expression: component_style(&probe)
 role=group
 label=Overview
 foreground=#18181b
-background=#f4f4f5
+background=#fafafa
 width=44.0
 height=44.0
 focus=false

@@ -1,7 +1,7 @@
 use eframe::egui;
 
-pub const MIN_TOUCH_TARGET: f32 = 44.0;
-pub const FOCUS_OUTLINE_WIDTH: f32 = 2.0;
+pub const MIN_TOUCH_TARGET: f32 = crate::tokens_generated::A11Y_TARGET_MIN_PX;
+pub const FOCUS_OUTLINE_WIDTH: f32 = crate::tokens_generated::A11Y_FOCUS_RING_PX;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetMeta {
@@ -43,7 +43,7 @@ pub fn apply_focus_ring(ui: &egui::Ui, response: &egui::Response, color: egui::C
     if response.has_focus() {
         ui.painter().rect_stroke(
             response.rect.expand(FOCUS_OUTLINE_WIDTH),
-            egui::Rounding::same(4.0),
+            egui::Rounding::same(crate::tokens::DesignTokens::new().radius.sm),
             focus_stroke(color),
         );
     }

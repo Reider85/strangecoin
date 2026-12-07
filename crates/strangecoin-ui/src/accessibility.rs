@@ -2,8 +2,8 @@ use crate::focus::{WidgetMeta, FOCUS_OUTLINE_WIDTH, MIN_TOUCH_TARGET};
 use crate::tokens::Color;
 use std::collections::HashMap;
 
-pub const WCAG_AA_CONTRAST: f32 = 4.5;
-pub const WCAG_AA_LARGE_CONTRAST: f32 = 3.0;
+pub const WCAG_AA_CONTRAST: f32 = crate::tokens_generated::A11Y_CONTRAST_NORMAL;
+pub const WCAG_AA_LARGE_CONTRAST: f32 = crate::tokens_generated::A11Y_CONTRAST_LARGE;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessibilityViolation {

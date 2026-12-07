@@ -1,6 +1,6 @@
 name: CI
 
-# [GITHUB-P2] Push CI: lint / test-core / web-ui / coverage / source-gates — 5 jobs,
+# [GITHUB-P2] Push CI: lint / design-system / test-core / web-ui / coverage / source-gates — 6 jobs,
 # stable-green badge target ≤ 8 min (web-ui adds ~1 min on GitHub-hosted runners).
 #
 # Deviations from analytics/GITHUB.md P2 spec (documented explicitly per
@@ -106,6 +106,29 @@ jobs:
       # the workspace-wide -A warnings above.
       - name: UI clippy (strict)
         run: cargo clippy -p strangecoin-ui --all-targets --all-features -- -D warnings
+
+  design-system:
+    name: Design tokens + i18n single source (S4-ui-P04)
+    runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON('["ubuntu-latest"]') }}
+    if: ${{ !vars.RUNS_ON || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # gen_tokens.py formats the generated Rust data with rustfmt so the
+      # generated file is byte-identical to `cargo fmt --all -- --check`.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Token codegen + AA contrast (egui + web)
+        run: python tools/web-kit/gen_tokens.py --check
+
+      - name: i18n codegen + 100% en/ru/zh key parity (egui + web)
+        run: python tools/web-kit/gen_i18n.py --check
+
+      - name: No hand-duplicated token literals
+        run: python tools/web-kit/check_token_duplicates.py
 
   test-core:
     name: Test (ubuntu, stable)
@@ -245,6 +268,10 @@ jobs:
         working-directory: tools/explorer/web
         run: npm test
 
+      - name: i18n 100% key parity (explorer)
+        working-directory: tools/explorer/web
+        run: npm run i18n:check
+
       - name: axe-core WCAG AA gate (0 critical, six pages)
         working-directory: tools/explorer/web
         run: npm run axe
@@ -289,6 +316,10 @@ jobs:
       - name: Component + golden + five-page HTTP smoke tests
         working-directory: tools/agent-console
         run: npm test
+
+      - name: i18n 100% key parity (agent console)
+        working-directory: tools/agent-console
+        run: npm run i18n:check
 
       - name: axe-core WCAG AA gate (0 critical, five pages)
         working-directory: tools/agent-console
@@ -335,6 +366,10 @@ jobs:
       - name: Client + captcha + golden + i18n + smoke tests
         working-directory: tools/faucet/web
         run: npm test
+
+      - name: i18n 100% key parity (faucet)
+        working-directory: tools/faucet/web
+        run: npm run i18n:check
 
       - name: axe-core WCAG AA gate (0 critical)
         working-directory: tools/faucet/web

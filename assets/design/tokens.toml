@@ -1,7 +1,8 @@
-# Web design tokens — ADR-0031 design system, ported for ADR-0036.
-# Source of truth for tools/web-kit/tokens.css (generated, do not edit by hand).
-# S4-ui-P04 will switch egui to this same file.
-version = 1
+# Design tokens — ADR-0031 design system (egui), ADR-0036 (web).
+# Single source of truth for tools/web-kit/tokens.css AND
+# crates/strangecoin-ui/src/tokens_generated.rs (generated, do not edit by hand).
+# S4-ui-P04: egui consumes the same file as the web products.
+version = 2
 
 [colors.primary]
 "50" = "#eff6ff"
@@ -164,6 +165,48 @@ none = "none"
 sm = "0 1px 2px 0 rgba(0,0,0,.05)"
 md = "0 4px 6px -1px rgba(0,0,0,.1), 0 2px 4px -2px rgba(0,0,0,.1)"
 lg = "0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1)"
+
+# Semantic role names are identical for egui and web (S4-ui-P04 task 2).
+# A role is either a palette reference { hue, shade } or a literal { color }.
+[semantic.light]
+bg = { hue = "neutral", shade = "50" }
+surface = { hue = "neutral", shade = "50" }
+surface-alt = { hue = "neutral", shade = "100" }
+fg = { hue = "neutral", shade = "900" }
+muted = { hue = "neutral", shade = "600" }
+border = { hue = "neutral", shade = "200" }
+primary = { hue = "primary", shade = "600" }
+primary-fg = { color = "#ffffff" }
+success-fg = { hue = "success", shade = "700" }
+warning-fg = { hue = "warning", shade = "800" }
+error-fg = { hue = "error", shade = "700" }
+danger = { hue = "error", shade = "600" }
+danger-fg = { color = "#ffffff" }
+info-fg = { hue = "accent", shade = "700" }
+success-bg = { hue = "success", shade = "50" }
+warning-bg = { hue = "warning", shade = "50" }
+error-bg = { hue = "error", shade = "50" }
+info-bg = { hue = "accent", shade = "50" }
+
+[semantic.dark]
+bg = { hue = "neutral", shade = "950" }
+surface = { hue = "neutral", shade = "900" }
+surface-alt = { hue = "neutral", shade = "800" }
+fg = { hue = "neutral", shade = "50" }
+muted = { hue = "neutral", shade = "400" }
+border = { hue = "neutral", shade = "700" }
+primary = { hue = "primary", shade = "400" }
+primary-fg = { hue = "neutral", shade = "950" }
+success-fg = { hue = "success", shade = "300" }
+warning-fg = { hue = "warning", shade = "300" }
+error-fg = { hue = "error", shade = "300" }
+danger = { hue = "error", shade = "500" }
+danger-fg = { hue = "neutral", shade = "950" }
+info-fg = { hue = "accent", shade = "300" }
+success-bg = { hue = "success", shade = "950" }
+warning-bg = { hue = "warning", shade = "950" }
+error-bg = { hue = "error", shade = "950" }
+info-bg = { hue = "accent", shade = "950" }
 
 [a11y]
 contrast_normal = 4.5

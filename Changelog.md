@@ -5,16 +5,16 @@
 **Status**: Unreleased / Stage 4 extension closeout — no `v4.0.0-stage4` tag is
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
-**Date**: 2026-12-06
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P03`
+**Date**: 2026-12-07
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
 
 - **ADRs**: ADR-0028 (agent vision + account model, Amendments A–C), ADR-0029
   (MCP server), ADR-0030 (ACP transport + Amendment A: real settlement),
-  ADR-0031 (professional UI, Amendments A–F), ADR-0036 (web UI stack:
-  SolidJS + Vite + TS, npm pin policy — Amendments for S4-ui-P01/P02),
+  ADR-0031 (professional UI, Amendments A–G), ADR-0036 (web UI stack:
+  SolidJS + Vite + TS, npm pin policy — Amendments for S4-ui-P01/P02/B),
   ADR-0024 Amendment C (indexer ACP payload + escrow lifecycle projections).
 - **MCP** (AI-P02): `crates/strangecoin-mcp/` — 7 tools, 4 resources, JSON-RPC
   2.0 with Ed25519-signed responses, stdio + Noise-XX-over-HTTP/SSE; in-process
@@ -87,7 +87,8 @@ confirmed by commits).
    `/explorer/`, `/console/`, `/faucet/` into a single artifact; `ci.yml` adds
    the `faucet-web` job, docs gates and the two Rust e2e gates
    (`tests/faucet_explorer_e2e.rs`, `tests/docs_quickstart_smoke.rs`).
-   FBPs in `docs/spec/faucet_web.md` §8 / `docs/spec/docs_site.md` §8.
+       FBPs in `docs/spec/faucet_web.md` §8 / `docs/spec/docs_site.md` §8.
+- **Design system 2.0 — single source for egui + web** (S4-ui-P04): `assets/design/tokens.toml` v2 now carries semantic roles; `tools/web-kit/gen_tokens.py` generates both `tools/web-kit/tokens.css` and `crates/strangecoin-ui/src/tokens_generated.rs`, so hand-coded palette duplication in `tokens.rs`/`theme.rs` is gone. `assets/design/i18n/{en,ru,zh}/*.ftl` + `key_map.toml` generate the existing Fluent catalogs and all three web JSON catalogs byte-identically. One AA test (`tests/token_contrast.rs`) checks the same pairs from the TOML for both renderers; `tests/token_codegen.rs` snapshots generated output; `check_token_duplicates.py` and CI job `design-system` enforce no duplicate literals and 100 % en/ru/zh parity. Web focus/keyboard DOM checks added to all three SPAs, manual checklist in `docs/spec/ui_professional.md` §7.4.2 (v2.0). ADR-0031 Amendment G / ADR-0036 Amendment B. No `v4.0.0-stage4` tag (FBP10).
 - **Agent JSON-RPC surface** (AI-P04): `crates/strangecoin-api/` with 12
   `agent_*` methods, session/challenge auth and permission matrix. Honesty
   note: several methods still return hard-coded data and are not yet wired
@@ -205,11 +206,9 @@ confirmed by commits).
 ### Not in this change
 
 - **Stage 4 core**: all P01..P08 prompts and the AI-P05..AI-P09 extension are
-  implemented; web track: `S4-ui-P01` (explorer SPA) and `S4-ui-P02` (agent
-  console) and `S4-ui-P03` (faucet web + docs-site) closed; `S4-ui-P04` (token
-  unification) remains. Remaining Stage 4
-  work is the residual and verification tracks (`S4-res-P01..P04`,
-  `S4-VER-P01/P02`).
+  implemented; web track `S4-ui-P01`..`S4-ui-P04` is closed (design-system
+  unification included). Remaining Stage 4 work is the residual and
+  verification tracks (`S4-res-P01..P04`, `S4-VER-P01/P02`).
 - **MCP write tools require a session token on stdio too** (AI-P07) — clients
   that called `submit_tx` without an AI-P06 session now get a typed `-32002`;
   `call_contract` stays read-only and anonymous.

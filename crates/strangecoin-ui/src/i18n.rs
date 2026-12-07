@@ -815,7 +815,7 @@ mod tests {
     #[test]
     fn manifest_root_loads_real_translations_for_all_locales() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut key_counts = Vec::new();
+        let mut key_sets: Vec<Vec<String>> = Vec::new();
         for locale in ["en", "ru", "zh"] {
             let localization = Localization::with_locale_and_root(locale, root.clone())
                 .expect("supported locale must load");
@@ -826,14 +826,23 @@ mod tests {
 
             let path = root.join("locales").join(locale).join("main.ftl");
             let content = fs::read_to_string(path).expect("locale file");
-            let count = content
+            let keys: Vec<String> = content
                 .lines()
-                .filter(|line| line.contains('=') && !line.trim_start().starts_with('#'))
-                .count();
-            key_counts.push(count);
+                .filter(|line| line.contains(" = ") && !line.trim_start().starts_with('#'))
+                .map(|line| {
+                    line.split(" = ")
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string()
+                })
+                .collect();
+            assert!(keys.iter().all(|key| !key.is_empty()));
+            key_sets.push(keys);
         }
-        assert_eq!(key_counts[0], key_counts[1]);
-        assert_eq!(key_counts[1], key_counts[2]);
-        assert!(key_counts[0] >= 100);
+        assert!(key_sets[0].len() >= 100);
+        for keys in key_sets.iter().skip(1) {
+            assert_eq!(&key_sets[0], keys, "en/ru/zh key sets must be identical");
+        }
     }
 }

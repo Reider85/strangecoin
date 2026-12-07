@@ -120,14 +120,16 @@ origin or port is hardcoded in source.
 
 ### Design tokens
 
-`assets/design/tokens.toml` is the web source of truth (7 hues × 11 shades,
-spacing, typography, radius, shadow) transcribed from
-`crates/strangecoin-ui/src/tokens.rs` and `docs/spec/ui_professional.md`.
-`tools/web-kit/gen_tokens.py` generates `tools/web-kit/tokens.css` as CSS
-variables (light/dark) deterministically; generation is byte-identical on
-repeat. Until `S4-ui-P04`, egui still reads `tokens.rs` — a temporary dual
-source (deviation below). Contrast gate: ≥4.5:1 normal text / ≥3:1 large text,
-the same thresholds as `crates/strangecoin-ui/src/accessibility.rs`.
+`assets/design/tokens.toml` is the single source of truth for both platforms
+(7 hues × 11 shades, spacing, typography, radius, shadow, semantic roles,
+`[a11y]` thresholds) — S4-ui-P04 closed the temporary dual source.
+`tools/web-kit/gen_tokens.py` deterministically generates both
+`tools/web-kit/tokens.css` (CSS variables, light/dark) and
+`crates/strangecoin-ui/src/tokens_generated.rs` (egui data); both outputs are
+byte-identical on repeat and `--check` fails on staleness. Semantic role names
+are shared (`--sc-<role>` ↔ `DesignTokens::semantic(role, is_dark)`). The unified
+contrast gate reads the TOML and checks both renderers. Thresholds:
+≥4.5:1 normal text / ≥3:1 large text.
 
 ### Data contract and honesty
 
@@ -180,7 +182,8 @@ render paths. Golden fixtures mirror the real API shapes in
 3. Hash routing instead of clean paths: required for static gh-pages hosting
    without rewrites; deep links use `#/tx/0x…` form.
 4. Dual token source (`tokens.rs` + `assets/design/tokens.toml`) until
-   `S4-ui-P04` unifies them.
+   `S4-ui-P04` unifies them — **closed by Amendment B**: `tokens.rs` now holds
+   only types/accessors and consumes generated `tokens_generated.rs`.
 5. `GET /health.version` is the API crate version, not the node version; the
    overview labels it accordingly.
 6. Pages built and uploaded as CI artifacts here; actual Pages publication is
@@ -191,13 +194,33 @@ render paths. Golden fixtures mirror the real API shapes in
 
 ### Non-goals
 
-No consensus changes, no backend endpoint changes, no modification of the
-desktop egui UI (`ADR-0031` remains authoritative there). `S4-ui-P03` (faucet/docs
-web) and `S4-ui-P04` (token unification) consume this stack later.
+No consensus changes, no backend endpoint changes. `S4-ui-P03` (faucet/docs
+web) consumed this stack; `S4-ui-P04` unified the desktop egui design system
+with it through generated shared data (ADR-0031 Amendment G) without changing
+egui's backend or the desktop/web product boundaries.
 **Amendment A qualification:** `S4-ui-P02` added read-only indexer GraphQL
 projections (ADR-0024 Amendment C) but no consensus change and no egui UI
 change; the ADR's original "no backend endpoint changes" non-goal is scoped to
 `S4-ui-P01` and is explicitly superseded for the agent console.
+
+**Amendment B (2026-12-07, `[S4-ui-P04]`) — single design-system source.**
+Deviation 4 is closed: `assets/design/tokens.toml` gained semantic role tables
+(`bg`, `surface`, `fg`, `muted`, `border`, `primary`, `primary-fg`, status/danger
+and info roles, `version = 2`), and `tools/web-kit/gen_tokens.py` now emits
+both CSS and `crates/strangecoin-ui/src/tokens_generated.rs`. Web and egui
+resolve the same semantic names; `theme.rs`/`focus.rs`/`accessibility.rs` no
+longer hardcode token values. i18n likewise moved to a single source,
+`assets/design/i18n/{en,ru,zh}/{ui,explorer,console,faucet}.ftl` plus
+`key_map.toml`: `tools/web-kit/gen_i18n.py` regenerates the existing egui
+`.ftl` catalogs and all three SPAs' JSON catalogs byte-identically, so no
+call sites or golden snapshots changed. New CI gates: `design-system` job
+(`gen_tokens.py --check`, `gen_i18n.py --check`, duplicate-literal grep) and
+explicit `npm run i18n:check` per SPA. The unified AA test lives in
+`crates/strangecoin-ui/tests/token_contrast.rs`; codegen stability in
+`tests/token_codegen.rs`. `check_token_duplicates.py` also fails on undefined
+`var(--sc-*)` references (the agent console's previous undefined variables are
+now generated roles). Syntax-highlighting and chart palettes remain documented
+non-token exceptions (allowlist in `check_token_duplicates.py`).
 
 ## References
 
