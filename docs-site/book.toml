@@ -1,0 +1,20 @@
+[book]
+title = "Strangecoin Documentation"
+description = "Production-grade Layer-1 blockchain in Rust for AI agents"
+authors = ["Reider85"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+site-url = "/strangecoin/"
+edit-url = "https://github.com/Reider85/strangecoin/edit/master/docs-site/"
+
+[output.html.fold]
+enable = true
+
+[output.html.search]
+enable = true
+limit-results = 20

@@ -54,3 +54,10 @@ tools/explorer/web/dist/
 # S4-ui-P02 agent console build artifacts (lockfile is committed)
 tools/agent-console/node_modules/
 tools/agent-console/dist/
+
+# S4-ui-P03 faucet web + generated docs-site build artifacts (lockfile is committed)
+tools/faucet/web/node_modules/
+tools/faucet/web/dist/
+docs-site/src/
+docs-site/book/
+docs-site/.build/

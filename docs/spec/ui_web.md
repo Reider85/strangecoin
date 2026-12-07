@@ -97,9 +97,10 @@ npm audit --audit-level=high
 ```
 
 CI: `.github/workflows/ci.yml` job `web-ui` executes the same checks and uploads
-`dist/` as the `strangecoin-explorer-web` artifact. `pages.yml` keeps deploying
-the mdBook; SPA publication under `/explorer/` is deferred to `S4-ui-P03` to
-avoid two deployments to the same Pages site (FBP).
+`dist/` as the `strangecoin-explorer-web` artifact. `S4-ui-P03` closed the
+deferral: `pages.yml` now stages this SPA under `/explorer/` together with the
+generated docs site at `/`, the console at `/console/` and the faucet at
+`/faucet/` in one Pages deployment (ADR-0036 Amendment B).
 
 Dev server: `npm run dev` at `http://127.0.0.1:5173` with the `/api` proxy. A
 live node needs `--features explorer` and `[explorer] enabled = true`.

@@ -6,7 +6,7 @@
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-12-06
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P02`
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P03`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -69,7 +69,25 @@ confirmed by commits).
    Lifecycle records are not reorg-reverted (node store semantics), sponsor
    methods remain typed `-32601`. Node is not on the developer host PATH:
    build/test/axe were run with the portable Node 22.23.5, while `npm ci`/audit
-   and artifact upload remain CI-authoritative (FBPs in `docs/spec/agent_console.md` §6).
+       and artifact upload remain CI-authoritative (FBPs in `docs/spec/agent_console.md` §6).
+- **Faucet web UI + documentation website** (S4-ui-P03): `tools/faucet/web/` —
+   a SolidJS/Vite SPA over the S4-core-P06 REST backend with a runtime
+   `faucet-config.json` (no hardcoded origin), human-readable mapping of all
+   stable faucet error codes, a provider-agnostic captcha seam (hidden in
+   devnet, honest `captcha unavailable` when unconfigured), limit/status
+   cards, txid + explorer deep link with an explicit `pending` marker,
+   en/ru/zh parity and an axe 0-critical gate (16 vitest tests). ADR-0036
+   Amendment B fixes mdBook 0.4.52 as the docs generator and one Pages
+   deployment for everything: `docs-site/generate.py` (stdlib, deterministic)
+   emits 15 chapters incl. auto-generated ADR/SCIP indexes, API reference from
+   `rpc_api.md`/`explorer_api.yaml` and the MCP catalogue from
+   `sdk/catalog/catalog.json`, plus `check_links.py` and `check_snippets.py`
+   gates. EN-primary with partial ru/zh quickstarts (explicit banner).
+   `.github/workflows/pages.yml` now stages docs at `/` and the three SPAs at
+   `/explorer/`, `/console/`, `/faucet/` into a single artifact; `ci.yml` adds
+   the `faucet-web` job, docs gates and the two Rust e2e gates
+   (`tests/faucet_explorer_e2e.rs`, `tests/docs_quickstart_smoke.rs`).
+   FBPs in `docs/spec/faucet_web.md` §8 / `docs/spec/docs_site.md` §8.
 - **Agent JSON-RPC surface** (AI-P04): `crates/strangecoin-api/` with 12
   `agent_*` methods, session/challenge auth and permission matrix. Honesty
   note: several methods still return hard-coded data and are not yet wired
@@ -188,7 +206,8 @@ confirmed by commits).
 
 - **Stage 4 core**: all P01..P08 prompts and the AI-P05..AI-P09 extension are
   implemented; web track: `S4-ui-P01` (explorer SPA) and `S4-ui-P02` (agent
-  console) closed, `S4-ui-P03..P04` (faucet/docs web, token unification) remain. Remaining Stage 4
+  console) and `S4-ui-P03` (faucet web + docs-site) closed; `S4-ui-P04` (token
+  unification) remains. Remaining Stage 4
   work is the residual and verification tracks (`S4-res-P01..P04`,
   `S4-VER-P01/P02`).
 - **MCP write tools require a session token on stdio too** (AI-P07) — clients

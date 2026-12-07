@@ -1,0 +1,16 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`human-readable error surface (golden) > is stable for every backend code 1`] = `
+{
+  "agent_funding_failed": "The faucet request failed. Contact the operator.",
+  "bad_config": "The faucet is misconfigured. Contact the operator.",
+  "captcha_failed": "Captcha verification failed. Please verify again and retry.",
+  "chain_mismatch": "Network mismatch: this faucet serves only testnet/devnet.",
+  "internal_error": "The faucet request failed. Contact the operator.",
+  "invalid_address": "Invalid recipient address — expected an rsc1/tsc1 bech32 address for this network.",
+  "rate_limited": "Daily limit reached (per IP); retry in about 24 hour(s).",
+  "unsupported_future_code": "The faucet returned an unrecognised error. Contact the operator.",
+  "upstream_unavailable": "The faucet backend cannot reach the node. Try again later.",
+  "wallet_low": "The faucet balance is below its minimum. Contact the operator.",
+}
+`;

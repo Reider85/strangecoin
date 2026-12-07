@@ -158,6 +158,17 @@ name = "migrate-leveldb"
 path = "examples/migrate_leveldb.rs"
 required-features = ["legacy-migrate"]
 
+# S4-ui-P03: faucet -> explorer e2e needs the opt-in explorer listener;
+# docs quickstart smoke needs the built `strangecoin` binary but no extra feature.
+[[test]]
+name = "faucet_explorer_e2e"
+path = "tests/faucet_explorer_e2e.rs"
+required-features = ["faucet", "explorer"]
+
+[[test]]
+name = "docs_quickstart_smoke"
+path = "tests/docs_quickstart_smoke.rs"
+
 [profile.dev]
 # Disk-budget guard (incident 2026-11-18: target/ reached 615 GB, ENOSPC):
 # rustc incremental caches alone held 54 GB in target/debug/incremental and

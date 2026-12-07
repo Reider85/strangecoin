@@ -24,6 +24,44 @@ as the sole path because it hides session expiry and encourages key sharing; a
 paste field remains available for read-only methods. The token always stays in
 memory; no browser storage, config file or logged value contains it.
 
+**Amendment B (2026-12-07, `[S4-ui-P03]`)** — the same pinned stack is reused by
+a third SPA, `tools/faucet/web/` (no new npm pins; exact pins of Amendment A and
+the base ADR are inherited). Three decisions fixed before code:
+
+1. **Documentation generator = mdBook 0.4.52** (already pinned in
+   `.github/workflows/pages.yml` via `cargo install`). Zola was considered and
+   rejected: it would replace a working deploy pipeline for native i18n that
+   the generator handles explicitly. A deterministic stdlib-only Python
+   generator (`docs-site/generate.py`) emits `SUMMARY.md`, the ADR/SCIP indexes,
+   API reference tables and the version banner from repository sources; output
+   is gitignored (`docs-site/src/`, `docs-site/book/`). `docs-site/check_links.py`
+   validates relative links and `docs-site/check_snippets.py` proves the
+   Agent-quickstart `mcp.json` is byte-identical to
+   `docs/agents/cookbook.md:15-24` and `McpCatalog.tsx`.
+2. **One GitHub Pages deployment.** The mdBook output stays at `/`; the three
+   static SPAs are copied under `/explorer/`, `/console/` and `/faucet/` into
+   the *same* `upload-pages-artifact` payload. This supersedes the original
+   "SPA publication deferred" note (`ADR:121-123`, `ADR:148-149`): the deferral
+   existed only to avoid two deployments to one Pages site; a single staged
+   artifact removes that reason. `pages.yml` therefore gains a Node 22.23.5
+   setup and builds all three SPAs; `ci.yml` keeps artifact-only jobs for PRs.
+   The original `GITHUB-P09` comment in `pages.yml` ("ADR-only changes must NOT
+   trigger Pages") is superseded: ADR changes now legitimately rebuild the
+   generated ADR index, so `docs/ADR/**` is added to the path filter.
+3. **Faucet captcha is a provider-agnostic seam.** The backend (`src/faucet/`)
+   has no challenge endpoint and verifies tokens against a loopback-only
+   siteverify service; in devnet `captcha_required=false`. The SPA hides the
+   widget when `/status` reports `captcha_required=false`; when captcha is
+   required without a configured site key it renders an honest
+   "captcha unavailable — contact the operator" state, never a fabricated
+   token. A Turnstile site key can be injected via `faucet-config.json`; the
+   external script is loaded only with a configured key, so no live provider is
+   contacted in CI/tests (FBP).
+
+i18n scope is explicit: the SPA has full en/ru/zh parity; the docs site is
+EN-primary with ru/zh only for Getting started and Agent quickstart, marked as
+a partial translation in the page banner (no promise of 100%).
+
 ## Context
 
 `docs/ADR/0031-professional-ui-replacement.md` retained eframe/egui for the

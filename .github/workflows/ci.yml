@@ -163,6 +163,14 @@ jobs:
           cargo test -p strangecoin-indexer
           cargo test --features indexer --test indexer --test agent_console_e2e -j 2
 
+      # S4-ui-P03: the faucet->explorer e2e needs the opt-in explorer listener;
+      # the docs quickstart smoke spawns the real --mcp-stdio binary against a
+      # fresh devnet data dir. Both are locally verified but CI-authoritative.
+      - name: Faucet web data + docs quickstart gates (S4-ui-P03)
+        run: |
+          cargo test --features explorer --test faucet_explorer_e2e -j 2
+          cargo test --test docs_quickstart_smoke
+
       # AI-P05: agent SDK round-trip + TS/Python packages install and run
       # without a Rust toolchain (Node/Python are preinstalled on ubuntu).
       - name: Agent SDK e2e (AI-P05)
@@ -298,6 +306,52 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  faucet-web:
+    name: Faucet web SPA (S4-ui-P03)
+    runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON('["ubuntu-latest"]') }}
+    if: ${{ !vars.RUNS_ON || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # ADR-0036 Amendment B: same exact pins / Node version as the other SPAs.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+          cache: npm
+          cache-dependency-path: tools/faucet/web/package-lock.json
+
+      - name: Shared design token + WCAG contrast gate
+        run: python tools/web-kit/gen_tokens.py --check
+
+      - name: npm ci (locked dependencies)
+        working-directory: tools/faucet/web
+        run: npm ci
+
+      - name: Build faucet web SPA
+        working-directory: tools/faucet/web
+        run: npm run build
+
+      - name: Client + captcha + golden + i18n + smoke tests
+        working-directory: tools/faucet/web
+        run: npm test
+
+      - name: axe-core WCAG AA gate (0 critical)
+        working-directory: tools/faucet/web
+        run: npm run axe
+
+      - name: npm audit (supply chain)
+        working-directory: tools/faucet/web
+        run: npm audit --audit-level=high
+
+      - name: Upload static faucet artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: strangecoin-faucet-web
+          path: tools/faucet/web/dist/
+          retention-days: 30
+          if-no-files-found: error
+
   coverage:
     name: Coverage (llvm-cov)
     # [GITHUB-P06] hybrid runner (see header).
@@ -420,3 +474,23 @@ jobs:
             exit 1
           fi
           "$py" scripts/audit/check_stage0_arith.py
+
+      # S4-ui-P03: deterministic docs-site generation, offline link check and
+      # the mcp.json copy gate. Python probe mirrors the Stage 0 gate above
+      # (dead WindowsApps python3 alias on the local self-hosted runner).
+      - name: "Docs-site generation, link + snippet gates (S4-ui-P03)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
+            py=python3
+          elif command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then
+            py=python
+          else
+            echo "::error::no working python interpreter (python3/python)"
+            exit 1
+          fi
+          "$py" docs-site/generate.py --root . --version v4.0.0-stage4
+          "$py" docs-site/generate.py --root . --version v4.0.0-stage4 --check
+          "$py" docs-site/check_links.py docs-site/src
+          "$py" docs-site/check_snippets.py --root .

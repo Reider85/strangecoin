@@ -57,8 +57,8 @@ npm audit --audit-level=high
 
 `npm run build` writes `dist/`. Hash routes (`#/tx/…`, `#/block/…`,
 `#/address/…`, `#/contract/…`, `#/search?q=…`) need no server rewrites. CI
-uploads the artifact as `strangecoin-explorer-web`; Pages deployment under
-`/explorer/` is deferred to S4-ui-P03.
+uploads the artifact as `strangecoin-explorer-web`; S4-ui-P03 publishes it
+under `/explorer/` in the single GitHub Pages deployment (docs at `/`).
 
 ## Honesty notes
 

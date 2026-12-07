@@ -42,7 +42,7 @@ cargo run --release --bin sc -- devnet start    # one-command regtest + 10 funde
 
 **The full documentation — architecture, API surface, prompt-by-prompt stage coverage, roadmap — lives in [`analytics/README.md`](analytics/README.md).**
 
-[Specs](docs/spec/) · [ADRs](docs/ADR/) · [Changelog](Changelog.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Documentation site](https://reider85.github.io/strangecoin/) · [Specs](docs/spec/) · [ADRs](docs/ADR/) · [Changelog](Changelog.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 > **Testnet only.** The genesis key is burned; mainnet is gated behind [SCIP-0001](docs/SCIP/scip-0001-genesis-key-replacement.md). Do not send real value.
 
