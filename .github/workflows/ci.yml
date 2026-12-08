@@ -66,6 +66,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   # [GITHUB-P06] 4 = default on the 4-vCPU GitHub-hosted runner (no-op);
   # 2 locally — caps cargo/nextest build parallelism so ~45 test exes do not
   # link at once (AGENTS.md windows-gnu link-parallelism gotcha).
@@ -86,6 +87,30 @@ jobs:
       # cache family with test-core; coverage keeps debuginfo for llvm-cov.
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
+      - name: Free disk space (hosted Linux only)
+        if: ${{ !vars.RUNS_ON }}
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          large-packages: false
+          docker-images: true
+          dotnet: true
+          android: true
+          haskell: true
+          swap-storage: true
+
+      - name: Ensure disk headroom
+        if: ${{ !vars.RUNS_ON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+          echo "Free disk before lint: $((avail_kb / 1024 / 1024)) GiB"
+          if (( avail_kb < 6 * 1024 * 1024 )); then
+            echo "::error::Less than 6 GiB free on /; clippy would risk ENOSPC"
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
@@ -170,6 +195,18 @@ jobs:
           haskell: true
           swap-storage: true
 
+      - name: Ensure disk headroom
+        if: ${{ !vars.RUNS_ON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+          echo "Free disk before tests: $((avail_kb / 1024 / 1024)) GiB"
+          if (( avail_kb < 10 * 1024 * 1024 )); then
+            echo "::error::Less than 10 GiB free on /; the workspace test build would risk ENOSPC"
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
@@ -226,6 +263,18 @@ jobs:
         run: |
           cargo test --features explorer --test faucet_explorer_e2e -j 2
           cargo test --test docs_quickstart_smoke
+
+      - name: Ensure disk headroom before SDK gates
+        if: ${{ !vars.RUNS_ON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+          echo "Free disk before SDK gates: $((avail_kb / 1024 / 1024)) GiB"
+          if (( avail_kb < 2 * 1024 * 1024 )); then
+            echo "::error::Less than 2 GiB free on /; the SDK e2e build would risk ENOSPC"
+            exit 1
+          fi
 
       # AI-P05: agent SDK round-trip + TS/Python packages install and run
       # without a Rust toolchain (Node/Python are preinstalled on ubuntu).
@@ -444,6 +493,18 @@ jobs:
           android: true
           haskell: true
           swap-storage: true
+
+      - name: Ensure disk headroom
+        if: ${{ !vars.RUNS_ON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+          echo "Free disk before coverage: $((avail_kb / 1024 / 1024)) GiB"
+          if (( avail_kb < 10 * 1024 * 1024 )); then
+            echo "::error::Less than 10 GiB free on /; the llvm-cov build would risk ENOSPC"
+            exit 1
+          fi
 
       - uses: actions/checkout@v7
 
