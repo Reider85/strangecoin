@@ -117,6 +117,74 @@ the wire at all. This amendment fixes the wire semantics before code lands:
   nightly matrix (CI-only), with the documented stub-harness fallback on the
   Windows host.
 
+**Amendment E (2026-12-08, `[S4-res-P03]`) — Witness v2: stateless VM verification
+of contract blocks (BF-S3-P03 variant A).** Stage 3 deliberately shipped
+variant B: `verify_block_stateless` rejects any block containing
+`Transaction::Create`/`Transaction::Call` with
+`CoreError::ContractBlockUnsupported` before looking at the witness. This
+amendment closes that residual: a light client can execute the contract VM
+against a *reconstructed partial state* and still anchor every input to the
+already-verified parent state root. The wire bump is allowed pre-mainnet and
+is recorded as breaking in `Changelog.md` 4.0.0; after mainnet freeze any
+further witness-format change requires a SCIP with activation height.
+
+- **Two codecs, one envelope family.** `WITNESS_FORMAT_VERSION` becomes `2`
+  for the new canonical codec; the v1 codec and its decoder remain byte-stable
+  and are accepted **read-only** by `deserialize_state_witness_v2`. A v1 body
+  decoded through the v2 API carries no code preimages/storage proofs, so a
+  contract block verified from it fails closed with a typed error — v1 bytes
+  are never silently reinterpreted as v2 (Amendment D §"Canonical codec v1").
+- **Storage-sibling proofs.** `AccountProof` gains an ordered set of
+  `(slot_key, value, 256 SMT siblings)` entries for **every** storage slot of
+  each touched contract. Each proof is folded against the contract's
+  pre-state `storage_root` with the existing domain-tagged storage sub-trie
+  (`0x03`, depth 256); the empty-storage sentinel `[0u8; 32]` commits to an
+  empty slot set. Completeness is enforced by recomputing
+  `contract_storage_root` over the reconstructed slot map and comparing it to
+  the proven root — a missing slot cannot pass. Proving the *full* slot set
+  (rather than a VM read-set) is an explicit simplicity/determinism trade-off:
+  it is bounded by `MAX_STORAGE_PER_CONTRACT` and the wire cap, and avoids
+  changing the `VmExecutor` trait or the host storage functions.
+- **Code preimages.** A `Call` to an already-deployed contract needs the WASM
+  bytes, not just `code_hash`: v2 proofs carry `code` for contract accounts
+  and the verifier checks `blake3(code) == code_hash` before
+  `VmExecutor::register_code`. Precompile-only calls need no code. Code bytes
+  are capped by `MAX_CODE_SIZE` before allocation.
+- **VM in the verify path, core stays 0 I/O.** A new core function
+  `verify_block_stateless_with_vm<V: VmExecutor>(parent_root, block, chain_id,
+  witness, &mut V)` verifies proofs, rebuilds `State { balances,
+  contract_storage }`, registers the proven code, applies the block with
+  `apply_block_with_vm`, recomputes each touched contract's post
+  `storage_root`, and folds the post accounts into
+  `SparseMerkleTrie::root_after_updates` for comparison with the header. The
+  old 4-argument `verify_block_stateless` stays transfer-only/v1, so v1 peers
+  and all prior tests keep their exact semantics.
+- **Graceful v1/v2 negotiation.** Two new tagged wire messages
+  `GET_WITNESS_V2 = 0x17` / `WITNESS_V2 = 0x18` reuse the v1 envelope shape
+  (no HELLO field, no `MIN_PROTO_VERSION` bump — that would drop v1 peers).
+  HELLO adds `Capability::WitnessV2 = 0x40` under the same `[sync] enabled`
+  gate; a client requests v2 only from an advertising peer, and a
+  version/capability mismatch is an honest typed error with **no**
+  `WitnessViolation` penalty. New tags are added to `KNOWN_TAGS`: an omitted
+  tag would be silently ignored as `UnknownMessage` (S2-P18 rule).
+- **Gas bounds.** The verify path applies the same pure aggregate check as a
+  full node (sum of `Create`/`Call` `gas_limit` ≤ `BLOCK_GAS_LIMIT`) and never
+  grants a frame a larger budget than the transaction declares. Exhaustion,
+  proof failure, code-hash mismatch and version errors are typed `CoreError`
+  variants — no panic, no unbounded loop, never an `Ok` fallback.
+- **Fail-closed decode/filtering.** v2 decoding rejects unknown versions,
+  non-canonical ordering (accounts by address bytes, slots by key), mixed
+  `code_hash`/`storage_root` tags, wrong sibling counts, code/slot counts that
+  cannot fit the remaining bytes before allocation, and trailing bytes. Both
+  the account-trie and storage-trie proofs are mandatory.
+- **Fuzzing.** `state_witness_decode` dispatches on `data[0]`: version 1 keeps
+  the v1 round-trip property, version 2 exercises the new decoder; coverage
+  runs stay in the nightly matrix (CI-only, stub harness on the Windows host).
+- **Numbering FBP.** The prompt literal says "Amendment C", but slot C was
+  taken by `[S4-ui-P02]` and D by `[S4-res-P02]` (`analytics/BACKLOG.md:53`);
+  the next free sequential letter is **E**. This is a documentation deviation
+  only — no protocol/consensus content was moved between amendments.
+
 ## Context
 
 ADR-0008 (Accepted) decided *that* Strangecoin migrates from `rusty-leveldb`

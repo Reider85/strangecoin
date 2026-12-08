@@ -23,13 +23,14 @@ use std::sync::{Arc, Mutex};
 use strangecoin::consensus::CHAIN_ID_REGTEST;
 use strangecoin::witness_wire::NodeWitnessSource;
 use strangecoin_core::state::witness::{
-    deserialize_state_witness, serialize_state_witness, verify_block_stateless,
+    deserialize_state_witness, serialize_state_witness, serialize_state_witness_v2,
+    verify_block_stateless, witness_format_version,
 };
 use strangecoin_core::CoreError;
 use strangecoin_net::peer::scoring::WitnessViolation;
 use strangecoin_net::protocol::hello::Capability;
 use strangecoin_net::sync_engine::EventSink;
-use strangecoin_net::witness::client::fetch_witness;
+use strangecoin_net::witness::client::{fetch_witness, fetch_witness_v2};
 use strangecoin_net::witness::WitnessSource;
 use strangecoin_net::{
     run_connection, ConnectionContext, GossipState, NodeKeypair, PeerManager, PeerManagerConfig,
@@ -271,6 +272,25 @@ struct ForgedSource {
 
 impl WitnessSource for ForgedSource {
     fn witness_bytes(&self, _block_hash: &[u8; 32]) -> Option<Vec<u8>> {
+        let mut bytes = self.bytes.clone();
+        let last = bytes.last_mut()?;
+        *last ^= 0x01;
+        Some(bytes)
+    }
+}
+
+/// S4-res-P03: the v2-only counterpart — flipping a trailing byte of a v2
+/// body keeps the envelope valid but breaks canonical decode/verification.
+struct ForgedV2Source {
+    bytes: Vec<u8>,
+}
+
+impl WitnessSource for ForgedV2Source {
+    fn witness_bytes(&self, _block_hash: &[u8; 32]) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn witness_v2_bytes(&self, _block_hash: &[u8; 32]) -> Option<Vec<u8>> {
         let mut bytes = self.bytes.clone();
         let last = bytes.last_mut()?;
         *last ^= 0x01;
@@ -548,5 +568,239 @@ async fn cached_and_fresh_wire_witnesses_are_byte_identical() {
         .expect("cached witness must still verify");
         assert_eq!(serialize_state_witness(&fetched), fresh);
     }
+    client_pm.disconnect_peer(&peer_id);
+}
+
+// ------------------------------------------------- S4-res-P03: witness v2 wire
+
+#[cfg(feature = "vm-wasm")]
+fn witness_v2_capabilities() -> u32 {
+    Capability::Noise.bit() | Capability::Witness.bit() | Capability::WitnessV2.bit()
+}
+
+#[cfg(feature = "vm-wasm")]
+fn witness_v2_client() -> Arc<PeerManager> {
+    Arc::new(PeerManager::new(
+        PeerManagerConfig {
+            network_id: CHAIN_ID_REGTEST,
+            local_capabilities: witness_v2_capabilities(),
+            network_json_path: None,
+            ..PeerManagerConfig::default()
+        },
+        NodeKeypair::from_seed([0xB2; 32]),
+    ))
+}
+
+#[cfg(feature = "vm-wasm")]
+fn deployed_contract_fixture(tag: &str) -> (strangecoin::BlockchainFacade, TestDir, usize) {
+    use common::vm_helpers::wat;
+    use strangecoin::Transaction;
+
+    let dir = TestDir::new(tag);
+    let bc = create_test_blockchain(dir.path());
+    let (alice, alice_sk) = generate_keypair();
+    bc.grant_initial_balance_to_first_wallet(&alice)
+        .expect("grant must be enabled in tests");
+    let init_code = wat(
+        &[(0, &[0x11u8; 32]), (32, b"val!")],
+        r#"
+        (import "sc" "storage_write" (func $w (param i32 i32 i32) (result i32)))
+        (func (export "constructor") (param i32 i32) (result i32)
+          (drop (call $w (i32.const 0) (i32.const 32) (i32.const 4)))
+          (i32.const 0))
+        (func (export "main") (result i32) (i32.const 1))"#,
+    )
+    .into_bytes();
+    let mut create = Transaction::create_with(
+        &alice,
+        init_code,
+        Vec::new(),
+        Vec::new(),
+        100,
+        200_000,
+        bc.get_nonce(&alice) + 1,
+        CHAIN_ID_REGTEST,
+    );
+    sign_transaction(&mut create, &alice_sk);
+    bc.apply_tx(create).expect("deploy accepted");
+    mine_current(&bc);
+    let chain = bc.chain_snapshot();
+    let height = chain.len() - 1;
+    assert!(
+        chain[height]
+            .transactions
+            .iter()
+            .any(|tx| matches!(tx, Transaction::Create(_))),
+        "fixture: tip must be the deploy block"
+    );
+    (bc, dir, height)
+}
+
+#[cfg(feature = "vm-wasm")]
+#[tokio::test(flavor = "multi_thread")]
+async fn contract_block_is_verified_statelessly_over_wire_v2() {
+    use strangecoin_vm_wasm::WasmiExecutor;
+
+    let (bc, _dir, height) = deployed_contract_fixture("stateless_wire_v2_contract");
+    let chain = bc.chain_snapshot();
+    let block = chain[height].clone();
+    let parent_root = chain[height - 1].state_root;
+    let hash: [u8; 32] = hex::decode(&block.hash)
+        .expect("hash hex")
+        .try_into()
+        .expect("hash len");
+
+    let facade = Arc::new(bc);
+    let source: Arc<dyn WitnessSource> = Arc::new(NodeWitnessSource::new(facade.clone(), 1));
+    let (addr, server_pm) = spawn_witness_server(facade, witness_v2_capabilities(), source).await;
+    let client_pm = witness_v2_client();
+    let peer_id = client_pm
+        .connect_to_peer(addr, None)
+        .await
+        .expect("connect witness v2 server");
+    server_pm.disconnect_peer(&NodeKeypair::from_seed([0xB2; 32]).node_id());
+
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let fetched = fetch_witness_v2(
+        addr,
+        CHAIN_ID_REGTEST,
+        CHAIN_ID_REGTEST,
+        &NodeKeypair::from_seed([0xB2; 32]),
+        hash,
+        &block,
+        &parent_root,
+        &RateLimiter::default(),
+        &client_pm,
+        peer_id,
+        &shutdown,
+        &mut WasmiExecutor::new(),
+    )
+    .await
+    .expect("v2 witness must verify the deploy block statelessly");
+    assert_eq!(
+        witness_format_version(&serialize_state_witness_v2(&fetched)),
+        Some(2)
+    );
+    assert!(
+        !fetched.proofs.is_empty(),
+        "fixture: deploy witness must carry account proofs"
+    );
+    client_pm.disconnect_peer(&peer_id);
+}
+
+#[cfg(feature = "vm-wasm")]
+#[tokio::test(flavor = "multi_thread")]
+async fn v1_only_peer_is_negotiated_out_of_witness_v2() {
+    use strangecoin_vm_wasm::WasmiExecutor;
+
+    let (a, _dir, _wallet, _alice) = mined_chain("stateless_wire_v2_negotiation");
+    let chain = a.chain_snapshot();
+    let (_height, block, parent_root) = pick_transfer_block(&chain);
+    let hash: [u8; 32] = hex::decode(&block.hash)
+        .expect("hash hex")
+        .try_into()
+        .expect("hash len");
+    let facade = Arc::new(a);
+    let source: Arc<dyn WitnessSource> = Arc::new(NodeWitnessSource::new(facade.clone(), 1));
+    let (addr, server_pm) = spawn_witness_server(facade, witness_capabilities(), source).await;
+    let client_pm = witness_v2_client();
+    let peer_id = client_pm
+        .connect_to_peer(addr, None)
+        .await
+        .expect("connect v1-only witness server");
+    server_pm.disconnect_peer(&NodeKeypair::from_seed([0xB2; 32]).node_id());
+
+    let err = fetch_witness_v2(
+        addr,
+        CHAIN_ID_REGTEST,
+        CHAIN_ID_REGTEST,
+        &NodeKeypair::from_seed([0xB2; 32]),
+        hash,
+        &block,
+        &parent_root,
+        &RateLimiter::default(),
+        &client_pm,
+        peer_id,
+        &Arc::new(AtomicBool::new(false)),
+        &mut WasmiExecutor::new(),
+    )
+    .await
+    .expect_err("v1-only peer must be negotiated out");
+    assert!(
+        err.to_string().contains("WITNESS_V2 capability"),
+        "expected honest capability error, got {err}"
+    );
+    let record = client_pm
+        .all_peers_sorted()
+        .into_iter()
+        .find(|record| record.node_id == peer_id)
+        .expect("peer record");
+    assert_eq!(
+        record.violation_count, 0,
+        "capability mismatch must not score the peer"
+    );
+    client_pm.disconnect_peer(&peer_id);
+}
+
+#[cfg(feature = "vm-wasm")]
+#[tokio::test(flavor = "multi_thread")]
+async fn forged_wire_witness_v2_is_rejected_and_scores_the_peer() {
+    use strangecoin_vm_wasm::WasmiExecutor;
+
+    let (a, _dir, _wallet, _alice) = mined_chain("stateless_wire_v2_forged");
+    let chain = a.chain_snapshot();
+    let (_height, block, parent_root) = pick_transfer_block(&chain);
+    let hash: [u8; 32] = hex::decode(&block.hash)
+        .expect("hash hex")
+        .try_into()
+        .expect("hash len");
+    let facade = Arc::new(a);
+    let good = NodeWitnessSource::new(facade.clone(), 1)
+        .witness_v2_bytes(&hash)
+        .expect("full node must serve a v2 witness");
+    let source: Arc<dyn WitnessSource> = Arc::new(ForgedV2Source { bytes: good });
+    let (addr, server_pm) = spawn_witness_server(facade, witness_v2_capabilities(), source).await;
+    let client_pm = witness_v2_client();
+    let peer_id = client_pm
+        .connect_to_peer(addr, None)
+        .await
+        .expect("connect witness v2 server");
+    server_pm.disconnect_peer(&NodeKeypair::from_seed([0xB2; 32]).node_id());
+
+    let err = fetch_witness_v2(
+        addr,
+        CHAIN_ID_REGTEST,
+        CHAIN_ID_REGTEST,
+        &NodeKeypair::from_seed([0xB2; 32]),
+        hash,
+        &block,
+        &parent_root,
+        &RateLimiter::default(),
+        &client_pm,
+        peer_id,
+        &Arc::new(AtomicBool::new(false)),
+        &mut WasmiExecutor::new(),
+    )
+    .await
+    .expect_err("forged v2 witness must be rejected");
+    let message = err.to_string();
+    assert!(
+        message.contains("witness v2 decode failed") || message.contains("verification failed"),
+        "expected fail-closed v2 rejection, got {message}"
+    );
+    let expected_units = if message.contains("decode failed") {
+        WitnessViolation::Malformed.units()
+    } else {
+        WitnessViolation::Forged.units()
+    };
+    let record = client_pm
+        .all_peers_sorted()
+        .into_iter()
+        .find(|record| record.node_id == peer_id)
+        .expect("peer record");
+    assert_eq!(
+        record.violation_count, expected_units,
+        "forged v2 witness must feed the scoring ladder"
+    );
     client_pm.disconnect_peer(&peer_id);
 }

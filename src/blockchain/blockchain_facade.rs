@@ -591,6 +591,20 @@ impl BlockchainFacade {
         height: u64,
         mode: WitnessBuildMode,
     ) -> Result<(strangecoin_core::StateWitness, WitnessBuildStats), StrangecoinError> {
+        let (pre_state, block, _chain_id, stats) = self.witness_pre_state(height, mode, false)?;
+        Ok((strangecoin_core::build_witness(&pre_state, &block)?, stats))
+    }
+
+    /// Reconstruct the pre-state of `height` once for both witness codecs.
+    /// `force_replay` is set by v2: `state_history` restores account rows only,
+    /// not contract storage, so a contract block must replay from genesis to
+    /// obtain a sound storage pre-image (documented FBP in Amendment E).
+    fn witness_pre_state(
+        &self,
+        height: u64,
+        mode: WitnessBuildMode,
+        force_replay: bool,
+    ) -> Result<(strangecoin_core::State, Block, u32, WitnessBuildStats), StrangecoinError> {
         let (
             chain,
             target_pos,
@@ -631,7 +645,7 @@ impl BlockchainFacade {
         };
 
         let mode = match mode {
-            WitnessBuildMode::Auto => {
+            WitnessBuildMode::Auto if !force_replay => {
                 let tip = chain.last().map(|block| block.index).unwrap_or(height);
                 if pruning.archival || height > tip.saturating_sub(pruning.retention_blocks) {
                     WitnessBuildMode::Windowed
@@ -639,6 +653,7 @@ impl BlockchainFacade {
                     WitnessBuildMode::Replay
                 }
             }
+            WitnessBuildMode::Auto => WitnessBuildMode::Replay,
             explicit => explicit,
         };
 
@@ -694,10 +709,22 @@ impl BlockchainFacade {
                 )
             }
         };
-        Ok((
-            strangecoin_core::build_witness(&pre_state, &chain[target_pos])?,
-            stats,
-        ))
+        Ok((pre_state, chain[target_pos].clone(), chain_id, stats))
+    }
+
+    /// Version-2 witness for the stateless-VM light path (S4-res-P03). The
+    /// code preimages come from the node's code registry; replay is forced so
+    /// the storage-sibling proofs describe the real pre-state of that height.
+    pub fn build_witness_v2_for_block(
+        &self,
+        height: u64,
+    ) -> Result<strangecoin_core::StateWitnessV2, StrangecoinError> {
+        let (pre_state, block, chain_id, _stats) =
+            self.witness_pre_state(height, WitnessBuildMode::Auto, true)?;
+        let codes = self.inner.read().expect(BLOCKCHAIN_LOCK).codes.clone();
+        Ok(strangecoin_core::build_witness_v2(
+            &pre_state, &block, chain_id, &codes,
+        )?)
     }
 
     /// Проверка входящего блока с stateless-свидетелем против parent'а
@@ -710,37 +737,58 @@ impl BlockchainFacade {
     /// API + тесты. Genesis (`index == 0`) не поддерживается: incoming
     /// genesis не имеет parent'а в цепочке → `InvalidBlock`.
     ///
-    /// BF-S3-P03 (variant B): блоки с Create/Call транзакциями stateless не
-    /// верифицируются — core возвращает типизированную ошибку
+    /// BF-S3-P03 (variant B, v1 only): блоки с Create/Call транзакциями
+    /// stateless не верифицируются — core возвращает типизированную ошибку
     /// `CoreError::ContractBlockUnsupported` (маппится в `InvalidBlock` с
-    /// подсказкой «full-node replay»), ещё до проверки witness. Light client
-    /// обязан направить такой блок полной ноде; исполнение VM в stateless-пути
-    /// (variant A) — residual Stage 4+ (`RESIDUAL_RISKS_STAGE4_PLUS.md`).
+    /// подсказкой «full-node replay»), ещё до проверки witness. Для v2
+    /// используйте [`Self::verify_incoming_block_with_witness_v2`].
     pub fn verify_incoming_block_with_witness(
         &self,
         block: &Block,
         witness: &strangecoin_core::StateWitness,
     ) -> Result<(), StrangecoinError> {
-        let (parent_root, chain_id) = {
-            let guard = self.inner.read().expect(BLOCKCHAIN_LOCK);
-            let parent = guard
-                .chain
-                .iter()
-                .find(|candidate| candidate.hash == block.previous_hash)
-                .ok_or_else(|| {
-                    StrangecoinError::InvalidBlock(
-                        "parent block not found for stateless verification".to_string(),
-                    )
-                })?;
-            if parent.index + 1 != block.index {
-                return Err(StrangecoinError::InvalidBlock(format!(
-                    "block index {} does not follow parent index {}",
-                    block.index, parent.index
-                )));
-            }
-            (parent.state_root, guard.chain_id)
-        };
+        let (parent_root, chain_id) = self.stateless_parent(block)?;
         strangecoin_core::verify_block_stateless(&parent_root, block, chain_id, witness)?;
+        Ok(())
+    }
+
+    fn stateless_parent(&self, block: &Block) -> Result<([u8; 32], u32), StrangecoinError> {
+        let guard = self.inner.read().expect(BLOCKCHAIN_LOCK);
+        let parent = guard
+            .chain
+            .iter()
+            .find(|candidate| candidate.hash == block.previous_hash)
+            .ok_or_else(|| {
+                StrangecoinError::InvalidBlock(
+                    "parent block not found for stateless verification".to_string(),
+                )
+            })?;
+        if parent.index + 1 != block.index {
+            return Err(StrangecoinError::InvalidBlock(format!(
+                "block index {} does not follow parent index {}",
+                block.index, parent.index
+            )));
+        }
+        Ok((parent.state_root, guard.chain_id))
+    }
+
+    /// S4-res-P03 variant A: stateless verification of contract blocks from a
+    /// v2 witness. The VM runtime is injected through the core trait — a
+    /// caller without a VM cannot silently accept a contract block.
+    pub fn verify_incoming_block_with_witness_v2<V: strangecoin_core::VmExecutor>(
+        &self,
+        block: &Block,
+        witness: &strangecoin_core::StateWitnessV2,
+        vm: &mut V,
+    ) -> Result<(), StrangecoinError> {
+        let (parent_root, chain_id) = self.stateless_parent(block)?;
+        strangecoin_core::verify_block_stateless_with_vm(
+            &parent_root,
+            block,
+            chain_id,
+            witness,
+            vm,
+        )?;
         Ok(())
     }
 

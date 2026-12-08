@@ -6,7 +6,7 @@
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-12-08
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`..`S4-res-P02`
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`..`S4-res-P03`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -19,7 +19,9 @@ confirmed by commits).
   ADR-0026 Amendment B (P2P snapshot wire transport: commitment-first,
   capability gating, freshness by height, dedicated rate-limit buckets),
   ADR-0024 Amendment D (P2P witness wire semantics, canonical v1 codec reused
-  without a version bump).
+  without a version bump), ADR-0024 Amendment E (witness v2: storage-sibling
+  proofs, code preimages, gas-bounded stateless VM verification,
+  `WitnessV2=0x40` capability negotiation).
 - **MCP** (AI-P02): `crates/strangecoin-mcp/` — 7 tools, 4 resources, JSON-RPC
   2.0 with Ed25519-signed responses, stdio + Noise-XX-over-HTTP/SSE; in-process
   `[mcp]` surface and `--mcp-stdio` mode.
@@ -57,9 +59,19 @@ confirmed by commits).
   `get_witness`/`witness` rate buckets. Full nodes serve from an optional
   content-addressed LRU (`[sync] witness_cache_capacity`, `0` = off). The
   format version stays `1` — v2/Create-Call remain a separate track.
-  `tests/stateless_light_client.rs` gains 4 network-path tests; the
-  `state_witness_decode` fuzz target is the 15th `nightly.yml` matrix job
-  (coverage run CI-only; local stub harness: 8 inputs, 0 panics).
+   `tests/stateless_light_client.rs` gains 4 network-path tests; the
+   `state_witness_decode` fuzz target is the 15th `nightly.yml` matrix job
+   (coverage run CI-only; local stub harness: 8 inputs, 0 panics).
+- **Stateless VM verification v2** (S4-res-P03): `WITNESS_FORMAT_VERSION=2`
+   adds full storage-sibling proofs for touched contracts and code preimages
+   checked against `code_hash`; `verify_block_stateless_with_vm` rebuilds a
+   partial state, executes Create/Call blocks with an injected `VmExecutor`
+   (core stays 0 I/O) and re-commits the post `storage_root` through the SMT.
+   v1 bodies stay decodable read-only, `GET_WITNESS_V2`/`WITNESS_V2`
+   (`0x17/0x18`) are negotiated via `Capability::WitnessV2=0x40`, and a
+   version mismatch is a typed error without peer penalty. Differential tests
+   compare full and stateless verdicts/roots on a deterministic contract
+   corpus; the verify path is gas-bounded by `BLOCK_GAS_LIMIT`.
 - **JSON-RPC server** (S4-core-P01): production `eth_*`/`sc_*` surface wired
   into the node — HTTP `/rpc` + WS `/ws` on axum, `ChainBackend` over
   `BlockchainFacade`, EventBus-driven subscriptions, opt-in `[rpc]` config and
@@ -227,6 +239,13 @@ confirmed by commits).
   use `gui::GuiApp` / `StranglerLauncher` and the `strangecoin-ui` crate types.
 - **Legacy demo UI removed** (no rollback phase switch); operator launch always
   uses the professional UI.
+- **Stateless witness wire v2**: canonical witness format bumps from
+  `WITNESS_FORMAT_VERSION=1` to `2` (storage-sibling proofs + code preimages).
+  Version 1 bodies remain readable but cannot verify contract blocks; peers
+  negotiate v2 via `Capability::WitnessV2` and new tags `0x17/0x18`. A light
+  client built for v1 must be upgraded before it can verify Create/Call
+  blocks. Pre-mainnet breaking change; after mainnet freeze any further
+  witness-format change requires a SCIP + activation height.
 
 ### Not in this change
 

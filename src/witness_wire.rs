@@ -11,7 +11,7 @@ use crate::blockchain::BlockchainFacade;
 use lru::LruCache;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
-use strangecoin_core::serialize_state_witness;
+use strangecoin_core::{serialize_state_witness, serialize_state_witness_v2};
 use strangecoin_net::protocol::witness::MAX_WITNESS_WIRE_LEN;
 use strangecoin_net::witness::WitnessSource;
 
@@ -52,6 +52,10 @@ impl WitnessCache {
 pub struct NodeWitnessSource {
     blockchain: Arc<BlockchainFacade>,
     cache: WitnessCache,
+    /// S4-res-P03: versioned bodies must never be served from the v1 cache —
+    /// a v2 peer needs storage proofs and code preimages, a v1 peer must keep
+    /// receiving the byte-stable v1 encoding.
+    cache_v2: WitnessCache,
 }
 
 impl NodeWitnessSource {
@@ -59,6 +63,7 @@ impl NodeWitnessSource {
         Self {
             blockchain,
             cache: WitnessCache::new(capacity),
+            cache_v2: WitnessCache::new(capacity),
         }
     }
 }
@@ -79,6 +84,30 @@ impl WitnessSource for NodeWitnessSource {
             return None;
         }
         self.cache.put(*block_hash, bytes.clone());
+        Some(bytes)
+    }
+
+    fn witness_v2_bytes(&self, block_hash: &[u8; 32]) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.cache_v2.get(block_hash) {
+            return Some(bytes);
+        }
+        let hash_hex = hex::encode(block_hash);
+        let block = self.blockchain.block_by_hash(&hash_hex)?;
+        if block.hash != hash_hex {
+            return None;
+        }
+        let witness = self
+            .blockchain
+            .build_witness_v2_for_block(block.index)
+            .ok()?;
+        let bytes = serialize_state_witness_v2(&witness);
+        if bytes.first().copied() != Some(2)
+            || bytes.is_empty()
+            || bytes.len() > MAX_WITNESS_WIRE_LEN
+        {
+            return None;
+        }
+        self.cache_v2.put(*block_hash, bytes.clone());
         Some(bytes)
     }
 }

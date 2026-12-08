@@ -8,7 +8,8 @@ pub use contract_storage::{
 };
 pub use inner::{apply_block, apply_block_with_vm, unapply_block, State};
 pub use sparse_merkle::{
-    contract_storage_root, prove_receipt, receipts_subroot, verify_receipt_proof,
+    contract_storage_root, prove_receipt, prove_storage, receipts_subroot, verify_receipt_proof,
+    verify_storage_proof,
 };
 
 use std::collections::HashMap;

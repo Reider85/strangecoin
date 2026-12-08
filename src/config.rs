@@ -355,6 +355,10 @@ pub struct SyncConfig {
     /// cannot change a verification result.
     #[serde(default = "default_witness_cache_capacity")]
     pub witness_cache_capacity: usize,
+    /// S4-res-P03: advertise/serve the stateless-VM witness v2 codec. Still
+    /// gated by `enabled` (v1 witnesses keep working for v1-only peers).
+    #[serde(default = "default_witness_v2_enabled")]
+    pub witness_v2_enabled: bool,
 }
 
 fn default_snapshot_max_age_blocks() -> u64 {
@@ -365,6 +369,10 @@ fn default_witness_cache_capacity() -> usize {
     1024
 }
 
+fn default_witness_v2_enabled() -> bool {
+    true
+}
+
 impl Default for SyncConfig {
     fn default() -> Self {
         Self {
@@ -372,6 +380,7 @@ impl Default for SyncConfig {
             snapshot_peers: Vec::new(),
             max_age_blocks: default_snapshot_max_age_blocks(),
             witness_cache_capacity: default_witness_cache_capacity(),
+            witness_v2_enabled: default_witness_v2_enabled(),
         }
     }
 }

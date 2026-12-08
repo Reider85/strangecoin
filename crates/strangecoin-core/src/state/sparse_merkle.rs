@@ -503,6 +503,55 @@ pub fn contract_storage_root(entries: &HashMap<[u8; 32], Vec<u8>>) -> [u8; 32] {
     hash_range(&refs, 0, 0, refs.len())
 }
 
+/// Sibling proof for one storage slot against [`contract_storage_root`]
+/// (S4-res-P03, BF-S3-P03 variant A). Returns `DEPTH` (256) sibling hashes,
+/// level 0 (near root) first — the same shape as account/receipt proofs.
+///
+/// The empty-storage sentinel `[0u8; 32]` has no leaves, so no slot proof
+/// exists for it; callers must carry an empty slot set instead.
+pub fn prove_storage(
+    entries: &HashMap<[u8; 32], Vec<u8>>,
+    key: &[u8; 32],
+) -> Result<Vec<[u8; 32]>, CoreError> {
+    if !entries.contains_key(key) {
+        return Err(CoreError::ProofAccountMismatch);
+    }
+
+    let mut sorted: Vec<([u8; 32], [u8; 32])> = entries
+        .iter()
+        .map(|(k, v)| (*k, storage_leaf_hash(k, v)))
+        .collect();
+    sorted.sort_by_key(|(k, _)| *k);
+    let refs: Vec<(&[u8; 32], &[u8; 32])> = sorted.iter().map(|(k, v)| (k, v)).collect();
+
+    let mut proof = Vec::with_capacity(DEPTH);
+    collect_siblings(&refs, key, 0, 0, refs.len(), &mut proof);
+    Ok(proof)
+}
+
+/// Verify a storage slot's `(key, value)` against a contract's proven
+/// `storage_root` using a [`prove_storage`] sibling path. Deterministic pure
+/// fold — no I/O, no clock, no RNG (Stage 3/4 determinism checklist).
+pub fn verify_storage_proof(
+    root: &[u8; 32],
+    key: &[u8; 32],
+    value: &[u8],
+    proof: &[[u8; 32]],
+) -> bool {
+    if proof.len() != DEPTH || *root == [0u8; 32] {
+        return false;
+    }
+    let mut acc = storage_leaf_hash(key, value);
+    for i in (0..DEPTH).rev() {
+        if bit_at(key, i) == 0 {
+            acc = hash_pair(&acc, &proof[i]);
+        } else {
+            acc = hash_pair(&proof[i], &acc);
+        }
+    }
+    acc == *root
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

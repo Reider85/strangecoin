@@ -36,6 +36,8 @@ pub enum CoreError {
     PostStateRootMismatch { expected: [u8; 32], got: [u8; 32] },
     #[error("tx root mismatch: expected {expected:?}, got {got:?}")]
     TxRootMismatch { expected: [u8; 32], got: [u8; 32] },
+    #[error("receipts root mismatch: expected {expected:?}, got {got:?}")]
+    ReceiptsRootMismatch { expected: [u8; 32], got: [u8; 32] },
     #[error("witness verification failed")]
     WitnessVerificationFailed,
     /// BF-S3-P03: a Create/Call block cannot be verified stateless — the
@@ -44,6 +46,16 @@ pub enum CoreError {
     ContractBlockUnsupported,
     #[error("proof account mismatch: claimed account not found in trie state")]
     ProofAccountMismatch,
+    /// S4-res-P03: v1 remains readable, v2 is the current format; anything
+    /// else is rejected by the decoder before allocation.
+    #[error("unsupported witness format version: {got} (supported: 1, 2)")]
+    WitnessVersionUnsupported { got: u8 },
+    #[error("witness storage proof failed for contract {contract}, slot {slot:?}")]
+    WitnessStorageProofFailed { contract: String, slot: [u8; 32] },
+    #[error("witness code preimage does not match code_hash for {address}")]
+    WitnessCodeHashMismatch { address: String },
+    #[error("witness verify gas limit exceeded: {total} > {limit}")]
+    WitnessGasLimitExceeded { total: u64, limit: u64 },
     #[error("invalid address checksum")]
     InvalidAddressChecksum,
     #[error("invalid address format: {reason}")]

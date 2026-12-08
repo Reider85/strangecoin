@@ -147,6 +147,33 @@ impl From<strangecoin_core::CoreError> for StrangecoinError {
             strangecoin_core::CoreError::WitnessVerificationFailed => {
                 StrangecoinError::ConfigError("witness verification failed".to_string())
             }
+            strangecoin_core::CoreError::WitnessVersionUnsupported { got } => {
+                StrangecoinError::ConfigError(format!(
+                    "unsupported witness format version: {got} (supported: 1, 2)"
+                ))
+            }
+            strangecoin_core::CoreError::WitnessStorageProofFailed { contract, slot } => {
+                StrangecoinError::ConfigError(format!(
+                    "witness storage proof failed: contract {contract}, slot {}",
+                    hex::encode(slot)
+                ))
+            }
+            strangecoin_core::CoreError::WitnessCodeHashMismatch { address } => {
+                StrangecoinError::ConfigError(format!(
+                    "witness code preimage does not match code_hash for {address}"
+                ))
+            }
+            strangecoin_core::CoreError::WitnessGasLimitExceeded { total, limit } => {
+                StrangecoinError::ConfigError(format!(
+                    "stateless witness verify gas limit exceeded: {total} > {limit}"
+                ))
+            }
+            strangecoin_core::CoreError::ReceiptsRootMismatch { expected, got } => {
+                StrangecoinError::InvalidBlock(format!(
+                    "receipts root mismatch: expected {:?}, got {:?}",
+                    expected, got
+                ))
+            }
             strangecoin_core::CoreError::ContractBlockUnsupported => {
                 StrangecoinError::InvalidBlock(
                     "stateless verification does not support contract blocks; use full-node replay"

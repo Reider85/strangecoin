@@ -78,7 +78,8 @@ fn known_gossip_and_response_tags_decode_as_known_tag() {
             return true;
         }
         #[cfg(feature = "witness")]
-        if tag == protocol::witness::MSG_GET_WITNESS {
+        if tag == protocol::witness::MSG_GET_WITNESS || tag == protocol::witness::MSG_GET_WITNESS_V2
+        {
             return true;
         }
         false

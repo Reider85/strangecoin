@@ -173,6 +173,7 @@ zeroed `Unstructured` buffer:
 | 2026-11-18 | stub-harness run (AI-P02) | 1 | 0 | `mcp_determinism`: zeroed + 8 sample inputs across every dispatch arm, no panic; harness = temp crate with a stub `fuzz_target!` macro over the real target source (S2-P21 approach) |
 | 2026-11-19 | stub-harness run (AI-P03) | 1 | 0 | `acp_handler`: zeroed + raw-lane + signed-lane + tampered-lane (incl. tag-byte tamper and a 70 KiB oversize frame) inputs, no panic; the harness caught one over-strict contract in the target itself (write-ahead nonce consumption on post-auth rejects — ADR-0030 §6.2), fixed before green; same stub-crate approach (CARGO_TARGET_DIR on an ASCII path — the temp dir under the non-ASCII profile breaks GNU ld) |
 | 2026-12-08 | stub-harness run (S4-res-P02) | 1 | 0 | `state_witness_decode`: 8 deterministic inputs (empty, 1/64/256 zero/0xff bytes, a valid canonical v1 witness exercising the round-trip property, truncated, version-flipped and tail-flipped), no panic; stub crate outside the repo + `CARGO_TARGET_DIR` on an ASCII path (GNU ld cannot open the Cyrillic profile path) |
+| 2026-12-08 | stub-harness run (S4-res-P03) | 1 | 0 | `state_witness_decode` v1/v2 dispatch: 8 deterministic inputs (empty, version-only, 3/64/0xff junk, valid v1 + valid v2 empty witnesses, a canonical v2 witness with one 256-sibling account proof, truncated v2), no panic; same stub-crate approach on an ASCII `CARGO_TARGET_DIR` |
 
 **Not verified from this host:** the 10-minute coverage-guided soak per
 target (no cargo-fuzz — reasons above) and the CI matrix run (GitHub

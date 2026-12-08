@@ -21,14 +21,16 @@ pub use serialize::{
     serialize_receipt, ACCOUNT_FORMAT_VERSION,
 };
 pub use state::witness::{
-    build_witness, deserialize_state_witness, serialize_state_witness, verify_block_stateless,
-    AccountProof, StateWitness, WITNESS_FORMAT_VERSION,
+    build_witness, build_witness_v2, deserialize_state_witness, deserialize_state_witness_v2,
+    serialize_state_witness, serialize_state_witness_v2, verify_block_stateless,
+    verify_block_stateless_with_vm, witness_format_version, AccountProof, StateWitness,
+    StateWitnessV2, StorageProof, WITNESS_FORMAT_VERSION, WITNESS_FORMAT_VERSION_V2,
 };
 pub use state::{
     apply_block, apply_block_with_vm, compute_state_root, contract_storage_root, prove_receipt,
-    receipts_root, receipts_subroot, root_after, root_after_with_vm, unapply_block,
-    verify_receipt_proof, ContractStorage, ContractStorageMap, ContractStorageOverlay,
-    SharedContractStorage, State,
+    prove_storage, receipts_root, receipts_subroot, root_after, root_after_with_vm, unapply_block,
+    verify_receipt_proof, verify_storage_proof, ContractStorage, ContractStorageMap,
+    ContractStorageOverlay, SharedContractStorage, State,
 };
 pub use types::{
     Account, AccountState, Block, BlockHeader, CallTx, ChainSnapshot, ContractAccount, CreateTx,

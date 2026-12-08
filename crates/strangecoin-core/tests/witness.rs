@@ -3,11 +3,16 @@ use std::collections::HashMap;
 use strangecoin_core::consensus::CHAIN_ID_REGTEST;
 use strangecoin_core::state::sparse_merkle::SparseMerkleTrie;
 use strangecoin_core::state::witness::{
-    build_witness, deserialize_state_witness, serialize_state_witness, verify_block_stateless,
-    AccountProof, StateWitness, WITNESS_FORMAT_VERSION,
+    build_witness, build_witness_v2, deserialize_state_witness, deserialize_state_witness_v2,
+    serialize_state_witness, serialize_state_witness_v2, verify_block_stateless,
+    verify_block_stateless_with_vm, witness_format_version, AccountProof, AccountProofV2,
+    StateWitness, StateWitnessV2, StorageProof, WITNESS_FORMAT_VERSION, WITNESS_FORMAT_VERSION_V2,
 };
-use strangecoin_core::state::{apply_block, State};
+use strangecoin_core::state::{apply_block, contract_storage_root, State};
 use strangecoin_core::types::{Account, Block, ContractAccount, Transaction};
+use strangecoin_core::vm::{
+    ExecutionContext, ExecutionResult, Opcode, VmError, VmExecutor, BLOCK_GAS_LIMIT,
+};
 use strangecoin_core::CoreError;
 
 use proptest::prelude::*;
@@ -719,4 +724,267 @@ fn contract_block_rejection_precedes_witness_validation() {
             result
         );
     }
+}
+
+// ------------------------------------------------------- witness v2 (S4-res-P03)
+
+/// A runtime-free executor for paths that never execute a contract frame
+/// (gas-bound failures, transfer-only blocks, proof-failure tests).
+struct NoopVm;
+
+impl VmExecutor for NoopVm {
+    type Error = VmError;
+
+    fn execute(&self, _ctx: ExecutionContext) -> Result<ExecutionResult, Self::Error> {
+        Err(VmError::HostFunctionError {
+            name: "noop".to_string(),
+            reason: "no VM runtime in this test".to_string(),
+        })
+    }
+
+    fn gas_cost(&self, _opcode: Opcode) -> u64 {
+        0
+    }
+
+    fn register_code(&mut self, _address: &str, _wasm: Vec<u8>) -> Result<(), VmError> {
+        Ok(())
+    }
+}
+
+fn codec_fixture_v2() -> StateWitnessV2 {
+    let mut proofs = HashMap::new();
+    proofs.insert(
+        "alice".to_string(),
+        AccountProofV2 {
+            balance: 1000,
+            nonce: 1,
+            code_hash: None,
+            storage_root: None,
+            key_hash: [0xaa; 32],
+            proof: vec![[0x11; 32]; 256],
+            code: None,
+            storage: Vec::new(),
+        },
+    );
+    proofs.insert(
+        "contract".to_string(),
+        AccountProofV2 {
+            balance: 5,
+            nonce: 0,
+            code_hash: Some([0xcc; 32]),
+            storage_root: Some([0xdd; 32]),
+            key_hash: [0xbb; 32],
+            proof: vec![[0x33; 32]; 256],
+            code: Some(vec![0, 97, 115, 109]),
+            storage: vec![
+                StorageProof {
+                    slot_key: [0x01; 32],
+                    value: vec![7, 8],
+                    proof: vec![[0x44; 32]; 256],
+                },
+                StorageProof {
+                    slot_key: [0x02; 32],
+                    value: vec![9],
+                    proof: vec![[0x55; 32]; 256],
+                },
+            ],
+        },
+    );
+    StateWitnessV2 {
+        pre_state_root: [0x77; 32],
+        proofs,
+    }
+}
+
+#[test]
+fn witness_v2_codec_roundtrip_and_decoder_dispatch() {
+    let witness = codec_fixture_v2();
+    let bytes = serialize_state_witness_v2(&witness);
+    assert_eq!(bytes[0], WITNESS_FORMAT_VERSION_V2);
+    assert_eq!(witness_format_version(&bytes), Some(2));
+    assert_eq!(witness_format_version(&[]), None);
+
+    let decoded = deserialize_state_witness_v2(&bytes).unwrap();
+    assert_eq!(decoded, witness);
+    assert_eq!(serialize_state_witness_v2(&decoded), bytes);
+
+    // v1 bodies stay byte-stable and decode read-only (no code/slots).
+    let v1_bytes = serialize_state_witness(&codec_fixture());
+    let converted = deserialize_state_witness_v2(&v1_bytes).unwrap();
+    assert_eq!(serialize_state_witness_v2(&converted)[0], 2);
+    assert!(converted
+        .proofs
+        .values()
+        .all(|proof| proof.code.is_none() && proof.storage.is_empty()));
+    assert_eq!(
+        deserialize_state_witness_v2(&[3u8; 40]),
+        Err("Unknown witness format version")
+    );
+}
+
+#[test]
+fn witness_v2_codec_golden_vector() {
+    let empty = StateWitnessV2 {
+        pre_state_root: [0x77; 32],
+        proofs: HashMap::new(),
+    };
+    let expected = concat!(
+        "02", // WITNESS_FORMAT_VERSION_V2
+        "7777777777777777777777777777777777777777777777777777777777777777",
+        "00000000", // proof count
+    );
+    let encoded = hex::encode(serialize_state_witness_v2(&empty));
+    assert_eq!(encoded, expected);
+    assert_eq!(
+        deserialize_state_witness_v2(&hex::decode(expected).unwrap()).unwrap(),
+        empty
+    );
+}
+
+#[test]
+fn witness_v2_codec_is_order_independent() {
+    let witness = codec_fixture_v2();
+    let mut reversed = StateWitnessV2 {
+        pre_state_root: witness.pre_state_root,
+        proofs: HashMap::new(),
+    };
+    let mut entries: Vec<(String, AccountProofV2)> = witness.proofs.clone().into_iter().collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    for (address, mut proof) in entries {
+        proof.storage.reverse();
+        reversed.proofs.insert(address, proof);
+    }
+    assert_eq!(
+        serialize_state_witness_v2(&witness),
+        serialize_state_witness_v2(&reversed)
+    );
+}
+
+#[test]
+fn witness_v2_codec_rejects_noncanonical_bodies() {
+    let bytes = serialize_state_witness_v2(&codec_fixture_v2());
+
+    let mut trailing = bytes.clone();
+    trailing.push(0xff);
+    assert_eq!(
+        deserialize_state_witness_v2(&trailing),
+        Err("Trailing bytes after witness")
+    );
+
+    let mut truncated = bytes.clone();
+    truncated.truncate(truncated.len() - 5);
+    assert!(deserialize_state_witness_v2(&truncated).is_err());
+
+    // A v2 body whose header claims an absurd account count is rejected
+    // before any allocation.
+    let mut absurd = vec![WITNESS_FORMAT_VERSION_V2];
+    absurd.extend_from_slice(&[0u8; 32]);
+    absurd.extend_from_slice(&u32::MAX.to_be_bytes());
+    assert_eq!(
+        deserialize_state_witness_v2(&absurd),
+        Err("Proof count exceeds buffer")
+    );
+}
+
+/// Real contract pre-state with one non-empty storage slot, used to exercise
+/// the v2 proof checks without needing a VM frame.
+fn contract_pre_state() -> (State, [u8; 32], Vec<u8>, HashMap<String, Vec<u8>>) {
+    let code = vec![0, 97, 115, 109];
+    let code_hash = *blake3::hash(&code).as_bytes();
+    let mut entries = HashMap::new();
+    entries.insert([0x01; 32], vec![7u8, 8]);
+    let storage_root = contract_storage_root(&entries);
+    let mut state = State::new();
+    state.balances.insert(
+        "contract".to_string(),
+        Account::Contract(ContractAccount {
+            code_hash,
+            storage_root,
+            nonce: 1,
+            balance: 100,
+        }),
+    );
+    state
+        .contract_storage
+        .write()
+        .unwrap()
+        .insert("contract".to_string(), entries);
+    let mut codes = HashMap::new();
+    codes.insert("contract".to_string(), code.clone());
+    (state, storage_root, code, codes)
+}
+
+#[test]
+fn witness_v2_verifies_transfer_block_and_fails_closed_on_tampering() {
+    let (state, _storage_root, code, codes) = contract_pre_state();
+    let genesis = genesis_block(Vec::new());
+    let after_genesis = apply_block(&state, &genesis, CHAIN_ID_REGTEST).unwrap();
+    let root = SparseMerkleTrie::compute_root(&after_genesis.balances);
+    let block = transfer_block(
+        1,
+        vec![Transaction::transfer(
+            "contract",
+            "alice",
+            1,
+            1,
+            CHAIN_ID_REGTEST,
+        )],
+        &after_genesis,
+    );
+    let witness = build_witness_v2(&after_genesis, &block, CHAIN_ID_REGTEST, &codes).unwrap();
+    assert_eq!(witness.proofs["contract"].code, Some(code.clone()));
+    assert_eq!(witness.proofs["contract"].storage.len(), 1);
+
+    verify_block_stateless_with_vm(&root, &block, CHAIN_ID_REGTEST, &witness, &mut NoopVm).unwrap();
+
+    let mut bad_code = witness.clone();
+    bad_code.proofs.get_mut("contract").unwrap().code = Some(vec![1, 2, 3]);
+    assert!(matches!(
+        verify_block_stateless_with_vm(&root, &block, CHAIN_ID_REGTEST, &bad_code, &mut NoopVm),
+        Err(CoreError::WitnessCodeHashMismatch { .. })
+    ));
+
+    let mut bad_sibling = witness.clone();
+    let slot = &mut bad_sibling.proofs.get_mut("contract").unwrap().storage[0];
+    slot.proof[0][0] ^= 0xff;
+    assert!(matches!(
+        verify_block_stateless_with_vm(&root, &block, CHAIN_ID_REGTEST, &bad_sibling, &mut NoopVm),
+        Err(CoreError::WitnessStorageProofFailed { .. })
+    ));
+
+    let mut missing_slot = witness.clone();
+    missing_slot
+        .proofs
+        .get_mut("contract")
+        .unwrap()
+        .storage
+        .clear();
+    // An empty slot vector conflicts with the non-zero storage_root.
+    assert!(matches!(
+        verify_block_stateless_with_vm(&root, &block, CHAIN_ID_REGTEST, &missing_slot, &mut NoopVm),
+        Err(CoreError::WitnessStorageProofFailed { .. })
+    ));
+}
+
+#[test]
+fn witness_v2_verify_path_is_gas_bounded() {
+    let state = State::new();
+    let genesis = genesis_block(Vec::new());
+    let after_genesis = apply_block(&state, &genesis, CHAIN_ID_REGTEST).unwrap();
+    let root = SparseMerkleTrie::compute_root(&after_genesis.balances);
+    let mut block = transfer_block(1, vec![], &after_genesis);
+    block.transactions.push(Transaction::call(
+        "alice",
+        "contract",
+        Vec::new(),
+        0,
+        BLOCK_GAS_LIMIT + 1,
+        0,
+        CHAIN_ID_REGTEST,
+    ));
+    let witness: StateWitnessV2 = build_witness(&after_genesis, &block).unwrap().into();
+    assert!(matches!(
+        verify_block_stateless_with_vm(&root, &block, CHAIN_ID_REGTEST, &witness, &mut NoopVm),
+        Err(CoreError::WitnessGasLimitExceeded { .. })
+    ));
 }

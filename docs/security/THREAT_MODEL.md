@@ -1,9 +1,9 @@
 # THREAT_MODEL.md — Strangecoin Threat Model (STRIDE)
 
-**Версия:** 3.5 (S4-res-P01)
-**Дата:** 2026-12-07
-**Статус:** Stage 4 — wire snapshot-векторы `V-48..V-50` добавлены в S4-res-P01 (MCP — AI-P07; Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
-**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c) + `analytics/prompt-stage4.md` S4-res-P01 (V-48..V-50 — wire snapshot eclipse/flood/freshness)
+**Версия:** 3.6 (S4-res-P03)
+**Дата:** 2026-12-08
+**Статус:** Stage 4 — wire snapshot-векторы `V-48..V-50` добавлены в S4-res-P01; witness-v2-векторы `V-51/V-52` — в S4-res-P03 (MCP — AI-P07; Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
+**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c) + `analytics/prompt-stage4.md` S4-res-P01 (V-48..V-50 — wire snapshot eclipse/flood/freshness) + `analytics/prompt-stage4.md` S4-res-P03 (V-51/V-52 — witness-v2 proof forgery / verify-path gas exhaustion)
 **Связанные документы:** `INCIDENT_RESPONSE.md`, `ARCHITECT3.md`, `ROADMAP3.md`, `docs/stage1/INVARIANTS_ENFORCED.md`, `docs/stage1.5/INVARIANTS_ENFORCED.md`, `docs/stage1.5/THREAT_MODEL_STAGE1_5.md`, `docs/stage2/INVARIANTS_ENFORCED.md`, `docs/stage2/THREAT_MODEL_STAGE2.md`, `docs/stage2/RESIDUAL_RISKS_STAGE3_PLUS.md`, `docs/stage3/INVARIANTS_ENFORCED.md`, `docs/stage3/THREAT_MODEL_STAGE3.md`, `docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md`, `fuzz/README.md`
 
 ---
@@ -912,7 +912,7 @@ Reproducible builds + cosign signatures для верификации бинар
 | **Описание** | На relay-пути (будущий wire) блок сопровождается witness'ом: атакующий может подделать proof, опустить touched-address (omission), прислать truncated/malformed bytes, неизвестную версию формата — чтобы light-валидация приняла ложное состояние. Ядро-функция verify существовала с S1-P07 (V-36), wire-формат появился в Stage 3. |
 | **Stage 3 Mitigation (S3-P11)** | **Mitigated (node-side + codec).** `verify_incoming_block_with_witness` (`src/blockchain/blockchain_facade.rs:605`) → `verify_block_stateless` (`crates/strangecoin-core/src/state/witness.rs:279`): parent state-root сверка + touched-address completeness + SMT-proof verify; wire codec (`deserialize_state_witness:116`) fail-closed: unknown `WITNESS_FORMAT_VERSION`, unsorted addresses, truncated/trailing bytes, absurd proof count → reject; golden vector пинит формат. Инвариант #19-adjacent; core-тесты V-36 остаются. |
 | **Stage** | S1-P07 (core) + S3-P11 (wire codec + node path) |
-| **Residual Risk** | Средний→низкий. Интеграция witness в gossip/sync relay-путь — Stage 4+ (пока witness по сети не ходит, эксплуатация на relay невозможна, но и не протестирована end-to-end); fuzz decoder — Stage 4+. |
+| **Residual Risk** | Средний→низкий. Relay-путь закрыт S4-res-P02 (v1) и S4-res-P03 (v2, `verify_block_stateless_with_vm`); fuzz decoder v1/v2 — 15-я цель nightly (CI-only). Остаток: контрактные блоки от v1-пиров по-прежнему typed-reject (`ContractBlockUnsupported`) — требуется `Capability::WitnessV2`; мульти-пировый кворум witness — ops-residual. |
 | **Monitoring** | Reject-счётчики witness verify (proof mismatch, missing address, decode fail); alert на всплеск от узла. |
 | **Код** | `crates/strangecoin-core/src/state/witness.rs` (`serialize_state_witness:94`, `deserialize_state_witness:116`, `verify_block_stateless:279`), `src/blockchain/blockchain_facade.rs::build_witness_for_block:545` / `::verify_incoming_block_with_witness:605` |
 | **Тест** | core `tests/witness.rs` (22: `tampered_balance_rejected`, `forged_state_root_rejected`, `missing_touched_address_rejected`, `witness_codec_rejects_unknown_version`, `witness_codec_rejects_unsorted_addresses`, `witness_codec_rejects_truncated_and_trailing_bytes`, `witness_codec_golden_vector`, proptests); `tests/stateless_light_client.rs` (3: `corrupted_witness_proof_byte_is_rejected`, `witness_missing_touched_address_is_rejected`) |
@@ -993,6 +993,36 @@ Reproducible builds + cosign signatures для верификации бинар
 | **Monitoring** | stale-reject log с `(height, reference_tip)`; расхождение между снимком и tip'ом после catch-up. |
 | **Код** | `crates/strangecoin-net/src/protocol/snapshot.rs::check_snapshot_header`, `peer/pool.rs::advertised_height`, `src/config.rs::[sync] max_age_blocks` |
 | **Тест** | `tests/snapshot_wire.rs::stale_snapshot_is_rejected`, `withholding_degrades_to_full_replay`, unit `protocol/snapshot.rs::header_round_trip_and_commitment` |
+
+#### V-51: Witness v2 Storage-Proof Forgery / Version Downgrade
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-51 |
+| **Название** | Подделка storage-sibling proof или downgrade witness v2→v1 (S4-res-P03) |
+| **STRIDE** | Tampering / Spoofing |
+| **Описание** | light-клиент теперь исполняет VM на witness-состоянии: атакующий может подделать 256-братский SMT-путь слота, опустить слот/код-преймаж или выдать v1-тело за v2 (либо навязать v1-пиру контрактный блок), чтобы скрыть изменение storage_root и принять ложный POST-root. |
+| **Stage 4 Mitigation (S4-res-P03, ADR-0024 Amendment E)** | **Mitigated (fail-closed).** Каждый слот проверяется `verify_storage_proof` против `storage_root` из account proof, полнота набора — пересчётом `contract_storage_root`, код — `blake3(code) == code_hash` перед `register_code`; адресные proof'ы — `verify_proof` + проверка `key_hash`. v1/v2 различаются тегами `0x15/0x16` vs `0x17/0x18` и capability `Witness=0x20`/`WitnessV2=0x40`: v1-тело на v2-ответе и любая неизвестная версия отвергаются до аллокации. Расх capability = typed error **без** `WitnessViolation`; подделка proof'ов = `Forged`, битый decode = `Malformed`. |
+| **Stage** | S4-res-P03 (Stage 4) |
+| **Residual Risk** | Низкий. Доказательство покрывает все слоты затронутых контрактов (4 MiB wire cap), но вложенные вызовы адресов вне touched-множества остаются вне witness (FBP); persistent SMT и Verkle — SCIP-gated. |
+| **Monitoring** | `WitnessViolation::{Malformed,Forged}` по пирам, reject-логи `witness v2 decode failed` / `stateless verification failed`, доля v2-negoтиаций. |
+| **Код** | `crates/strangecoin-core/src/state/{witness.rs,sparse_merkle.rs}`, `crates/strangecoin-net/src/{protocol/witness.rs,witness/client.rs}`, `src/witness_wire.rs` |
+| **Тест** | `crates/strangecoin-core/tests/witness.rs` (v2 golden/negative/tamper), `tests/stateless_light_client.rs::{contract_block_is_verified_statelessly_over_wire_v2,v1_only_peer_is_negotiated_out_of_witness_v2,forged_wire_witness_v2_is_rejected_and_scores_the_peer}`, `tests/stateless_vm_differential.rs` |
+
+#### V-52: Verify-Path Gas / Witness-Size Exhaustion
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-52 |
+| **Название** | DoS черезgas-exhaustion или размер witness v2 на stateless-пути |
+| **STRIDE** | Denial of Service |
+| **Описание** | Злоумышленный пир может прислать контрактный блок с огромным `gas_limit`, бесконечным циклом в calls или witness с намеренно большим числом proof'ов/слотов/кода — светлый узел может потратить неограниченное время/память до отказа. |
+| **Stage 4 Mitigation (S4-res-P03, ADR-0024 Amendment E)** | **Mitigated (bounded).** Verify-путь применяет тот же консенсусный лимит `BLOCK_GAS_LIMIT` к сумме `Create`/`Call` `gas_limit` **до** VM-кадра; каждая рамка получает только объявленный tx-бюджет; wasmi fuel/trap даёт typed `VmError::OutOfGas` (никогда panic/бесконечный цикл). Декодер проверяет счётчики против остатка буфера до аллокации, `MAX_CODE_SIZE` и 256-братских proof'ов; wire body капсится 4 MiB. Истощение = typed `CoreError::WitnessGasLimitExceeded`. |
+| **Stage** | S4-res-P03 (Stage 4) |
+| **Residual Risk** | Низкий. Полностью легальный блок у `BLOCK_GAS_LIMIT` остаётся дорогим для light-клиента (по прецеденту V-49); лимит консенсусный, tun-ing — только SCIP. |
+| **Monitoring** | `WitnessGasLimitExceeded` в логах, длительность verify, размер принятых witness body. |
+| **Код** | `crates/strangecoin-core/src/state/witness.rs::verify_block_stateless_with_vm`, `vm/gas.rs::BLOCK_GAS_LIMIT`, `protocol/witness.rs::MAX_WITNESS_WIRE_LEN` |
+| **Тест** | `crates/strangecoin-core/tests/witness.rs::witness_v2_verify_path_is_gas_bounded`, `tests/stateless_vm_differential.rs::gas_exhaustion_is_bounded_and_verdicts_still_match`, `protocol/witness.rs::oversize_witness_is_rejected_before_allocation` |
 
 ---
 
@@ -1262,7 +1292,7 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | Risk | Deferred To | Mitigation Status (Stage 3) | Impact |
 |------|-------------|-----------------------------|--------|
 | Wire snapshot sync (GET_SNAPSHOT P2P) | S4-res-P01 (закрыт) | Noise-XX + capability `Snapshot` + commitment-first + 4-step `verify_bytes` + отдельные bucket'ы; новые векторы V-48/V-49/V-50; withholding → честный fallback на full-replay (несколько независимых источников — ops residual) | Low–Medium |
-| Wire witness integration (gossip/sync relay) | Stage 4+ | Node-API + codec есть (S3-P11); relay-путь witness не грузит; fuzz decoder — Stage 4+ | Medium |
+| Wire witness integration (gossip/sync relay) | S4-res-P02/P03 (закрыт) | v1 relay + v2 stateless VM (`Capability::WitnessV2`), fail-closed proofs/gas; fuzz decoder 15-я цель nightly; остаток — контрактные блоки от v1-пиров и мульти-пировый кворум (ops) | Low–Medium |
 | State expiry (dormant accounts из current state) | Stage 3+ (SCIP) | Stage 3 — только touch-tracking маркеры (ADR-0025); удаление current state = consensus-changing | Medium |
 | Receipts prune / contract storage prune | Stage 3+ (SCIP) | Receipts — derived, не персистятся; prune-остаток carry-over Stage 1.5/2 | Low |
 | Verkle/KZG (вместо SMT) | Stage 3+ (SCIP, ADR-0006) | Stage 3 = witness-over-SMT; замена SMT — consensus-breaking | Medium |

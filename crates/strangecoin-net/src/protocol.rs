@@ -71,11 +71,11 @@ pub const MAX_BLOCKS_BATCH: usize = 128;
 /// text protocol — is an unknown *future* message type.
 const ACP_TAG_COUNT: usize = if cfg!(feature = "acp") { 4 } else { 0 };
 const SNAPSHOT_TAG_COUNT: usize = if cfg!(feature = "snapshot") { 3 } else { 0 };
-const WITNESS_TAG_COUNT: usize = if cfg!(feature = "witness") { 2 } else { 0 };
+const WITNESS_TAG_COUNT: usize = if cfg!(feature = "witness") { 4 } else { 0 };
 
 /// Size of [`KNOWN_TAGS`] — 13 Stage 2 tags + 4 ACP tags under the
-/// `acp` feature + 3 snapshot tags under the `snapshot` feature + 2 witness
-/// tags under the `witness` feature.
+/// `acp` feature + 3 snapshot tags under the `snapshot` feature + 4 witness
+/// tags (v1 + v2) under the `witness` feature.
 pub const KNOWN_TAGS_LEN: usize = 13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT + WITNESS_TAG_COUNT;
 
 /// Every known first-byte tag (see [`ACP_TAG_COUNT`] for the gated tail).
@@ -111,6 +111,10 @@ pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
     witness::MSG_GET_WITNESS,
     #[cfg(feature = "witness")]
     witness::MSG_WITNESS,
+    #[cfg(feature = "witness")]
+    witness::MSG_GET_WITNESS_V2,
+    #[cfg(feature = "witness")]
+    witness::MSG_WITNESS_V2,
 ];
 
 /// Whether `tag` is a message type this build knows ([`KNOWN_TAGS`]).
@@ -145,6 +149,9 @@ pub enum InboundMessage {
     /// `GET_WITNESS [0x15]` — fully decoded network id + block hash.
     #[cfg(feature = "witness")]
     GetWitness(witness::WitnessRequest),
+    /// `GET_WITNESS_V2 [0x17]` — stateless-VM witness request (S4-res-P03).
+    #[cfg(feature = "witness")]
+    GetWitnessV2(witness::WitnessRequest),
     /// A known tag whose body belongs to another codec (`HEADERS`/`BLOCKS`
     /// responses, `ADDR`, gossip `0x06..=0x0C`) — parse it one layer up.
     KnownTag(u8),
@@ -172,6 +179,10 @@ pub fn decode_message(bytes: &[u8]) -> Result<InboundMessage, NetError> {
         #[cfg(feature = "witness")]
         witness::MSG_GET_WITNESS => {
             witness::parse_get_witness(bytes).map(InboundMessage::GetWitness)
+        }
+        #[cfg(feature = "witness")]
+        witness::MSG_GET_WITNESS_V2 => {
+            witness::parse_get_witness(bytes).map(InboundMessage::GetWitnessV2)
         }
         t if is_known_tag(t) => Ok(InboundMessage::KnownTag(t)),
         _ => Ok(InboundMessage::UnknownMessage(bytes.to_vec())),
@@ -725,7 +736,7 @@ mod tests {
                 return true;
             }
             #[cfg(feature = "witness")]
-            if tag == witness::MSG_GET_WITNESS {
+            if tag == witness::MSG_GET_WITNESS || tag == witness::MSG_GET_WITNESS_V2 {
                 return true;
             }
             false
@@ -750,9 +761,14 @@ mod tests {
         };
         assert_eq!(
             decode_message(&witness::encode_get_witness(&request)).unwrap(),
-            InboundMessage::GetWitness(request)
+            InboundMessage::GetWitness(request.clone())
         );
         assert!(decode_message(&[witness::MSG_GET_WITNESS, 0]).is_err());
+        assert_eq!(
+            decode_message(&witness::encode_get_witness_v2(&request)).unwrap(),
+            InboundMessage::GetWitnessV2(request)
+        );
+        assert!(decode_message(&[witness::MSG_GET_WITNESS_V2, 0]).is_err());
     }
 
     #[test]

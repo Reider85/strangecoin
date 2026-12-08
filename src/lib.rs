@@ -1501,6 +1501,11 @@ pub async fn run_async() {
         peer_manager_config.local_capabilities |=
             strangecoin_net::protocol::hello::Capability::Snapshot.bit()
                 | strangecoin_net::protocol::hello::Capability::Witness.bit();
+        // S4-res-P03: v2 is opt-out inside an already opt-in [sync] section.
+        if config.sync.witness_v2_enabled {
+            peer_manager_config.local_capabilities |=
+                strangecoin_net::protocol::hello::Capability::WitnessV2.bit();
+        }
     }
     peer_manager_config.network_json_path = Some(network_path.clone());
     let peer_manager = Arc::new(strangecoin_net::PeerManager::new(

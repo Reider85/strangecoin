@@ -1,22 +1,29 @@
-//! State-witness relay (S4-res-P02, ADR-0024 Amendment D).
+//! State-witness relay (S4-res-P02, ADR-0024 Amendment D; v2 — S4-res-P03,
+//! Amendment E).
 //!
-//! A full node serves canonical v1 witnesses by block hash; a light peer
-//! requests one over the Noise transport and verifies it statelessly against
-//! an already-verified parent root. A witness is never a consensus input —
-//! acceptance requires `verify_block_stateless` to succeed (fail-closed).
+//! A full node serves canonical witnesses by block hash; a light peer requests
+//! one over the Noise transport and verifies it statelessly against an
+//! already-verified parent root. A witness is never a consensus input —
+//! acceptance requires `verify_block_stateless` (v1) or
+//! `verify_block_stateless_with_vm` (v2) to succeed (fail-closed).
 
 use crate::error::NetError;
 use crate::noise::NoiseTransport;
-use crate::protocol::witness::{parse_witness, WitnessMsg, MSG_WITNESS};
+use crate::protocol::witness::{parse_witness, WitnessMsg, MSG_WITNESS, MSG_WITNESS_V2};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub mod client;
 
-/// Server-side source of canonical witness bytes (v1). `None` means the node
+/// Server-side source of canonical witness bytes. `None` means the node
 /// cannot serve this block — the client gets an honest typed error, never a
-/// fabricated witness.
+/// fabricated witness. The v2 method defaults to `None`: a v1-only source
+/// must never answer a v2 request with v1 bytes (ADR-0024 Amendments D/E).
 pub trait WitnessSource: Send + Sync {
     fn witness_bytes(&self, block_hash: &[u8; 32]) -> Option<Vec<u8>>;
+
+    fn witness_v2_bytes(&self, _block_hash: &[u8; 32]) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 pub async fn serve_witness<W: AsyncWriteExt + Unpin>(
@@ -63,7 +70,7 @@ pub async fn recv_frame<R: AsyncReadExt + Unpin>(
 }
 
 pub fn is_witness_tag(tag: u8) -> bool {
-    tag == MSG_WITNESS
+    tag == MSG_WITNESS || tag == MSG_WITNESS_V2
 }
 
 /// Pure framing check used by the connection loop before serving.

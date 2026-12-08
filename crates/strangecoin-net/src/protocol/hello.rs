@@ -64,6 +64,10 @@ pub enum Capability {
     Snapshot = 0x10,
     /// P2P state-witness serving (S4-res-P02, ADR-0024 Amendment D).
     Witness = 0x20,
+    /// Stateless-VM witness v2 serving (S4-res-P03, ADR-0024 Amendment E).
+    /// Negotiated by bit — the HELLO wire layout and `MIN_PROTO_VERSION`
+    /// stay unchanged so v1-only peers are never dropped.
+    WitnessV2 = 0x40,
 }
 
 impl Capability {

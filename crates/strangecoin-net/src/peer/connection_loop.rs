@@ -292,6 +292,8 @@ fn dispatch_frame(
         Ok(InboundMessage::GetSnapshot(request)) => serve_snapshot_request(ctx, conn, request),
         #[cfg(feature = "witness")]
         Ok(InboundMessage::GetWitness(request)) => serve_witness_request(ctx, conn, request),
+        #[cfg(feature = "witness")]
+        Ok(InboundMessage::GetWitnessV2(request)) => serve_witness_request_v2(ctx, conn, request),
         Ok(InboundMessage::KnownTag(tag)) => {
             // ACP (AI-P03): app-layer messages between agents — the handler
             // owns validation + peer scoring; the session never closes on an
@@ -746,6 +748,37 @@ fn serve_witness_request(
     true
 }
 
+#[cfg(feature = "witness")]
+fn serve_witness_request_v2(
+    ctx: &ConnectionContext,
+    conn: &Connection,
+    request: crate::protocol::witness::WitnessRequest,
+) -> bool {
+    use crate::protocol::witness::WitnessMsg;
+    let node_id = conn.node_id();
+    if conn.capabilities() & Capability::WitnessV2.bit() == 0 {
+        return true;
+    }
+    let Some(source) = ctx.witness_source.as_deref() else {
+        return true;
+    };
+    let Some(bytes) = source.witness_v2_bytes(&request.block_hash) else {
+        return true;
+    };
+    let message = WitnessMsg {
+        network_id: request.network_id,
+        block_hash: request.block_hash,
+        witness: bytes,
+    };
+    match crate::protocol::witness::encode_witness_v2(&message) {
+        Ok(out) => send_or_log(ctx, node_id, &out),
+        Err(err) => {
+            warn!(target = "net::witness", peer = %node_id, error = %err, "witness v2 response encode failed");
+        }
+    }
+    true
+}
+
 fn send_or_log(ctx: &ConnectionContext, node_id: NodeId, payload: &[u8]) {
     if let Err(err) = ctx.peer_manager.send_to_peer(&node_id, payload) {
         debug!(
@@ -792,6 +825,10 @@ fn message_type(tag: u8) -> Option<MessageType> {
         crate::protocol::witness::MSG_GET_WITNESS => Some(MessageType::GetWitness),
         #[cfg(feature = "witness")]
         crate::protocol::witness::MSG_WITNESS => Some(MessageType::Witness),
+        #[cfg(feature = "witness")]
+        crate::protocol::witness::MSG_GET_WITNESS_V2 => Some(MessageType::GetWitness),
+        #[cfg(feature = "witness")]
+        crate::protocol::witness::MSG_WITNESS_V2 => Some(MessageType::Witness),
         _ => None,
     }
 }
