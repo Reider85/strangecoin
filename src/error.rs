@@ -94,6 +94,15 @@ pub enum StrangecoinError {
     Mcp(String),
 }
 
+// S4-res-P04: the wallet implementation now lives in `strangecoin-wallet`.
+// Map its error back to the historical `ConfigError` string so operator-facing
+// text at the node boundary does not change.
+impl From<strangecoin_wallet::WalletError> for StrangecoinError {
+    fn from(e: strangecoin_wallet::WalletError) -> Self {
+        StrangecoinError::ConfigError(e.to_string())
+    }
+}
+
 impl From<strangecoin_core::CoreError> for StrangecoinError {
     fn from(e: strangecoin_core::CoreError) -> Self {
         match e {

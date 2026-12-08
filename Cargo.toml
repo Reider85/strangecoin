@@ -34,7 +34,10 @@ strangecoin-api = { path = "crates/strangecoin-api", version = "0.1.0", optional
 # explicit operator decision, like `[explorer]` / `[rpc]`.
 strangecoin-indexer = { path = "crates/strangecoin-indexer", version = "0.1.0", optional = true }
 # S4-core-P02: HD wallet layer (BIP-39/44 + SLIP-44 draft coin_type 1234').
-strangecoin-wallet = { path = "crates/strangecoin-wallet", version = "0.1.0" }
+# S4-res-P04: full extraction (legacy EOA keystore + node identity); the
+# `node-identity` feature is enabled here because the node loads its Ed25519
+# identity through the crate, while SDK/CLI stay core-only by default.
+strangecoin-wallet = { path = "crates/strangecoin-wallet", version = "0.1.0", features = ["node-identity"] }
 # AI-P06: implement the API crate's async `AgentSessionStore` seam over the
 # RocksDB `meta` CF; exact pin mirrors the workspace-resolved version.
 async-trait = "=0.1.92"
@@ -58,7 +61,8 @@ base64 = "0.22.1"
 aes-gcm = "0.10"
 # BF-S3-P01: `rand-std` (not bare `rand`) — removing the default-on
 # `rusty-leveldb` dep stopped feature-unifying `rand/std` (getrandom),
-# which `src/wallet.rs` / `test_support` need for `OsRng`.
+# which key-material paths (`strangecoin-wallet`, `test_support`) need for
+# `OsRng`. S4-res-P04 removes the LevelDB dev-dep but keeps this feature.
 secp256k1 = { version = "0.29", features = ["rand-std", "serde", "global-context", "recovery"] }
 thiserror = "2"
 hex = "0.4"
@@ -96,9 +100,9 @@ tokio = { version = "1", features = [
 # vm-wasm is default-on (regtest/devnet builds).
 # gui is default-on per S2-P05 spec (operator desktop client; headless via
 # --no-default-features + selective re-enable).
-# BF-S3-P01: `legacy-migrate` is opt-in — the LevelDB reader lives in dev-deps
-# + the `migrate-leveldb` tooling example; the node never opens LevelDB at
-# runtime and fails closed on a legacy directory with a conversion command.
+# S4-res-P04: the LevelDB migration window is closed — the dev-only reader,
+# tooling example and marker feature are removed; the node still fails closed
+# on an unconverted legacy directory (message points to v3.0.x tooling).
 default = ["net", "vm-wasm", "gui", "mcp", "ui", "rpc", "faucet"]
 # `net` implies `strangecoin-net/acp` (AI-P03, ADR-0030): every production
 # node speaks ACP over its Noise connections; the net crate keeps `acp`
@@ -107,9 +111,6 @@ default = ["net", "vm-wasm", "gui", "mcp", "ui", "rpc", "faucet"]
 net = ["dep:strangecoin-net", "strangecoin-net/acp", "strangecoin-net/snapshot", "strangecoin-net/witness"]
 vm-wasm = ["dep:strangecoin-vm-wasm"]
 gui = ["dep:eframe"]
-# Marker feature for the dev-only `migrate-leveldb` tooling example and the
-# feature-gated migration tests; activates no runtime dependency.
-legacy-migrate = []
 # AI-P02 (ADR-0029): MCP server facade, default-on Stage 4.
 mcp = ["dep:strangecoin-mcp"]
 # AI-P02 KГ: `cargo test --features determinism-fuzz` runs the extra
@@ -153,14 +154,6 @@ name = "faucet"
 path = "tools/faucet/main.rs"
 required-features = ["faucet"]
 
-# BF-S3-P01: explicit one-shot LevelDB -> RocksDB converter (the runtime
-# auto-migration was removed from the node open path). Requires the opt-in
-# `legacy-migrate` marker feature; the reader itself comes from dev-deps.
-[[example]]
-name = "migrate-leveldb"
-path = "examples/migrate_leveldb.rs"
-required-features = ["legacy-migrate"]
-
 # S4-ui-P03: faucet -> explorer e2e needs the opt-in explorer listener;
 # docs quickstart smoke needs the built `strangecoin` binary but no extra feature.
 [[test]]
@@ -188,11 +181,6 @@ strip = true
 [dev-dependencies]
 # S4-core-P03: SDK e2e tests exercise the real node RPC surface via RpcClient.
 strangecoin-sdk = { path = "crates/strangecoin-sdk" }
-# BF-S3-P01: the read-only LevelDB reader is dev-only — used by the legacy
-# fixture seeder/tests and the `migrate-leveldb` example (examples see dev-deps).
-# Pinned exact per Stage 3 Pin Policy: =4.0.0 since S3-P08 (a caret bump can
-# silently change legacy read semantics).
-rusty-leveldb = "=4.0.0"
 proptest = "1"
 # AI-P02 tests: in-process axum requests (ServiceExt::oneshot) without a
 # real socket, and incremental SSE frame reads. Both already sit in the

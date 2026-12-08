@@ -8,13 +8,12 @@
 //! * [`Storage`] — the single-backend handle owned by `Blockchain`: the
 //!   per-block/per-account schema over [`strangecoin_storage::RocksDbEngine`]
 //!   (ADR-0024). The transitional LevelDB variant of S3-P07 is gone
-//!   (S3-P08): its write-side conversion lives in [`migrations`], and
-//!   nothing here opens LevelDB for storage anymore.
+//!   (S3-P08) and nothing here opens LevelDB for storage anymore.
 //!
-//! BF-S3-P01: `rusty-leveldb` is a **dev-dependency only** — the read side
-//! lives in `tests/common/legacy_reader.rs` and the `migrate-leveldb`
-//! example (`--features legacy-migrate`). The node open path fails closed
-//! on a legacy directory with the conversion command instead of migrating.
+//! S4-res-P04: the migration window is closed — the read-side dev-dependency,
+//! tooling example and write-side `migrations` module are removed. The node
+//! open path still fails closed on a legacy directory with a pointer to
+//! v3.0.x conversion tooling; no in-repo converter remains.
 //!
 //! BF-S3-P02: [`upgrade`] performs a one-shot v1 → v2 account-value rewrite
 //! on open (canonical binary codec, atomic batch + meta version flip).
@@ -23,16 +22,12 @@
 //! `Send + Sync` with no interior mutex, so the Stage 1 `Arc<Mutex<DB>>`
 //! level is gone from the hierarchy — see the re-documented order in
 //! `src/error.rs`.
-//!
-//! [`migrations`]: migrations
 
 pub mod acp_lifecycle;
 pub mod acp_nonce;
 #[cfg(feature = "rpc")]
 pub mod agent_session;
 pub mod codec;
-#[cfg(feature = "legacy-migrate")]
-pub mod migrations;
 pub mod upgrade;
 
 pub use acp_lifecycle::MetaLifecycleStore;
@@ -108,8 +103,8 @@ use crate::error::StrangecoinError;
 /// Open rule (ADR-0024 "Config surface"): `storage.path` (default
 /// `./data/rocksdb`) is opened as a `RocksDbEngine`; the historical
 /// `<exe_dir>/blockchain_db_{port}` directory is never opened directly —
-/// convert it once with the `migrate-leveldb` tooling example (BF-S3-P01);
-/// the converted legacy copy is kept as `.leveldb.bak`.
+/// convert it with **v3.0.x tooling before upgrading** (S4-res-P04); the
+/// converted legacy copy is kept as `.leveldb.bak` by that tooling.
 ///
 /// S3-P10: when `block_cache_capacity > 0` the engine is wrapped in a
 /// [`CachedEngine`] (LRU over `Cf::Blocks`/`Cf::Transactions` point reads;

@@ -435,8 +435,8 @@ pub(crate) fn capture_pre_state(
 /// stored as sorted `(hex_key, value)` pairs per address; the sorted order
 /// keeps the persisted bytes deterministic. Written by the Stage 0-2 blob
 /// schema; nothing on the per-block path emits it anymore. Public since
-/// S3-P08: the dev-only legacy reader/fixture seeder builds this shape
-/// (`tests/common/legacy_reader.rs`, BF-S3-P01).
+/// S3-P08 for legacy-format compatibility; the in-repo fixture seeder was
+/// removed with the migration window in S4-res-P04.
 pub type ContractStorageJson = Vec<(String, Vec<(String, Vec<u8>)>)>;
 
 pub(crate) fn db_path_for_port(port: u16) -> PathBuf {
@@ -448,19 +448,18 @@ pub(crate) fn db_path_for_port(port: u16) -> PathBuf {
     exe_dir.join(format!("blockchain_db_{}", port))
 }
 
-/// Open or create storage for `port` per `storage_cfg`, run the S3-P08
-/// LevelDB auto-migration when the historical directory is present, load
-/// persisted state, install genesis when the DB is empty, run the
-/// open-path migrations, persist. (S1.5-P04: moved from facade; S3-P07:
-/// engine selection + per-block schema; S3-P08: one-shot LevelDB →
-/// RocksDB.)
+/// Open or create storage for `port` per `storage_cfg`, load persisted
+/// state, install genesis when the DB is empty, run the open-path
+/// migrations, persist. (S1.5-P04: moved from facade; S3-P07: engine
+/// selection + per-block schema; S3-P08: single RocksDB backend.)
 ///
 /// Path rule (ADR-0024 "Config surface"): `RocksDbEngine` at
 /// `storage.path`; the historical `<exe_dir>/blockchain_db_{port}`
 /// directory (`legacy_path`) is never opened as a backend anymore.
-/// BF-S3-P01 removed the runtime auto-migration: an operator converts the
-/// legacy database once with the `migrate-leveldb` tooling example, which
-/// keeps the original as `.leveldb.bak` (ADR-0008 rollback capability).
+/// BF-S3-P01 removed the runtime auto-migration; S4-res-P04 removed the
+/// in-repo converter as well: an operator must convert the legacy database
+/// with **v3.0.x tooling before upgrading**, which keeps the original as
+/// `.leveldb.bak` (ADR-0008 rollback capability).
 ///
 /// Fail-closed: a legacy directory present at open panics here, before
 /// the RocksDB open — the node never starts over unconverted data, and
@@ -477,10 +476,9 @@ pub(crate) fn open_blockchain(
     let legacy_path = db_path_for_port(port);
     if legacy_path.exists() {
         panic!(
-            "legacy LevelDB database found at {} but the node no longer auto-migrates it \
-             (BF-S3-P01); convert once with \
-             `cargo run --example migrate-leveldb --features legacy-migrate -- <legacy> <storage.path>` \
-             (refusing to start over unconverted data)",
+            "legacy LevelDB database found at {} but the node no longer converts it \
+             (S4-res-P04); convert with v3.0.x tooling before upgrading to 4.0.0 \
+             (refusing to start over unconverted data; the legacy directory is left untouched)",
             legacy_path.display()
         );
     }
@@ -1024,8 +1022,8 @@ impl Blockchain {
         let mut root_touch: BTreeSet<String> = BTreeSet::new();
 
         // A database written before S3-P09 (legacy dev DB, one-shot
-        // LevelDB migration — `migrations::build_ops` writes blocks
-        // without indices) carries a tip but no hash-index entry for it:
+        // v3 migration — blocks written without indices) carries a tip
+        // but no hash-index entry for it:
         // rebuild every index record for the whole in-memory chain in
         // this same atomic batch. Fresh DBs (no tip) take the normal
         // per-height path below; the keys are additive and account values

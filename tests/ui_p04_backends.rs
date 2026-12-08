@@ -10,10 +10,10 @@ use common::*;
 use strangecoin::api::{InProcessDashboardBackend, InProcessTxDetailBackend};
 use strangecoin::consensus::CHAIN_ID_REGTEST;
 use strangecoin::events::NodeEvent;
-use strangecoin::wallet::Wallet;
 use strangecoin_core::serialize::txid;
 use strangecoin_net::{NodeKeypair, PeerManager, PeerManagerConfig};
 use strangecoin_ui::{DashboardBackend, TxDetailBackend};
+use strangecoin_wallet::Wallet;
 
 const PASSWORD: &str = "ui-p04-backend-password";
 

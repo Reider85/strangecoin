@@ -60,7 +60,7 @@ pub async fn run(args: &[String], config: &Config) -> Result<(), StrangecoinErro
     facade.set_allow_zero_state_root(config.zero_state_root_allowed());
     facade.set_pruning(config.pruning_config());
 
-    let identity = crate::wallet::load_or_create_node_keypair(&data_dir)?;
+    let identity = strangecoin_wallet::load_or_create_node_keypair(&data_dir)?;
     let backend: Arc<dyn strangecoin_mcp::McpBackend> = Arc::new(facade.clone());
     let mcp_limits = strangecoin_mcp::limits::McpLimits {
         max_page: config.mcp.max_page,

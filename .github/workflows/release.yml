@@ -83,6 +83,14 @@ on:
         required: false
         default: false
         type: boolean
+      # [S4-res-P04 / BF-S3-P05] no-publish rehearsal: build all assets and
+      # exercise the sign job (including its bounded cosign retry), then skip
+      # provenance upload and the GitHub Release. See docs/ops/release.md.
+      dry_run:
+        description: 'Dry run: build + sign but do not publish assets or create a release'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -374,7 +382,7 @@ jobs:
     # to its own ubuntu-latest runners — it cannot follow RUNS_ON, so while
     # the local fallback is active this job is skipped (fallback releases
     # ship without attestation; documented in .github/SELF_HOSTED_RUNNERS.md).
-    if: ${{ !vars.RUNS_ON }}
+    if: ${{ !vars.RUNS_ON && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     permissions:
       actions: read
       id-token: write
@@ -453,6 +461,8 @@ jobs:
   release:
     name: Create Release
     needs: [build, sign]
+    # [S4-res-P04] dry run publishes nothing.
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     # [GITHUB-P06] hybrid runner (see header).
     runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON('["ubuntu-latest"]') }}
     steps:

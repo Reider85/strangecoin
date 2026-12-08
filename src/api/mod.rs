@@ -20,7 +20,8 @@ use strangecoin_ui::{
 };
 
 use crate::storage::{block_by_height_key, Cf};
-use crate::{wallet, BlockchainFacade};
+use crate::BlockchainFacade;
+use strangecoin_wallet::Wallet;
 
 /// Mutable wallet identity shared with the strangler launcher.
 #[derive(Debug, Default)]
@@ -101,14 +102,15 @@ impl InProcessWalletBackend {
         let address = self.session_address();
         let password = self.session_password()?;
         // Keystore filenames are derived from the base64 public key, not the
-        // bech32 address (src/wallet.rs). Resolve by the loaded key's address
-        // instead of guessing a filename — also tolerates older keystores.
-        let keystores = wallet::Wallet::list_keystores(&self.data_dir)
+        // bech32 address (strangecoin_wallet::legacy). Resolve by the loaded
+        // key's address instead of guessing a filename — also tolerates older
+        // keystores.
+        let keystores = Wallet::list_keystores(&self.data_dir)
             .map_err(|err| WalletError::Backend(format!("keystore scan failed: {err}")))?;
         let wallet = keystores
             .iter()
             .find_map(|path| {
-                let loaded = wallet::Wallet::load(&password, path).ok()?;
+                let loaded = Wallet::load(&password, path).ok()?;
                 let encoded =
                     strangecoin_core::address::encode_address(&loaded.public_key, self.network_id)
                         .ok()?;
@@ -897,7 +899,7 @@ impl SettingsBackend for InProcessSettingsBackend {
         peers.sort_by(|left, right| left.node_id.cmp(&right.node_id));
         peers.truncate(64);
 
-        let keystore_paths = wallet::Wallet::list_keystores(&self.data_dir).unwrap_or_default();
+        let keystore_paths = Wallet::list_keystores(&self.data_dir).unwrap_or_default();
         let mut operator: Vec<KeystoreEntry> = keystore_paths
             .iter()
             .filter_map(|path| {

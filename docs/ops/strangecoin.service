@@ -1,0 +1,38 @@
+[Unit]
+Description=Strangecoin headless node (JSON-RPC / explorer / indexer / metrics)
+Documentation=https://github.com/Reider85/strangecoin/tree/master/docs/ops
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=strangecoin
+Group=strangecoin
+WorkingDirectory=/var/lib/strangecoin
+ExecStart=/usr/local/bin/strangecoin --headless --config /etc/strangecoin/config.toml
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+# tracing writes structured logs to stderr -> journald (see docs/ops/README.md).
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=strangecoin
+
+# Hardening: the node only needs its state directory and read-only config.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+ReadWritePaths=/var/lib/strangecoin
+ReadOnlyPaths=/etc/strangecoin
+
+[Install]
+WantedBy=multi-user.target

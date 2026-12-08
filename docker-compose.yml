@@ -1,0 +1,71 @@
+# S4-res-P04 — Stage 4 ecosystem in one profile.
+#
+# Linux only: all Stage 4 listeners bind 127.0.0.1 by design (no bind-address
+# config key exists), so the services use host networking with disjoint ports.
+# On macOS/Windows use a reverse proxy or run the services directly.
+#
+#   cp docker/.env.example docker/.env   # DEVNET-ONLY values
+#   docker compose up --build
+#   docker compose run --rm smoke        # explicit RPC/explorer/indexer/metrics/faucet smoke
+#
+# `node` owns three of the ecosystem services in-process: explorer REST
+# (:8547), indexer GraphQL (:8550) and Prometheus metrics (:9595).
+
+name: strangecoin-stage4
+
+services:
+  node:
+    build: .
+    image: strangecoin:local
+    network_mode: host
+    volumes:
+      - node-data:/data
+    # ENTRYPOINT in the image: strangecoin --headless --config /etc/strangecoin/config.toml
+
+  devnet:
+    image: strangecoin:local
+    network_mode: host
+    entrypoint: ["/usr/local/bin/sc"]
+    command: ["devnet", "start", "--data-dir", "/data/devnet", "--rpc-port", "18545", "--ws-port", "18546"]
+    volumes:
+      - devnet-data:/data
+
+  faucet:
+    image: strangecoin:local
+    network_mode: host
+    entrypoint: ["/usr/local/bin/faucet-entrypoint.sh"]
+    env_file:
+      - docker/.env
+    volumes:
+      - faucet-data:/data
+    depends_on:
+      - devnet
+
+  smoke:
+    image: strangecoin:local
+    network_mode: host
+    depends_on:
+      node:
+        condition: service_healthy
+      faucet:
+        condition: service_started
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      set -eu
+      i=0
+      until curl -fsS http://127.0.0.1:8545/health >/dev/null; do
+        i=$$((i + 1)); [ $$i -lt 20 ] || { echo 'smoke: RPC never became healthy' >&2; exit 1; }
+        sleep 2
+      done
+      curl -fsS http://127.0.0.1:8547/health >/dev/null
+      curl -fsS -X POST -H 'content-type: application/json' \
+        -d '{"query":"{ __typename }"}' http://127.0.0.1:8550/graphql >/dev/null
+      curl -fsS http://127.0.0.1:9595/metrics >/dev/null
+      curl -fsS http://127.0.0.1:18548/status >/dev/null
+      echo 'smoke: RPC + explorer + indexer + metrics + faucet OK'
+    restart: "no"
+
+volumes:
+  node-data:
+  devnet-data:
+  faucet-data:

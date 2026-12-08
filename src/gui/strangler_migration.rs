@@ -17,7 +17,8 @@ use crate::api::{
 };
 use crate::error::StrangecoinError;
 use crate::events::NodeEvent;
-use crate::{wallet, MiningStatus, MiningTask, Node};
+use crate::{MiningStatus, MiningTask, Node};
+use strangecoin_wallet::Wallet;
 
 use strangecoin_ui::theme::Theme;
 use strangecoin_ui::{
@@ -374,14 +375,15 @@ impl StranglerLauncher {
         let start_time = SystemTime::now();
         info!(wallet_address = %self.wallet_address, "Кнопка 'Войти' нажата");
 
-        match wallet::Wallet::list_keystores(&self.data_dir) {
+        match Wallet::list_keystores(&self.data_dir) {
             Ok(keystores) => {
                 // Keystore filenames come from the base64 public key, not the
-                // bech32 address (src/wallet.rs) — resolve by loaded identity.
+                // bech32 address (strangecoin_wallet::legacy) — resolve by the
+                // loaded identity.
                 let mut matched = false;
                 let mut load_error: Option<String> = None;
                 for path in &keystores {
-                    match wallet::Wallet::load(&self.password, path) {
+                    match Wallet::load(&self.password, path) {
                         Ok(loaded) => {
                             let expected = crate::address::encode_address(
                                 &loaded.public_key,
@@ -440,7 +442,7 @@ impl StranglerLauncher {
         info!("Кнопка 'Регистрация' нажата");
 
         let password = if self.new_wallet_password.is_empty() {
-            wallet::Wallet::get_password_from_env()
+            Wallet::get_password_from_env()
         } else {
             Some(self.new_wallet_password.clone())
         };
@@ -460,7 +462,7 @@ impl StranglerLauncher {
             }
         };
 
-        match wallet::Wallet::new(&password, &self.data_dir) {
+        match Wallet::new(&password, &self.data_dir) {
             Ok(wallet) => {
                 self.wallet_address =
                     crate::address::encode_address(&wallet.public_key, self.node.network_id)

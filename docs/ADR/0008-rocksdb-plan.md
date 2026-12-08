@@ -56,6 +56,19 @@ The node refuses to open over an unconverted legacy directory (fail-closed).
 amends the original "run automatically on first startup" decision without
 changing the storage format or any consensus rule.
 
+## Migration-window closure (S4-res-P04, 2026-12-08)
+
+The conversion tooling named above is now removed from the repository together
+with the `rusty-leveldb` dev-dependency, the `legacy-migrate` feature and the
+feature-gated migration tests. The original "one-shot migration" decision is
+therefore final: operators with an unconverted `<exe_dir>/blockchain_db_{port}`
+directory must convert it with a **v3.0.x release** (`v3.0.0-stage3` tooling line)
+*before* upgrading to 4.0.0. The node still fails closed on such a directory
+before opening RocksDB; no runtime LevelDB read path exists. The rollback
+(`.leveldb.bak`) and parse-all-before-write guarantees of the v3 tooling are
+unchanged; only the in-repo convenience wrapper is gone. No storage format or
+consensus rule changes.
+
 ## Alternatives
 
 ### Alternative 1: redb (pure Rust embedded database)

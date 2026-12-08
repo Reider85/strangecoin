@@ -1,100 +1,51 @@
 //! BUG-S0-017 — legacy base64(pubkey) address migration on DB open.
 //!
-//! `migrate_addresses_to_bech32` (S1-P15) runs only on the DB-open path
-//! (`BlockchainFacade::new(port, chain_id, storage)` → `open_blockchain`).
-//! These tests seed a LevelDB fixture the way a Stage 0 node left it —
-//! balances keyed by base64(pubkey) — and verify the open path rewrites
-//! them to bech32, resets a chain that still contains legacy tx
-//! addresses, and is idempotent across reopens.
-//!
-//! S3-P08: the `engine = "leveldb"` backend is gone — the fixture now
-//! rides the one-shot LevelDB → RocksDB conversion through the dev-only
-//! reader (`legacy_migration::auto_migrate_legacy`, BF-S3-P01): the port
-//! directory is converted into a fresh RocksDB and kept as `.leveldb.bak`,
-//! then the *same* open-path runtime migrations run on the converted
-//! state. This is also the regression net for "Stage 0 shapes survive
-//! the conversion" (the fixture still carries the Stage 0
-//! `HashMap<String, u64>` balances blob — the migration's dual-format
-//! decode path).
-#![cfg(feature = "legacy-migrate")]
+//! S4-res-P04: the LevelDB migration window is closed, so these fixtures are
+//! written **directly into RocksDB** in the shape a v3 conversion produced
+//! (flat JSON account values in `state`, a schema-v1 meta marker, and blocks
+//! under BE height keys). The two open-path behaviours stay covered without
+//! `rusty-leveldb`: the runtime `migrate_addresses_to_bech32` rewrite and the
+//! one-shot v1 → v2 account-value upgrade (BF-S3-P02), both idempotent on
+//! reopen.
 
-#[path = "common/legacy_reader.rs"]
-mod legacy_migration;
-
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+mod common;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use legacy_migration::{auto_migrate_legacy, seed_legacy_leveldb};
+use common::TestDir;
 use secp256k1::{PublicKey, Secp256k1, SecretKey};
-
 use strangecoin::config::StorageConfig;
-use strangecoin::test_support::{blockchain_db_path_for_port, random_port};
-use strangecoin::{address, consensus, Block, BlockchainFacade, Transaction};
+use strangecoin::storage::{
+    block_by_height_key, encode_schema_version, meta_key, Cf, RocksDbEngine, StorageEngine,
+    WriteBatchOp, META_SCHEMA_VERSION, META_TIP_HASH, META_TIP_HEIGHT,
+};
+use strangecoin::test_support::random_port;
+use strangecoin::{address, consensus, AccountState, Block, BlockchainFacade, Transaction};
 
-/// Magic strings the migration deliberately leaves alone.
-const MAGIC_FIELDS: &[&str] = &[
-    "genesis",
-    "coinbase",
-    "initial_wallet_address",
-    "regtest_initial_holder",
-    "recipient",
-];
+const MAGIC_ACCOUNT: &str = "initial_wallet_address";
 
-/// Stage 0 stored addresses as base64(pubkey) without checksum.
 fn legacy_address(sk: &SecretKey) -> String {
     let secp = Secp256k1::new();
-    let pk = PublicKey::from_secret_key(&secp, sk);
-    BASE64.encode(pk.serialize())
+    BASE64.encode(PublicKey::from_secret_key(&secp, sk).serialize())
 }
 
-/// The bech32 address the migration must recompute from the same key.
 fn expected_bech32(sk: &SecretKey) -> String {
     let secp = Secp256k1::new();
-    let pk = PublicKey::from_secret_key(&secp, sk);
-    address::encode_address(&pk, consensus::CHAIN_ID_REGTEST).expect("bech32 encode")
+    address::encode_address(
+        &PublicKey::from_secret_key(&secp, sk),
+        consensus::CHAIN_ID_REGTEST,
+    )
+    .expect("bech32 encode")
 }
 
-/// (legacy base64 address, expected bech32 address)
 fn keypair() -> (String, String) {
     let sk = SecretKey::new(&mut secp256k1::rand::rngs::OsRng);
     (legacy_address(&sk), expected_bech32(&sk))
 }
 
-fn seed_balances(db_path: &Path, balances: &HashMap<String, u64>) {
-    seed_legacy_leveldb(db_path, balances, None);
-}
-
-fn seed_balances_and_chain(db_path: &Path, balances: &HashMap<String, u64>, chain: &[Block]) {
-    seed_legacy_leveldb(db_path, balances, Some(chain));
-}
-
-/// Open through the production constructor with a fresh RocksDB target:
-/// BF-S3-P01 moved the conversion out of the open path, so the test calls
-/// the dev-only tooling wrapper explicitly, then loads and runs the
-/// runtime migrations exactly like a real node after an operator
-/// converted the database.
-fn open_migrated(port: u16, rocks_path: &Path) -> BlockchainFacade {
-    let legacy = blockchain_db_path_for_port(port);
-    if legacy.exists() {
-        auto_migrate_legacy(&legacy, rocks_path).expect("explicit legacy migration must succeed");
-    }
-    BlockchainFacade::new(
-        port,
-        strangecoin::consensus::CHAIN_ID_REGTEST,
-        StorageConfig {
-            path: rocks_path.to_path_buf(),
-            ..Default::default()
-        },
-    )
-}
-
-/// Minimal block that deserializes; on regtest `validate_genesis` is a no-op
-/// and the open path never re-validates non-genesis bodies. The `hash` is
-/// the real canonical one: serialization excludes it and the per-block
-/// schema's load re-derives it (BUG-S1-007), so a fixture must be
-/// self-consistent for the tip cross-check to pass.
+/// Minimal block that deserializes. The hash must be the canonical one:
+/// serialization excludes it and the per-block load re-derives it
+/// (BUG-S1-007), so a fixture must be self-consistent for the tip check.
 fn stub_block(index: u64, transactions: Vec<Transaction>) -> Block {
     let mut block = Block {
         index,
@@ -113,149 +64,141 @@ fn stub_block(index: u64, transactions: Vec<Transaction>) -> Block {
     block
 }
 
-/// Guards the port-derived DB dir *and* its S3-P08 rollback copy:
-/// removed on drop like `TestDir`.
-struct PortDbGuard {
-    port_dir: PathBuf,
-}
-
-impl PortDbGuard {
-    fn new(port: u16) -> Self {
-        Self {
-            port_dir: blockchain_db_path_for_port(port),
+/// Write the fixture in the post-conversion RocksDB shape: v1 JSON account
+/// values plus the v1 schema marker so the open-path upgrade rewrites them.
+fn seed_rocks(path: &std::path::Path, balances: &[(&str, u64)], chain: Option<&[Block]>) {
+    let engine = RocksDbEngine::open(path).expect("fixture RocksDB open");
+    let mut ops = Vec::new();
+    for (address, balance) in balances {
+        let account = AccountState::eoa(*balance, 0);
+        ops.push(WriteBatchOp::Put {
+            cf: Cf::State,
+            key: address.as_bytes().to_vec(),
+            value: serde_json::to_vec(&account).expect("legacy account JSON"),
+        });
+    }
+    if let Some(chain) = chain {
+        for block in chain {
+            ops.push(WriteBatchOp::Put {
+                cf: Cf::Blocks,
+                key: block_by_height_key(block.index),
+                value: strangecoin_core::serialize::serialize_block(block),
+            });
         }
+        let tip = chain.last().expect("non-empty fixture chain");
+        ops.push(WriteBatchOp::Put {
+            cf: Cf::Meta,
+            key: meta_key(META_TIP_HEIGHT),
+            value: tip.index.to_be_bytes().to_vec(),
+        });
+        ops.push(WriteBatchOp::Put {
+            cf: Cf::Meta,
+            key: meta_key(META_TIP_HASH),
+            value: hex::decode(&tip.hash).expect("canonical tip hash"),
+        });
     }
-    fn path(&self) -> &Path {
-        &self.port_dir
-    }
-    fn bak_path(&self) -> PathBuf {
-        let mut bak = self.port_dir.as_os_str().to_owned();
-        bak.push(".leveldb.bak");
-        PathBuf::from(bak)
-    }
+    ops.push(WriteBatchOp::Put {
+        cf: Cf::Meta,
+        key: meta_key(META_SCHEMA_VERSION),
+        value: encode_schema_version(1).to_vec(),
+    });
+    engine.write_batch(ops).expect("fixture batch");
+    engine.flush().expect("fixture flush");
 }
 
-impl Drop for PortDbGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.port_dir);
-        let _ = std::fs::remove_dir_all(self.bak_path());
-    }
+fn open(path: &std::path::Path, port: u16) -> BlockchainFacade {
+    BlockchainFacade::new(
+        port,
+        consensus::CHAIN_ID_REGTEST,
+        StorageConfig {
+            path: path.to_path_buf(),
+            ..Default::default()
+        },
+    )
 }
 
-/// Every account key must be bech32 or a known magic string — never base64.
 fn assert_no_legacy_keys(facade: &BlockchainFacade) {
     for key in facade.account_keys() {
-        let is_magic = MAGIC_FIELDS.contains(&key.as_str());
         assert!(
-            is_magic || address::decode_address(&key).is_ok(),
-            "account key {key} must be a bech32 address or magic string"
+            key == MAGIC_ACCOUNT || address::decode_address(&key).is_ok(),
+            "account key {key} must be bech32 or a known magic string"
         );
     }
 }
 
 #[test]
 fn legacy_base64_balances_migrate_to_bech32_on_open() {
+    let dir = TestDir::new("address_migration_balances");
+    let rocks = dir.path().join("rocks");
     let port = random_port();
-    let db = PortDbGuard::new(port);
-    let rocks = std::env::temp_dir().join(format!("strangecoin_s3p08_addr_a_{port}"));
-    let _ = std::fs::remove_dir_all(&rocks);
 
     let (legacy_a, bech32_a) = keypair();
     let (legacy_b, bech32_b) = keypair();
+    seed_rocks(
+        &rocks,
+        &[
+            (&legacy_a, 10_000),
+            (&legacy_b, 5_000),
+            (MAGIC_ACCOUNT, 123),
+        ],
+        None,
+    );
 
-    let mut balances = HashMap::new();
-    balances.insert(legacy_a.clone(), 10_000u64);
-    balances.insert(legacy_b.clone(), 5_000u64);
-    // Non-address magic string: must pass through the migration untouched.
-    balances.insert("initial_wallet_address".to_string(), 123u64);
-    seed_balances(db.path(), &balances);
-
-    // Open #1: the tooling converts the fixture, then the DB-open path
-    // runs `migrate_addresses_to_bech32` on the converted state.
-    let facade = open_migrated(port, &rocks);
-
+    let facade = open(&rocks, port);
     assert_no_legacy_keys(&facade);
     let keys = facade.account_keys();
-    assert!(
-        !keys.iter().any(|k| k == &legacy_a),
-        "legacy key a must be gone"
-    );
-    assert!(
-        !keys.iter().any(|k| k == &legacy_b),
-        "legacy key b must be gone"
-    );
-    assert!(
-        keys.iter().any(|k| k == &bech32_a),
-        "bech32 key a must exist"
-    );
-    assert!(
-        keys.iter().any(|k| k == &bech32_b),
-        "bech32 key b must exist"
-    );
+    assert!(!keys.iter().any(|k| k == &legacy_a));
+    assert!(!keys.iter().any(|k| k == &legacy_b));
+    assert!(keys.iter().any(|k| k == &bech32_a));
+    assert!(keys.iter().any(|k| k == &bech32_b));
+    assert_eq!(facade.get_balance(&bech32_a), 10_000);
+    assert_eq!(facade.get_balance(&bech32_b), 5_000);
+    assert_eq!(facade.get_balance(MAGIC_ACCOUNT), 123);
+    assert_eq!(facade.total_supply(), 15_123);
+    drop(facade); // release the exclusive RocksDB lock before the raw probe
 
-    assert_eq!(facade.get_balance(&bech32_a), 10_000, "balance a migrated");
-    assert_eq!(facade.get_balance(&bech32_b), 5_000, "balance b migrated");
+    // The one-shot v1 → v2 rewrite ran in the same open (BF-S3-P02).
+    let engine = RocksDbEngine::open(&rocks).expect("reopen raw engine");
+    let version = engine
+        .get(Cf::Meta, &meta_key(META_SCHEMA_VERSION))
+        .expect("schema version read")
+        .expect("schema version present");
     assert_eq!(
-        facade.get_balance("initial_wallet_address"),
-        123,
-        "magic-string account untouched"
+        version,
+        encode_schema_version(strangecoin::storage::SCHEMA_VERSION),
+        "open must flip the schema version to 2"
     );
-    assert_eq!(
-        facade.total_supply(),
-        10_000 + 5_000 + 123,
-        "supply preserved"
-    );
+    for (key, value) in engine
+        .iterate_prefix(Cf::State, b"")
+        .expect("state iteration")
+    {
+        assert_ne!(
+            value.first(),
+            Some(&b'{'),
+            "account {} must be canonical binary after the rewrite",
+            String::from_utf8_lossy(&key)
+        );
+    }
+    drop(engine);
 
-    // Conversion side effects: the legacy directory became the rollback
-    // copy, the conversion landed at storage.path.
-    assert!(
-        !db.path().exists(),
-        "legacy port directory must be renamed away by the auto-migration"
-    );
-    assert!(
-        db.bak_path().exists(),
-        "rollback copy (.leveldb.bak) must preserve the legacy data"
-    );
-    assert!(
-        rocks.join("CURRENT").exists(),
-        "RocksDB must be created at storage.path"
-    );
-
-    // The migration is persisted by `save_state` at the end of the open path.
-    drop(facade);
-
-    // Open #2: idempotent — nothing left to migrate, balances stay put.
-    let reopened = open_migrated(port, &rocks);
+    // Reopen: idempotent — no second rewrite, balances stay put.
+    let reopened = open(&rocks, port);
     assert_no_legacy_keys(&reopened);
-    assert_eq!(
-        reopened.account_keys().len(),
-        keys.len(),
-        "reopen must not add or drop accounts"
-    );
+    assert_eq!(reopened.account_keys().len(), keys.len());
     assert_eq!(reopened.get_balance(&bech32_a), 10_000);
     assert_eq!(reopened.get_balance(&bech32_b), 5_000);
-    assert_eq!(reopened.get_balance("initial_wallet_address"), 123);
-    assert_eq!(reopened.total_supply(), 10_000 + 5_000 + 123);
-
-    let _ = std::fs::remove_dir_all(&rocks);
+    assert_eq!(reopened.total_supply(), 15_123);
 }
 
 #[test]
 fn legacy_base64_addresses_in_chain_reset_and_migrate() {
+    let dir = TestDir::new("address_migration_chain");
+    let rocks = dir.path().join("rocks");
     let port = random_port();
-    let db = PortDbGuard::new(port);
-    let rocks = std::env::temp_dir().join(format!("strangecoin_s3p08_addr_b_{port}"));
-    let _ = std::fs::remove_dir_all(&rocks);
 
     let (legacy_a, bech32_a) = keypair();
     let (legacy_b, bech32_b) = keypair();
 
-    let mut balances = HashMap::new();
-    balances.insert(legacy_a.clone(), 10_000u64);
-    balances.insert(legacy_b.clone(), 5_000u64);
-
-    // Stage 0 chain: a genesis stub plus a block whose tx fields still carry
-    // base64 addresses — the migration must detect it and reset the chain.
     let genesis = stub_block(
         0,
         vec![Transaction::coinbase(
@@ -275,50 +218,46 @@ fn legacy_base64_addresses_in_chain_reset_and_migrate() {
             consensus::CHAIN_ID_REGTEST,
         )],
     );
-    seed_balances_and_chain(db.path(), &balances, &[genesis, legacy_block]);
+    seed_rocks(
+        &rocks,
+        &[(&legacy_a, 10_000), (&legacy_b, 5_000)],
+        Some(&[genesis, legacy_block]),
+    );
 
-    // Open #1: the two-stage path — format conversion, then the legacy
-    // address detection on the converted chain forces a chain reset.
-    let facade = open_migrated(port, &rocks);
-
+    let facade = open(&rocks, port);
     assert_no_legacy_keys(&facade);
-    assert_eq!(facade.get_balance(&bech32_a), 10_000, "balance a migrated");
-    assert_eq!(facade.get_balance(&bech32_b), 5_000, "balance b migrated");
-    assert_eq!(facade.total_supply(), 15_000, "supply preserved");
-    assert!(!db.path().exists(), "legacy directory renamed to .bak");
-    assert!(db.bak_path().exists(), "rollback copy preserved");
+    assert_eq!(facade.get_balance(&bech32_a), 10_000);
+    assert_eq!(facade.get_balance(&bech32_b), 5_000);
+    assert_eq!(facade.total_supply(), 15_000);
 
-    let chain = facade.chain_snapshot();
     assert_eq!(
-        chain.len(),
+        facade.chain_snapshot().len(),
         1,
         "legacy chain must be reset to fresh genesis"
     );
-    for block in &chain {
+    for block in facade.chain_snapshot() {
         for tx in &block.transactions {
-            let fields: [&str; 2] = [tx.sender(), tx.receiver().unwrap_or("")];
-            for field in fields {
-                let is_magic = MAGIC_FIELDS.contains(&field);
+            for field in [tx.sender(), tx.receiver().unwrap_or("")] {
                 assert!(
-                    is_magic || address::decode_address(field).is_ok(),
-                    "no base64 pubkey may remain in chain tx fields, got {field}"
+                    matches!(
+                        field,
+                        "genesis"
+                            | "coinbase"
+                            | "initial_wallet_address"
+                            | "regtest_initial_holder"
+                            | "recipient"
+                    ) || address::decode_address(field).is_ok(),
+                    "no base64 pubkey may remain in chain fields, got {field}"
                 );
             }
         }
     }
     drop(facade);
 
-    // Open #2: idempotent — no second reset, balances survive.
-    let reopened = open_migrated(port, &rocks);
-    assert_eq!(
-        reopened.chain_len(),
-        1,
-        "reopen must not reset the chain again"
-    );
+    let reopened = open(&rocks, port);
+    assert_eq!(reopened.chain_len(), 1, "reopen must not reset again");
     assert_eq!(reopened.get_balance(&bech32_a), 10_000);
     assert_eq!(reopened.get_balance(&bech32_b), 5_000);
     assert_eq!(reopened.total_supply(), 15_000);
     assert_no_legacy_keys(&reopened);
-
-    let _ = std::fs::remove_dir_all(&rocks);
 }

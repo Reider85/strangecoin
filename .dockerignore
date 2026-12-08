@@ -1,0 +1,13 @@
+# S4-res-P04: keep the build context small and never bake secrets/state.
+target/
+data/
+keystore/
+devnet/
+.git/
+.github/
+docs-site/book/
+docs-site/src/
+node_modules/
+*.log
+*.leveldb.bak
+.env

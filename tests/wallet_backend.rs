@@ -12,8 +12,8 @@ use std::sync::Arc;
 use common::*;
 use strangecoin::api::InProcessWalletBackend;
 use strangecoin::consensus::CHAIN_ID_REGTEST;
-use strangecoin::wallet::Wallet;
 use strangecoin_ui::{BatchCall, WalletBackend};
+use strangecoin_wallet::Wallet;
 
 const PASSWORD: &str = "ui-p03-backend-password";
 

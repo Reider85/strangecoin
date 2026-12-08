@@ -6,7 +6,7 @@
 claimed; residual and verification tracks remain open (FBP10: only facts
 confirmed by commits).
 **Date**: 2026-12-08
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`..`S4-res-P03`
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`..`S4-res-P04`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -21,7 +21,9 @@ confirmed by commits).
   ADR-0024 Amendment D (P2P witness wire semantics, canonical v1 codec reused
   without a version bump), ADR-0024 Amendment E (witness v2: storage-sibling
   proofs, code preimages, gas-bounded stateless VM verification,
-  `WitnessV2=0x40` capability negotiation).
+   `WitnessV2=0x40` capability negotiation), ADR-0028 Amendment E (full wallet
+   extraction: shim-free monolith, feature-gated node identity, closed LevelDB
+   window) + ADR-0008 migration-window closure note.
 - **MCP** (AI-P02): `crates/strangecoin-mcp/` — 7 tools, 4 resources, JSON-RPC
   2.0 with Ed25519-signed responses, stdio + Noise-XX-over-HTTP/SSE; in-process
   `[mcp]` surface and `--mcp-stdio` mode.
@@ -232,6 +234,20 @@ confirmed by commits).
     `mcp_determinism` fuzz arms (`9→11`); `docs/spec/mcp_server.md` v1.2,
     ADR-0029 amendment 13, threat model v3.4 (`V-MCP-01/02`). The `mcp-cli`
     reference round-trip remains env-gated — no `uvx` in CI (FBP in spec §9.1).
+- **Housekeeping + ops** (`[S4-res-P04]`, 2026-12-08): the legacy EOA keystore
+   and Ed25519 node identity moved out of `src/wallet.rs` into
+   `crates/strangecoin-wallet/` (`legacy` + feature-gated `node_identity`
+   modules); the monolith imports the crate directly (no re-export shim) and
+   maps `WalletError` to the historical `ConfigError` string at its boundary.
+   The LevelDB migration window is closed: `rusty-leveldb`, the
+   `legacy-migrate` feature/example/reader and feature-gated migration tests are
+   removed; `tests/address_migration.rs` now seeds RocksDB fixtures directly
+   and `tests/legacy_leveldb_guard.rs` covers the retained fail-closed guard.
+   Adds a multi-stage non-root `Dockerfile` with RPC healthcheck, a root
+   `docker-compose.yml` profile (node + devnet + faucet + in-process explorer,
+   indexer, metrics), `docs/ops/` runbook + systemd unit (CI-checked via
+   `docker compose config` and `systemd-analyze verify`), and a `dry_run`
+   dispatch input for a no-publish release sign rehearsal.
 
 ### Breaking changes (pre-mainnet; после тега `v3.0.0-stage3` — только через SCIP + activation height)
 
@@ -244,15 +260,25 @@ confirmed by commits).
   Version 1 bodies remain readable but cannot verify contract blocks; peers
   negotiate v2 via `Capability::WitnessV2` and new tags `0x17/0x18`. A light
   client built for v1 must be upgraded before it can verify Create/Call
-  blocks. Pre-mainnet breaking change; after mainnet freeze any further
-  witness-format change requires a SCIP + activation height.
+   blocks. Pre-mainnet breaking change; after mainnet freeze any further
+   witness-format change requires a SCIP + activation height.
+- **Wallet module path**: `strangecoin::wallet::Wallet` is gone; import
+   `strangecoin_wallet::Wallet`. Keystore file format and error strings are
+   unchanged (`From<WalletError>` maps to `ConfigError` at the node boundary).
+- **LevelDB migration window closed**: the `legacy-migrate` feature,
+   `migrate-leveldb` example and `tests/common/legacy_reader.rs` no longer
+   exist. Operators with an unconverted `<exe_dir>/blockchain_db_{port}`
+   directory must convert with **v3.0.x tooling before upgrading to 4.0.0**;
+   the node still fails closed with that message and leaves the directory
+   untouched. No storage format or consensus rule changes.
 
 ### Not in this change
 
 - **Stage 4 core**: all P01..P08 prompts and the AI-P05..AI-P09 extension are
   implemented; web track `S4-ui-P01`..`S4-ui-P04` is closed (design-system
-  unification included). Remaining Stage 4 work is the residual and
-  verification tracks (`S4-res-P01..P04`, `S4-VER-P01/P02`).
+   unification included); all four residual prompts `S4-res-P01..P04` are now
+   closed. Remaining Stage 4 work is the verification tracks
+   (`S4-VER-P01/P02`).
 - **MCP write tools require a session token on stdio too** (AI-P07) — clients
   that called `submit_tx` without an AI-P06 session now get a typed `-32002`;
   `call_contract` stays read-only and anonymous.
@@ -263,6 +289,11 @@ confirmed by commits).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
   Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
   session registries remain explicitly unavailable in the UI.
+- **Ops smoke not locally verified**: `docker compose up` (no Docker daemon on
+  the dev host), `systemd-analyze verify` (no systemd) and the release
+  `dry_run` dispatch / cosign verification (no `gh` CLI or signing identity)
+  are CI-only; compose syntax and the systemd unit are checked in CI job
+  `ops-artifacts` (FBP10 — see `docs/ops/release.md`).
 - **No release tag**: `v4.0.0-stage4` is gated on all Stage 4 core + extension
   DoD criteria, not on this closeout alone.
 

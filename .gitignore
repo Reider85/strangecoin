@@ -61,3 +61,6 @@ tools/faucet/web/dist/
 docs-site/src/
 docs-site/book/
 docs-site/.build/
+
+# S4-res-P04: operator-supplied Docker secrets (copy docker/.env.example)
+docker/.env

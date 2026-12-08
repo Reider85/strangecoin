@@ -94,8 +94,12 @@ connection budget `-32046`, request timeout `-32603`).
    need a retarget discussion even though regtest inherits targets.
 6. **Pre-funding** uses one generalized grant block rather than 10 signed
    transfers, to keep the wall clock out of the height-1 timestamp.
-7. **`tools/devnet/docker-compose.yml`** is illustrative/unverified (no Docker
-   daemon on the dev host); no claim of a working image.
+ 7. **Docker packaging landed in S4-res-P04**: the illustrative
+    `tools/devnet/docker-compose.yml` was replaced by the root multi-stage
+    `Dockerfile` + `docker-compose.yml` (docs/ops/README.md §4). Compose syntax
+    is CI-checked; a live `docker compose up` smoke is unverified locally (no
+    Docker daemon on the dev host). Release signing of the extra `sc` binary is
+    still checked in S4-VER-P02.
 8. **AI-P08 pre-deploy**: the literal "genesis-option for EscrowVault" is
    implemented as `sc devnet start --deploy-escrow` (plus
    `cargo run --example deploy_escrow -- --data-dir D` for an existing

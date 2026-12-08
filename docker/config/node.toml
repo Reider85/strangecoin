@@ -1,0 +1,50 @@
+# S4-res-P04 — headless node profile used by the runtime image and systemd.
+# REGTEST / DEVNET ONLY (chain_id 3). Never use these flags on mainnet.
+network_id = 3
+log_level = "info"
+data_dir = "/data"
+allow_grant_blocks = true
+allow_zero_state_root = true
+
+[node]
+mode = "full"
+
+[storage]
+path = "/data/chain/rocksdb"
+block_cache_capacity = 4096
+
+[pruning]
+enabled = true
+retention_blocks = 10000
+sweep_every_blocks = 100
+
+[network]
+listen_addr = "127.0.0.1:30303"
+seeds = []
+max_peers = 32
+
+[rpc]
+enabled = true
+http_port = 8545
+ws_port = 8546
+agent_enabled = true
+agent_port = 9002
+agent_signer = "node_seed"
+
+[explorer]
+enabled = true
+http_port = 8547
+
+[indexer]
+enabled = true
+http_port = 8550
+path = "/data/indexer"
+
+[metrics]
+enabled = true
+port = 9595
+
+[mcp]
+enabled = true
+transport = "http-sse"
+http_listen = "127.0.0.1:9001"

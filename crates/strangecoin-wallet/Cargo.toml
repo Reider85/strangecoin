@@ -3,10 +3,12 @@ name = "strangecoin-wallet"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "HD wallet layer (BIP-39/44 + SLIP-44 draft coin_type 1234') for Strangecoin"
+description = "Wallet layer (legacy EOA keystore + HD BIP-39/44 + node identity) for Strangecoin"
 
 [dependencies]
 strangecoin-core = { path = "../strangecoin-core" }
+# S4-res-P04: node identity relocation; optional so SDK/CLI stay core-only.
+strangecoin-net = { path = "../strangecoin-net", optional = true }
 bip32 = { version = "=0.5.3", default-features = false, features = ["secp256k1", "alloc"] }
 bip39 = "=2.2.2"
 sha2 = "=0.10.9"
@@ -31,3 +33,5 @@ proptest = "=1.11.0"
 [features]
 default = []
 ledger = ["dep:ledger-transport", "dep:ledger-transport-hid"]
+# S4-res-P04: Ed25519 node keystore (NodeKeypair lives in strangecoin-net).
+node-identity = ["dep:strangecoin-net"]

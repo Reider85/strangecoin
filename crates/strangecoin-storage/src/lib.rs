@@ -39,11 +39,10 @@
 //! witness (S3-P11) modules; the reverse dependency is forbidden.
 //!
 //! No LevelDB code lives here: the S3-P08 one-shot LevelDB → RocksDB
-//! conversion is at the monolith edge (`src/storage/migrations.rs`,
-//! write side); BF-S3-P01 moved the legacy reader to dev-only tooling
-//! (`tests/common/legacy_reader.rs` + the `migrate-leveldb` example).
-//! This crate only receives the already-decoded snapshot as opaque
-//! `WriteBatchOp`s.
+//! conversion tooling was removed in S4-res-P04 (migration window closed);
+//! this crate only receives already-decoded snapshots as opaque
+//! `WriteBatchOp`s. The node still fails closed on an unconverted legacy
+//! directory before opening RocksDB.
 
 pub mod cache;
 pub mod engine;

@@ -74,9 +74,9 @@ impl fmt::Debug for NodeId {
 ///
 /// The concrete wallet `Keystore` type lives in the orchestrator crate
 /// (`strangecoin` depends on `strangecoin-net`, never the reverse), so the
-/// keystore is reached through this trait; the orchestrator's
-/// `wallet::load_or_create_node_keypair` implements the flow and hands the raw
-/// seed over via the `[u8; 32]` impl below.
+/// keystore is reached through this trait;
+/// `strangecoin_wallet::load_or_create_node_keypair` (S4-res-P04) implements
+/// the flow and hands the raw seed over via the `[u8; 32]` impl below.
 pub trait NodeKeystore {
     /// The long-term 32-byte seed the node identity derives from.
     fn long_term_seed(&self) -> Result<[u8; 32], NetError>;

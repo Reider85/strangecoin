@@ -65,6 +65,9 @@ database is no longer fresh.
 
 ## Docker
 
-`docker-compose.yml` is an illustrative ops starting point for S4-res-P04.
-It is **not locally verified** (no Docker daemon on the dev host); build time
-includes the full RocksDB C++ toolchain.
+S4-res-P04 replaced the illustrative `tools/devnet/docker-compose.yml` with the
+repository-root `docker-compose.yml` (multi-stage `Dockerfile`, non-root
+runtime, RPC healthcheck, node + devnet + faucet + in-process explorer/indexer/
+metrics). See `docs/ops/README.md` §4 for the profile and its smoke check.
+`docker compose config --quiet` runs in CI; a live `docker compose up` smoke is
+**not locally verified** (no Docker daemon on the dev host).

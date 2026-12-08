@@ -279,6 +279,41 @@ closed without a session. MCP tool/resource helpers in all three SDKs are now
 generated from the `strangecoin-mcp` registry (ADR-0029 Amendment 14); actual
 `mcp.json` snippets and framework recipes live in `docs/agents/cookbook.md`.
 
+**Amendment E (2026-12-08, S4-res-P04) — full wallet extraction, migration-window
+closure and ops packaging.** The deferral in Amendment A ("full extraction of the
+legacy `src/wallet.rs` stays S4-res-P04") is closed:
+
+- **End state.** All key-management code lives in `crates/strangecoin-wallet/`:
+  the legacy EOA keystore (`Wallet`, `Keystore`, `get_password_from_env`) in a new
+  `legacy` module, and the Ed25519 long-term node identity (`node_key_path`,
+  `load_or_create_node_keypair`) in a new `node_identity` module. `src/wallet.rs`
+  and `pub mod wallet` are deleted. The monolith, GUI adapter, MCP stdio path and
+  integration tests import the crate directly (shim-free orchestration); the only
+  compatibility bridge is `From<WalletError> for StrangecoinError` mapping to the
+  historical `ConfigError(String)` variant, so existing operator-facing error
+  text does not change.
+- **Node identity dependency.** `node_identity` is feature-gated
+  (`node-identity = ["dep:strangecoin-net"]`, default-off; the root enables it).
+  This keeps ARCHITECT §9.1's rule intact — the wallet crate never depends on
+  the `node` monolith; the optional edge to `strangecoin-net` exists only because
+  `NodeKeypair` is defined there. The HD/EOA-only build stays `core`-only.
+- **LevelDB migration window closed.** The dev-only reader
+  (`tests/common/legacy_reader.rs`), the `migrate-leveldb` example, the
+  `legacy-migrate` marker feature, its feature-gated tests and the write-side
+  `src/storage/migrations.rs` are removed together with the `rusty-leveldb`
+  dev-dependency. The node's fail-closed check on an unconverted
+  `<exe_dir>/blockchain_db_{port}` directory **remains**; its message now points
+  operators to v3.0.x tooling (the removed example must not be recommended).
+  Its coverage is replaced by an ungated test that needs no LevelDB library.
+- **Ops packaging.** A multi-stage, non-root `Dockerfile` with an RPC healthcheck,
+  a `docker-compose.yml` profile for the Stage 4 ecosystem, a systemd unit and
+  `docs/ops/` runbook are added. All Stage 4 listeners are loopback-only by
+  design, so the container profile uses host networking with distinct ports per
+  service; exposing any listener publicly requires an operator reverse proxy.
+  A `dry_run` dispatch input for `release.yml` is added for a no-publish
+  rehearsal of the sign job (BF-S3-P05 tail). Docker/systemd/release live checks
+  are CI-only and **not verified** on the Windows development host (FBP10).
+
 ## Consequences
 
 ### Positive

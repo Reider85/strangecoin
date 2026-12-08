@@ -12,8 +12,7 @@ mod common;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use common::*;
-use strangecoin::error::StrangecoinError;
-use strangecoin::wallet::Wallet;
+use strangecoin_wallet::{Wallet, WalletError};
 
 const PASSWORD: &str = "s3cure-roundtrip-password";
 
@@ -59,8 +58,8 @@ fn wallet_load_rejects_wrong_password() {
         .map(drop)
         .expect_err("wrong password must be rejected");
     assert!(
-        matches!(err, StrangecoinError::ConfigError(_)),
-        "wrong password must surface as ConfigError, got: {err:?}"
+        matches!(err, WalletError::Keystore(_)),
+        "wrong password must surface as a keystore error, got: {err:?}"
     );
 }
 
@@ -75,8 +74,8 @@ fn wallet_load_rejects_corrupted_keystore() {
         .map(drop)
         .expect_err("corrupted keystore JSON must be rejected");
     assert!(
-        matches!(err, StrangecoinError::ConfigError(_)),
-        "corrupted keystore must surface as ConfigError, got: {err:?}"
+        matches!(err, WalletError::Keystore(_)),
+        "corrupted keystore must surface as a keystore error, got: {err:?}"
     );
 }
 
@@ -111,8 +110,8 @@ fn wallet_load_rejects_tampered_ciphertext() {
         .map(drop)
         .expect_err("tampered ciphertext must be rejected by AES-GCM auth");
     assert!(
-        matches!(err, StrangecoinError::ConfigError(_)),
-        "tampered ciphertext must surface as ConfigError, got: {err:?}"
+        matches!(err, WalletError::Keystore(_)),
+        "tampered ciphertext must surface as a keystore error, got: {err:?}"
     );
 }
 

@@ -4,8 +4,8 @@
 //!
 //! Also carries the config-wiring acceptance of the prompt:
 //! `storage.path` decides where the database opens (S3-P08 removed the
-//! `storage.engine` key — RocksDB is the only backend, and a legacy
-//! port directory is auto-migrated, see `tests/leveldb_migration.rs`).
+//! `storage.engine` key — RocksDB is the only backend; a legacy port
+//! directory is refused on open, see `tests/legacy_leveldb_guard.rs`).
 
 mod common;
 

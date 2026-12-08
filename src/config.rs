@@ -843,8 +843,8 @@ impl Default for NetworkConfig {
 /// one-shot LevelDB → RocksDB migration, and a single-choice key is dead
 /// weight. A leftover `engine = ...` line in an old `config.toml` is
 /// ignored with a warning at [`Config::load`] — the historical
-/// `<exe_dir>/blockchain_db_{port}` directory it used to point at is
-/// auto-migrated on open regardless of the config file.
+/// `<exe_dir>/blockchain_db_{port}` directory it used to point at is refused
+/// on open (S4-res-P04); convert it with v3.0.x tooling before upgrading.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorageConfig {
     /// Backend directory (default `./data/rocksdb`). Relative paths
@@ -910,9 +910,10 @@ impl Config {
         if removed_storage_engine_key(&content) {
             tracing::warn!(
                 "the `storage.engine` config key was removed in Stage 3 (S3-P08): opening \
-                 RocksDB at `storage.path` and auto-migrating a legacy \
-                 <exe_dir>/blockchain_db_{{port}} directory on first open if one exists; \
-                 the stale `engine = ...` line can be deleted"
+                 RocksDB at `storage.path`; a legacy \
+                 <exe_dir>/blockchain_db_{{port}} directory is refused on open — convert it \
+                 with v3.0.x tooling before upgrading; the stale `engine = ...` line can be \
+                 deleted"
             );
         }
         if removed_node_mode_key(&content) {

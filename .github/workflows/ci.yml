@@ -639,3 +639,30 @@ jobs:
           "$py" docs-site/generate.py --root . --version v4.0.0-stage4 --check
           "$py" docs-site/check_links.py docs-site/src
           "$py" docs-site/check_snippets.py --root .
+
+  # S4-res-P04: static validation of the ops artifacts. Full `docker compose up`
+  # smoke and a live release dispatch are intentionally NOT in push CI — they
+  # build rocksdb C++ and need cosign OIDC; the local Windows runner has neither
+  # Docker daemon nor systemd, so this job is hosted-Linux only (FBP10 honesty).
+  ops-artifacts:
+    name: Ops artifacts (compose config + systemd verify)
+    if: ${{ !vars.RUNS_ON }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate docker-compose profile syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp docker/.env.example docker/.env
+          docker compose config --quiet
+          echo "OK: docker-compose.yml parses (all services + profiles)"
+
+      - name: Validate systemd unit
+        shell: bash
+        run: |
+          set -euo pipefail
+          systemd-analyze verify docs/ops/strangecoin.service
+          echo "OK: strangecoin.service passes systemd-analyze verify"

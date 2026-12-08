@@ -47,7 +47,6 @@ pub mod network;
 #[cfg(feature = "net")]
 pub mod snapshot_wire;
 pub mod storage;
-pub mod wallet;
 #[cfg(feature = "net")]
 pub mod witness_wire;
 
@@ -1480,7 +1479,7 @@ pub async fn run_async() {
     // S2-P19: the node's P2P identity (Ed25519, keystore/node/) + the
     // PeerManager that owns connections, bans and scoring. The peer store
     // persists next to the legacy network.json (known_peers/banned_peers).
-    let node_identity = wallet::load_or_create_node_keypair(&config.data_dir)
+    let node_identity = strangecoin_wallet::load_or_create_node_keypair(&config.data_dir)
         .expect("Не удалось загрузить или создать Ed25519 node keypair");
     // AI-P08: a separate domain of the same node seed derives the escrow
     // relayer key (never an agent key, never the operator wallet key).
@@ -2140,11 +2139,10 @@ pub mod test_support {
     }
 
     /// Port-derived DB directory the Stage 0-2 node used for the LevelDB
-    /// blob database (S3-P07: `storage.path` is the default backend path;
-    /// this stays the auto-migration *source* location + the legacy-fixture
-    /// location — `tests/address_migration.rs` and
-    /// `tests/leveldb_migration.rs` seed fixtures here so the S3-P08
-    /// one-shot migration can find them).
+    /// blob database (S3-P07: `storage.path` is the only backend path).
+    /// S4-res-P04: the in-repo converter and its fixtures are gone; this
+    /// helper remains for `tests/legacy_leveldb_guard.rs`, which seeds the
+    /// directory to verify the node's fail-closed open check.
     pub fn blockchain_db_path_for_port(port: u16) -> PathBuf {
         crate::blockchain::state_cache::db_path_for_port(port)
     }
