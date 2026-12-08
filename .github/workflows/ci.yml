@@ -80,6 +80,11 @@ jobs:
     # pushes and same-repo PRs may execute on the local machine.
     if: ${{ !vars.RUNS_ON || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 30
+    env:
+      # CI dev builds drop full debuginfo: target/ grew past the hosted
+      # runner's disk (see test-core free-disk step). Shares the nodebug
+      # cache family with test-core; coverage keeps debuginfo for llvm-cov.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
 
@@ -92,7 +97,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-ubuntu-stable
+          shared-key: ci-ubuntu-stable-nodebug
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -136,7 +141,31 @@ jobs:
     runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON('["ubuntu-latest"]') }}
     if: ${{ !vars.RUNS_ON || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     timeout-minutes: 60
+    env:
+      # CI dev builds drop full debuginfo: the workspace test build (rocksdb
+      # static lib linked into every test exe + ~10 feature-variant cargo
+      # invocations) filled the hosted runner's disk. Pairs with the free-disk
+      # step below; coverage keeps debuginfo for llvm-cov source mapping.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
+      # ENOSPC guard: reclaim preinstalled runner toolchains before the build.
+      # Prior failures: `ar: unable to copy librocksdb.a; No space left on
+      # device` (run 47822106243) and `Free space left: 0 MB` -> `ld
+      # terminated with signal 7 [Bus error]` (run 47882975907). Linux-only:
+      # the job also targets the Windows self-hosted runner when RUNS_ON is
+      # set ([GITHUB-P06]), where this Action cannot run.
+      - name: Free disk space (hosted Linux only)
+        if: ${{ !vars.RUNS_ON }}
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false # keep Node/Python for the TS/Python SDK gates
+          large-packages: true
+          docker-images: true
+          dotnet: true
+          android: true
+          haskell: true
+          swap-storage: true
+
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
@@ -151,7 +180,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-ubuntu-stable
+          shared-key: ci-ubuntu-stable-nodebug
 
       - name: Run tests (nextest)
         run: cargo nextest run --workspace --no-fail-fast --retries 2
@@ -396,6 +425,20 @@ jobs:
     continue-on-error: true
     timeout-minutes: 90
     steps:
+      # ENOSPC guard (same rationale as test-core): the full-workspace
+      # llvm-cov build is equally disk-heavy on the hosted runner.
+      - name: Free disk space (hosted Linux only)
+        if: ${{ !vars.RUNS_ON }}
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          large-packages: true
+          docker-images: true
+          dotnet: true
+          android: true
+          haskell: true
+          swap-storage: true
+
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable

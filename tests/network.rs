@@ -166,6 +166,35 @@ async fn real_network_three_nodes() {
     }
 }
 
+/// Drive sync rounds until every node reports the same chain tip, then return.
+/// Polls (instead of assuming a fixed round budget is enough) because loaded
+/// CI runners converged slower than the old `6 x fixed sleep` loops expected —
+/// run 47882975907 retried this test twice on tip/balance divergence.
+async fn sync_until_converged(nodes: &[FastNode], max_rounds: usize) {
+    for _ in 0..max_rounds {
+        for (node, bc, peers) in nodes.iter() {
+            let mut sync_node = create_sync_node(
+                bc,
+                peers,
+                &node.address,
+                &node.rate_limiter,
+                node.inbox.clone(),
+            );
+            sync_node.sync_blockchain().await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let tip = nodes[0].1.tip_hash();
+        if nodes.iter().all(|(_, bc, _)| bc.tip_hash() == tip) {
+            return;
+        }
+    }
+    let tip = nodes[0].1.tip_hash();
+    assert!(
+        nodes.iter().all(|(_, bc, _)| bc.tip_hash() == tip),
+        "nodes did not converge on a common chain tip within {max_rounds} rounds"
+    );
+}
+
 // The NETWORK_TEST_LOCK std Mutex is held for the whole test by design
 // (cross-binary serialization); nothing on this runtime contends for it.
 #[allow(clippy::await_holding_lock)]
@@ -216,19 +245,7 @@ async fn real_network_fast_registration_race() {
         }
     }
 
-    for _ in 0..6 {
-        for (node, bc, peers) in nodes.iter() {
-            let mut sync_node = create_sync_node(
-                bc,
-                peers,
-                &node.address,
-                &node.rate_limiter,
-                node.inbox.clone(),
-            );
-            sync_node.sync_blockchain().await;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
+    sync_until_converged(&nodes, 60).await;
 
     // ChainSelector (work → timestamp → hash) converged all nodes onto one
     // chain during sync; the grant funds live on whichever address won the
@@ -248,19 +265,7 @@ async fn real_network_fast_registration_race() {
         &keypairs[funded_idx].1,
     );
 
-    for _ in 0..6 {
-        for (node, bc, peers) in nodes.iter() {
-            let mut sync_node = create_sync_node(
-                bc,
-                peers,
-                &node.address,
-                &node.rate_limiter,
-                node.inbox.clone(),
-            );
-            sync_node.sync_blockchain().await;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
+    sync_until_converged(&nodes, 60).await;
 
     for i in 0..3 {
         assert!(nodes[i].1.validate_chain(), "Node {}: chain invalid", i + 1);
