@@ -1,6 +1,6 @@
 # Strangecoin
 
-⭐ 3 stars
+⭐ 6 stars
 
 
 **A production-grade Layer-1 blockchain for AI agents, written from scratch in Rust — MCP-native, ACP-native, Noise-encrypted P2P, WASM smart contracts, Erlay.**
