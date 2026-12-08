@@ -664,5 +664,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # `systemd-analyze verify` on newer systemd (ubuntu-latest) fails when the
+          # ExecStart binary is absent from the runner. Provide a throwaway
+          # placeholder so only the unit file itself is validated, then remove it.
+          sudo install -D -m 0755 /dev/null /usr/local/bin/strangecoin
+          trap 'sudo rm -f /usr/local/bin/strangecoin' EXIT
           systemd-analyze verify docs/ops/strangecoin.service
           echo "OK: strangecoin.service passes systemd-analyze verify"
