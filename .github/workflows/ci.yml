@@ -159,7 +159,11 @@ jobs:
         uses: jlumbroso/free-disk-space@v1.3.1
         with:
           tool-cache: false # keep Node/Python for the TS/Python SDK gates
-          large-packages: true
+          # large-packages:false keeps llvm/clang: librocksdb-sys runs bindgen
+          # via libclang and fails with `stdbool.h: file not found` when the
+          # free-disk action removes `llvm-*`. The remaining options still
+          # reclaim ~25GiB (run 47996919224 measured 29GiB incl. 4.4GiB here).
+          large-packages: false
           docker-images: true
           dotnet: true
           android: true
@@ -432,7 +436,9 @@ jobs:
         uses: jlumbroso/free-disk-space@v1.3.1
         with:
           tool-cache: false
-          large-packages: true
+          # large-packages:false keeps llvm/clang for librocksdb-sys bindgen
+          # (same rationale as test-core).
+          large-packages: false
           docker-images: true
           dotnet: true
           android: true
