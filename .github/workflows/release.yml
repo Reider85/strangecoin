@@ -411,8 +411,21 @@ jobs:
         with:
           path: artifacts
 
+      # Pin the cosign binary explicitly. The blind action bump v3.7.0 ->
+      # v4.1.3 (dependabot ed53558, 2026-11-10) silently changed the default
+      # binary from cosign v2.4.1 to v3.1.4, where `--new-bundle-format`
+      # defaults to true and `sign-blob` hard-fails without `--bundle`
+      # ("must specify --bundle with --new-bundle-format"). Runs #14
+      # (44571036571, v3.0.0-stage3) and #15 (48281579981, v4.0.0-stage4)
+      # died in this step. v2.4.1 is the exact version of the last green
+      # release run 40897214764 (v2.0.0-stage2) and keeps the legacy
+      # `.cosign` / `.cosign.pem` asset contract. A future action major bump
+      # must rework the sign step + verify docs, not land automatically
+      # (Dependabot ignore rule in .github/dependabot.yml).
       - name: Install cosign
         uses: sigstore/cosign-installer@v4.1.3
+        with:
+          cosign-release: 'v2.4.1'
 
       # [GITHUB-P06] shell: bash — the local Windows runner defaults to pwsh,
       # which cannot run this for-loop (cosign.exe resolves via PATHEXT).

@@ -134,6 +134,14 @@ updates:
       - dependency-name: "actions/download-artifact"
         update-types:
           - "version-update:semver-major"
+      # release.yml pins cosign-release v2.4.1 explicitly: action major v4
+      # (ed53558) pulled cosign v3.1.4 by default and broke `sign-blob`
+      # (runs 44571036571 / 48281579981). A blind major bump must not
+      # silently switch the cosign binary major again; patch/minor within
+      # the current action line stay enabled via the grouped rule below.
+      - dependency-name: "sigstore/cosign-installer"
+        update-types:
+          - "version-update:semver-major"
     groups:
       github-actions-minor:
         update-types:

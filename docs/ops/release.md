@@ -28,11 +28,38 @@ lets an operator confirm that the sign step works without publishing anything.
 The full v4 asset set (6 binaries + `SHA256SUMS.txt` + cosign signatures +
 SLSA provenance) is checked in **S4-VER-P02**, not here.
 
+## Sign-job failure: root cause and fix
+
+Run #15 (https://github.com/Reider85/strangecoin/actions/runs/48281579981,
+`v4.0.0-stage4`) failed in `Sign artifacts` with
+`Error: must specify --bundle with --new-bundle-format` on all six
+`cosign sign-blob` calls; `Create Release` was skipped, so the GitHub Release
+contains only the SLSA asset. Same symptom in run #14
+(44571036571, `v3.0.0-stage3`), where the exact cause was previously recorded
+as not verified.
+
+Cause (established from the authenticated job log and upstream cosign source):
+dependabot commit `ed53558` (2026-11-10) bumped
+`sigstore/cosign-installer` `v3.7.0` -> `v4.1.3`. The old action installed
+cosign **v2.4.1** by default, the new one installs **v3.1.4**, where
+`--new-bundle-format` defaults to `true` and `sign-blob` rejects an invocation
+without `--bundle`. This job emits legacy `--output-signature` /
+`--output-certificate` files, so the failure was deterministic — the bounded
+OIDC retry could not help.
+
+Fix: `release.yml` pins `cosign-release: 'v2.4.1'` (the exact version of the
+last green release run 40897214764, `v2.0.0-stage2`). The
+`.cosign`/`.cosign.pem` asset contract and all `cosign verify-blob` procedures
+stay unchanged. `.github/dependabot.yml` ignores major bumps of
+`sigstore/cosign-installer` so a blind action bump cannot switch the cosign
+major again. The retry and diagnostics are kept for genuine transient OIDC.
+
 ## Honesty note (FBP10)
 
 The dry run, cosign OIDC signing and SLSA verification are CI-only. The
-development host has no `gh` CLI, no Docker daemon and no signing identity, so
-their live behaviour is **not verified locally**. Run #14 (2026-11-19) failed
-in `sign` with exit 1 and no public log; the bounded retry and diagnostic
-`find artifacts` step were added for exactly that case, but the fix is proven
-only by workflow definition review until a hosted dispatch succeeds.
+development host has no Docker daemon, no `cosign` binary and no signing
+identity, so their live behaviour is **not verified locally**; `actionlint`
+checks the workflow definition only. A `dry_run: true` dispatch on the fixed
+workflow is planned — its evidence (run URL, `cosign version`, sign job
+outcome) will be recorded here once complete. Until then the fix is proven by
+workflow definition review plus the authenticated log of the failed run.
