@@ -59,7 +59,14 @@ major again. The retry and diagnostics are kept for genuine transient OIDC.
 The dry run, cosign OIDC signing and SLSA verification are CI-only. The
 development host has no Docker daemon, no `cosign` binary and no signing
 identity, so their live behaviour is **not verified locally**; `actionlint`
-checks the workflow definition only. A `dry_run: true` dispatch on the fixed
-workflow is planned — its evidence (run URL, `cosign version`, sign job
-outcome) will be recorded here once complete. Until then the fix is proven by
-workflow definition review plus the authenticated log of the failed run.
+checks the workflow definition only.
+
+Fix verified by dry run #16:
+https://github.com/Reider85/strangecoin/actions/runs/48315202454 — head
+`3676390`, `dry_run: true`, conclusion **success**: all 6 build cells green,
+`aggregate-hashes` green, `Sign artifacts` green, `SLSA Provenance` /
+`Create Release` / `Notify on Release failure` skipped as designed. The sign
+job log confirms `GitVersion: v2.4.1`, six `.cosign` + six `.cosign.pem` files
+written, and no `--new-bundle-format` error or retry warning. The tag
+`v4.0.0-stage4` is **not** republished by a dry run — its GitHub Release still
+holds only the SLSA asset; publishing is a separate operator action.
