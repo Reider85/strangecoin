@@ -35,6 +35,8 @@ pub enum FaucetError {
     },
     #[error("captcha verification failed: {0}")]
     CaptchaFailed(String),
+    #[error("client IP cannot be trusted: {0}")]
+    UntrustedProxyHeaders(String),
     #[error("hot wallet balance {balance} is below minimum {minimum}")]
     WalletLow { balance: u64, minimum: u64 },
     #[error("invalid address: {0}")]
@@ -51,6 +53,7 @@ impl FaucetError {
             Self::MainnetForbidden | Self::ChainMismatch { .. } => "chain_mismatch",
             Self::RateLimited { .. } => "rate_limited",
             Self::CaptchaFailed(_) => "captcha_failed",
+            Self::UntrustedProxyHeaders(_) => "bad_proxy_headers",
             Self::WalletLow { .. } => "wallet_low",
             Self::InvalidAddress(_) => "invalid_address",
             Self::Agent(_) => "agent_funding_failed",
@@ -62,7 +65,8 @@ impl FaucetError {
     pub fn http_status(&self) -> u16 {
         match self.code() {
             "rate_limited" => 429,
-            "chain_mismatch" | "captcha_failed" | "invalid_address" | "bad_config" => 400,
+            "chain_mismatch" | "captcha_failed" | "invalid_address" | "bad_config"
+            | "bad_proxy_headers" => 400,
             "upstream_unavailable" | "wallet_low" => 503,
             _ => 500,
         }

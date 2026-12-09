@@ -153,6 +153,9 @@ Strangecoin — Rust cryptocurrency (**v4.0.0**, edition 2021): PoW blockchain �
 | `tokio-tungstenite` (sdk) | `=0.29.0` (резолв из root dev-deps, S4-core-P01) | — | S4-core-P03 | WS-транспорт `RpcClient` (`eth_subscribe`), версия уже в Cargo.lock; hand-rolled HTTP без reqwest (FBP-2) |
 | `futures-util` (sdk) | `=0.3.34` (резолв lock) | — | S4-core-P03 | Stream/Sink адаптер WS-подписок |
 | `toml` (cli) | `=1.1.8` (совпадает с UI pin) | — | S4-core-P03 | `[networks.<name>]` в config.toml для `deploy`/`verify` |
+| `rustls` (faucet) | **`=0.23.48`** (резолв BF-S4-P02; `default-features=false`, features `ring`/`std`/`tls12`/`logging`) | `docs/spec/faucet.md` | BF-S4-P02 | Прямой HTTPS `siteverify` (hCaptcha/Turnstile); ring — уже в графе через snow/hickory, второй C-бэкенд (aws-lc-rs) не тянется |
+| `tokio-rustls` (faucet) | **`=0.26.6`** (резолв BF-S4-P02; Совместим с rustls `0.23.27+`) | `docs/spec/faucet.md` | BF-S4-P02 | `TlsConnector` для прямого captcha-верификатора |
+| `webpki-roots` (faucet) | **`=0.26.10`** (резолв BF-S4-P02; 0.26.11 — шим на 1.x с `rustls-pki-types` 2.x, несовместим с rustls 0.23) | `docs/spec/faucet.md` | BF-S4-P02 | Закреплённый набор Mozilla root CA (детерминированный TLS-траст без OS store) |
 | `async-graphql` | `=7.0.17` (резолв S4-core-P07 2026-12-03; `default-features=false`) | ADR-0024 (Amendment B) | S4-core-P07 | GraphQL schema/subscriptions индекса (`crates/strangecoin-indexer/`); ручной апгрейд — только через ADR + SCIP после mainnet freeze |
 | `async-graphql-axum` | `=7.0.17` (резолв S4-core-P07; требует axum `0.8.x`, совместим с pin `=0.8.9`) | ADR-0024 (Amendment B) | S4-core-P07 | axum-bridge для `/graphql` + `/graphql/ws` |
 | `prometheus` | **`=0.14.0`** (резолв S4-core-P08 2026-12-03) | `docs/spec/metrics.md` | S4-core-P08 | `/metrics` exposition (text encoder); opt-in feature `metrics` |

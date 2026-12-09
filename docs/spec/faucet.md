@@ -1,6 +1,6 @@
 # Strangecoin Testnet Faucet (`faucet`)
 
-**Status:** Implemented (2026-12-02, `[S4-core-P06]` — deviations in §6)
+**Status:** Implemented (2026-12-02, `[S4-core-P06]`; BF-S4-P02 — trusted-proxy IP extraction + direct captcha endpoints — deviations in §6)
 **Implementation prompt:** `analytics/prompt-stage4.md` §S4-core-P06
 **Related specs:** `devnet.md` (regtest target + §9 agent devnet), `rpc_api.md` (submit path), `sdk.md` (§11 AI-P05 agent SDK — external-agent consumer of `fund-agent` JSONL)
 **Spec version:** 1.0
@@ -45,7 +45,8 @@ house style as `sc devnet`. `count` is bounded to `1..=1000`.
 | `GET /status` | — | `200 {"chain_id","node_chain_id","balance","min_balance","funds_available","requests_per_ip_per_day","requests_per_address_per_day","captcha_required","utc_day",...}` | same |
 
 Stable error codes for S4-ui-P03: `rate_limited` (429 + `Retry-After`),
-`captcha_failed` (400), `chain_mismatch` (400), `invalid_address` (400),
+`captcha_failed` (400), `bad_proxy_headers` (400 — untrusted/malformed
+`X-Forwarded-For`), `chain_mismatch` (400), `invalid_address` (400),
 `wallet_low` (503), `upstream_unavailable` (503), `bad_config` (400).
 `OPTIONS /fund` returns 204 with CORS headers for the allowed origins.
 
@@ -64,9 +65,38 @@ Standalone `tools/faucet/config.toml` (not the node `config.toml`). Secrets are
 | `amount_per_request`, `min_balance` | `1000`, `10000` | payout and balance-floor alert |
 | `requests_per_ip_per_day`, `requests_per_address_per_day` | `1`, `1` | UTC-day quotas |
 | `captcha_required` | `false` | honest dev flag (startup warning when off) |
-| `captcha_verification_url`, `captcha_secret_env` | loopback URL + env name | server-side verifier |
+| `captcha_provider` | `loopback` | `loopback` (dev) / `hcaptcha` / `turnstile` (direct HTTPS) |
+| `captcha_verification_url`, `captcha_secret_env` | loopback URL + env name | verifier endpoint (loopback mode only) + secret env name |
 | `password_env`, `mnemonic_env`, `agent_mnemonic_env` | env names | secret sources |
 | `agent_keystore_dir`, `allowed_origins` | `./data/faucet/agents`, `[]` | CLI output dir, CORS |
+| `trusted_proxy_headers` | `false` | BF-S4-P02: trust `X-Forwarded-For` from configured proxies |
+| `trusted_proxy_cidrs` | `[]` | loopback-only CIDRs; required and validated when the flag is on |
+
+### Reverse-proxy deployment
+
+The listener is loopback-only, so a TLS-terminating reverse proxy on the same
+host is the only supported public exposure. With `trusted_proxy_headers=true`:
+
+1. The TCP peer must fall inside one of `trusted_proxy_cidrs`; otherwise the
+   request is rejected with `bad_proxy_headers` (no silent fallback to the
+   proxy's loopback bucket).
+2. `X-Forwarded-For` is read right-to-left: trusted hops are skipped and the
+   first untrusted hop becomes the quota key. A missing header, malformed hop,
+   all-trusted chain, or unknown TCP peer is fail-closed.
+3. Only loopback ranges are accepted (`127.0.0.0/8`, `::1/128`); `0.0.0.0/0`
+   and `::/0` are rejected because they would let any client spoof its IP.
+
+Operator responsibility: the proxy must **overwrite** (not append to)
+`X-Forwarded-For` for untrusted clients and must not be reachable from clients
+that can set the header themselves. With the flag off, the TCP peer is used
+exactly as before (the original S4-core-P06 behaviour).
+
+For direct providers, `captcha_provider = "hcaptcha" | "turnstile"` posts
+`{secret,response}` to the canonical `https://hcaptcha.com/siteverify` or
+`https://challenges.cloudflare.com/turnstile/v0/siteverify` endpoint using a
+pinned rustls + webpki-roots trust store (5 s timeout, 64 KiB response cap).
+The loopback URL is then ignored; `captcha_verification_url` remains the dev
+path where TLS termination belongs to the operator's proxy.
 
 Rate-limit state lives in a dedicated RocksDB opened through
 `strangecoin_storage::RocksDbEngine` (`Cf::Meta`, keys
@@ -89,10 +119,13 @@ counters); quotas survive restart.
 
 ## 6. Fixed deviations (FBP)
 
-1. **Loopback HTTP client in-tree** — no `reqwest` or TLS dependency was added;
-   the captcha verifier calls a loopback endpoint expected to be fronted by the
-   operator's TLS-terminating reverse proxy. Direct hCaptcha/Cloudflare calls
-   are therefore not performed by this crate and not locally verified.
+1. **Two HTTP paths, no general HTTP client** — BF-S4-P02 adds a pinned
+   rustls `=0.23.48` / tokio-rustls `=0.26.6` / webpki-roots `=0.26.10` path
+   (ring crypto provider, no second C TLS backend, no `reqwest`). Direct
+   hCaptcha/Turnstile calls are performed by this crate; `loopback` remains the
+   documented dev mode. The real external HTTPS round-trip is not locally
+   verified (no provider credentials/network e2e from the dev host); mock
+   200/400 responses are covered through the injected transport seam.
 2. **Rate-limit store = existing RocksDB backend** — the prompt allows RocksDB
    or sqlite; a separate RocksDB with a `faucet/` key prefix in `Cf::Meta`
    avoids a new C dependency and a schema/CF change (no ADR-0024 bump).
@@ -126,6 +159,10 @@ counters); quotas survive restart.
 - `tests/faucet.rs`: 2 real-devnet + real-binary e2e tests — first `/fund` 200
   with mempool admission, second 429 `rate_limited`, `/status` 200 with chain 3;
   `fund-agent --count 3` → 3 JSONL records with agent keystores.
+- BF-S4-P02 additions: trusted-proxy CIDR/header unit tests (`client_ip.rs`),
+  `X-Forwarded-For` two-client quota e2e (`tests/faucet.rs`), direct-provider
+  target mapping + injected 200/400 mock tests (`captcha.rs`), status 400 for
+  spoofed headers (`api.rs`), config fail-closed tests.
 - Verified locally with `cargo check --features faucet`,
   `cargo test --features faucet --test faucet`,
   `cargo test --features faucet --lib faucet`, clippy and rustfmt.
@@ -133,3 +170,9 @@ counters); quotas survive restart.
   triggered another cold `librocksdb-sys` C++ rebuild on this host (build lock
   + ~30 min cycle, AGENTS.md disk/timing budget); it was stopped in favour of
   the targeted final-code suites above. CI runs are not locally verified.
+- BF-S4-P02: the full workspace rerun was not started — the disk preflight
+  reported <40 GB free (abort floor; light prune freed ~0 GB because
+  `incremental = false`). Authoritative local evidence is the chunked set:
+  `cargo check --features faucet`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo fmt -p strangecoin -- --check`, 41 lib tests and 3 real-binary e2e
+  tests — all green. CI remains authoritative for the full workspace.

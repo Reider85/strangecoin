@@ -13,6 +13,13 @@ strangecoin-core = { path = "crates/strangecoin-core" }
 # S4-core-P06: testnet faucet ops service. axum is already resolved in the
 # workspace via strangecoin-api; exact pin per Stage 4 pin policy.
 axum = { version = "=0.8.9", features = ["json"], optional = true }
+# BF-S4-P02: direct hCaptcha/Turnstile verification from the faucet service.
+# ring is already in the workspace graph (snow/hickory); rustls uses it instead
+# of aws-lc-rs so no second C crypto backend is pulled in. Exact pins per the
+# Stage 4 pin policy; webpki-roots 0.26.x still targets rustls-pki-types 1.x.
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+tokio-rustls = { version = "=0.26.6", default-features = false, optional = true }
+webpki-roots = { version = "=0.26.10", optional = true }
 strangecoin-vm-wasm = { path = "crates/strangecoin-vm-wasm", optional = true }
 # Stage 2 network crate (S2-P05); populated by S2-P06..S2-P20.
 strangecoin-net = { path = "crates/strangecoin-net", version = "0.2.0", optional = true }
@@ -133,7 +140,7 @@ indexer = ["dep:strangecoin-indexer", "rpc"]
 ledger = ["strangecoin-wallet/ledger"]
 # S4-core-P06: testnet faucet ops service (library + `faucet` binary). The
 # feature only gates compilation; no listener is started by the node itself.
-faucet = ["dep:axum"]
+faucet = ["dep:axum", "dep:rustls", "dep:tokio-rustls", "dep:webpki-roots"]
 metrics = ["dep:prometheus", "dep:axum", "net"]
 metrics-otel = ["metrics", "dep:opentelemetry", "dep:opentelemetry_sdk", "dep:tracing-opentelemetry"]
 

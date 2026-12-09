@@ -1,13 +1,21 @@
-//! Minimal loopback-only HTTP client shared by the faucet's RPC ledger and
-//! the captcha verifier. Kept in-tree: adding a general HTTP/TLS client would
-//! change the workspace dependency graph without a SCIP (Stage 4 pin policy).
+//! Minimal HTTP client shared by the faucet's RPC ledger and captcha
+//! verifier. BF-S4-P02 adds a pinned rustls path for direct hCaptcha/Turnstile
+//! verification; the loopback path stays in-tree for the dev-mode verifier and
+//! the node RPC peer. Both paths share `parse_response` and are bounded by a
+//! timeout and a response-size cap.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 
 use super::error::FaucetError;
+
+pub const VERIFIER_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 
 pub fn parse_loopback_http_url(url: &str) -> Result<(SocketAddr, String), FaucetError> {
     let rest = url
@@ -34,11 +42,26 @@ pub async fn post_json(
     path: &str,
     body: &str,
 ) -> Result<(u16, String), FaucetError> {
+    let raw = timeout(
+        VERIFIER_TIMEOUT,
+        post_json_bounded(addr, path, body, addr.to_string()),
+    )
+    .await
+    .map_err(|_| FaucetError::Rpc(format!("captcha verifier {addr} timed out")))??;
+    parse_response(&raw)
+}
+
+async fn post_json_bounded(
+    addr: SocketAddr,
+    path: &str,
+    body: &str,
+    host: String,
+) -> Result<Vec<u8>, FaucetError> {
     let mut stream = TcpStream::connect(addr)
         .await
         .map_err(|err| FaucetError::Rpc(format!("connect {addr}: {err}")))?;
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream
@@ -46,11 +69,59 @@ pub async fn post_json(
         .await
         .map_err(|err| FaucetError::Rpc(format!("write {addr}: {err}")))?;
     let mut raw = Vec::new();
-    stream
+    (&mut stream)
+        .take(MAX_RESPONSE_BYTES)
         .read_to_end(&mut raw)
         .await
         .map_err(|err| FaucetError::Rpc(format!("read {addr}: {err}")))?;
+    Ok(raw)
+}
+
+/// BF-S4-P02: direct HTTPS `siteverify` call. Roots are the pinned Mozilla set
+/// from `webpki-roots`; no OS trust store and no runtime configuration are
+/// involved, so the request is a pure function of (host, path, body, roots).
+pub async fn post_json_tls(
+    host: &str,
+    path: &str,
+    body: &str,
+) -> Result<(u16, String), FaucetError> {
+    let raw = timeout(VERIFIER_TIMEOUT, post_tls_bounded(host, path, body))
+        .await
+        .map_err(|_| FaucetError::Rpc(format!("captcha verifier {host} timed out")))??;
     parse_response(&raw)
+}
+
+async fn post_tls_bounded(host: &str, path: &str, body: &str) -> Result<Vec<u8>, FaucetError> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let server_name = rustls::pki_types::ServerName::try_from(host.to_owned())
+        .map_err(|_| FaucetError::Config(format!("invalid captcha verifier host: {host}")))?;
+    let stream = TcpStream::connect((host, 443))
+        .await
+        .map_err(|err| FaucetError::Rpc(format!("connect {host}:443: {err}")))?;
+    let mut stream = connector
+        .connect(server_name, stream)
+        .await
+        .map_err(|err| FaucetError::Rpc(format!("tls {host}: {err}")))?;
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .map_err(|err| FaucetError::Rpc(format!("write {host}: {err}")))?;
+    let mut raw = Vec::new();
+    (&mut stream)
+        .take(MAX_RESPONSE_BYTES)
+        .read_to_end(&mut raw)
+        .await
+        .map_err(|err| FaucetError::Rpc(format!("read {host}: {err}")))?;
+    Ok(raw)
 }
 
 fn parse_response(raw: &[u8]) -> Result<(u16, String), FaucetError> {

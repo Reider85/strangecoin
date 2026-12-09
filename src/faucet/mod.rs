@@ -7,6 +7,7 @@
 pub mod agent;
 pub mod api;
 pub mod captcha;
+pub mod client_ip;
 pub mod config;
 pub mod error;
 pub mod hot_wallet;

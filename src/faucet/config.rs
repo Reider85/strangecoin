@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::client_ip;
 use super::error::FaucetError;
 use super::http::parse_loopback_http_url;
 
@@ -16,6 +17,18 @@ pub const DEFAULT_CHAIN_ID: u32 = 3;
 pub const DEFAULT_AMOUNT: u64 = 1000;
 pub const DEFAULT_MIN_BALANCE: u64 = 10_000;
 pub const DEFAULT_DERIVATION_PATH: &str = "m/44'/1234'/0'/0/0";
+
+/// BF-S4-P02: the captcha backend. `Loopback` keeps the dev-mode verifier
+/// behind the operator's TLS reverse proxy; the direct providers verify
+/// against their canonical HTTPS `siteverify` endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptchaProvider {
+    #[default]
+    Loopback,
+    Hcaptcha,
+    Turnstile,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -31,6 +44,7 @@ pub struct FaucetConfig {
     pub requests_per_ip_per_day: u64,
     pub requests_per_address_per_day: u64,
     pub captcha_required: bool,
+    pub captcha_provider: CaptchaProvider,
     pub captcha_verification_url: String,
     pub captcha_secret_env: String,
     pub password_env: String,
@@ -38,6 +52,9 @@ pub struct FaucetConfig {
     pub agent_mnemonic_env: String,
     pub agent_keystore_dir: PathBuf,
     pub allowed_origins: Vec<String>,
+    /// BF-S4-P02: trust `X-Forwarded-For` from the configured loopback proxies.
+    pub trusted_proxy_headers: bool,
+    pub trusted_proxy_cidrs: Vec<String>,
 }
 
 impl Default for FaucetConfig {
@@ -54,6 +71,7 @@ impl Default for FaucetConfig {
             requests_per_ip_per_day: 1,
             requests_per_address_per_day: 1,
             captcha_required: false,
+            captcha_provider: CaptchaProvider::Loopback,
             captcha_verification_url: "http://127.0.0.1:1/verify".into(),
             captcha_secret_env: "STRANGECOIN_FAUCET_CAPTCHA_SECRET".into(),
             password_env: "STRANGECOIN_FAUCET_PASSWORD".into(),
@@ -61,6 +79,8 @@ impl Default for FaucetConfig {
             agent_mnemonic_env: "STRANGECOIN_FAUCET_AGENT_MNEMONIC".into(),
             agent_keystore_dir: PathBuf::from("./data/faucet/agents"),
             allowed_origins: Vec::new(),
+            trusted_proxy_headers: false,
+            trusted_proxy_cidrs: Vec::new(),
         }
     }
 }
@@ -119,9 +139,13 @@ impl FaucetConfig {
         if self.password_env.is_empty() {
             return Err(FaucetError::Config("password_env is required".into()));
         }
+        client_ip::validate(self)?;
         if self.captcha_required {
-            parse_loopback_http_url(&self.captcha_verification_url)
-                .map_err(|err| FaucetError::Config(format!("invalid captcha endpoint: {err}")))?;
+            if self.captcha_provider == CaptchaProvider::Loopback {
+                parse_loopback_http_url(&self.captcha_verification_url).map_err(|err| {
+                    FaucetError::Config(format!("invalid captcha endpoint: {err}"))
+                })?;
+            }
             if self.captcha_secret_env.is_empty() {
                 return Err(FaucetError::Config(
                     "captcha_secret_env is required when captcha is enabled".into(),
@@ -206,20 +230,45 @@ mod tests {
     }
 
     #[test]
-    fn captcha_requires_loopback_endpoint_and_secret_env() {
+    fn captcha_provider_selects_the_endpoint_and_requires_a_secret() {
         let mut config = FaucetConfig {
             keystore_path: PathBuf::from("k.json"),
             chain_id: 2,
             captcha_required: true,
-            captcha_verification_url: "https://hcaptcha.com/siteverify".into(),
+            captcha_provider: CaptchaProvider::Hcaptcha,
+            captcha_secret_env: String::new(),
             ..Default::default()
         };
-        assert!(config.validate().is_err());
-        config.captcha_verification_url = "http://127.0.0.1:8080/verify".into();
-        config.captcha_secret_env.clear();
-        assert!(config.validate().is_err());
+        // BF-S4-P02: the direct provider URL is a constant, so the legacy
+        // loopback URL default is ignored rather than rejected.
+        assert!(config.validate().is_err(), "secret env is still required");
         config.captcha_secret_env = "SECRET_ENV".into();
         assert!(config.validate().is_ok());
+        config.captcha_provider = CaptchaProvider::Turnstile;
+        assert!(config.validate().is_ok());
+        config.captcha_provider = CaptchaProvider::Loopback;
+        config.captcha_verification_url = "https://hcaptcha.com/siteverify".into();
+        assert!(config.validate().is_err(), "loopback mode stays strict");
+        config.captcha_verification_url = "http://127.0.0.1:8080/verify".into();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn trusted_proxy_config_is_fail_closed() {
+        let mut config = FaucetConfig {
+            keystore_path: PathBuf::from("k.json"),
+            ..Default::default()
+        };
+        assert!(config.validate().is_ok());
+        config.trusted_proxy_cidrs = vec!["127.0.0.1/32".into()];
+        assert!(
+            config.validate().is_err(),
+            "CIDRs without the flag are inert"
+        );
+        config.trusted_proxy_headers = true;
+        assert!(config.validate().is_ok());
+        config.trusted_proxy_cidrs = vec!["0.0.0.0/0".into()];
+        assert!(config.validate().is_err());
     }
 
     #[test]

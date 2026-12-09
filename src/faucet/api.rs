@@ -20,6 +20,7 @@ use strangecoin_core::address::decode_address;
 use strangecoin_storage::StorageEngine;
 
 use super::captcha::Captcha;
+use super::client_ip::resolve as resolve_client_ip;
 use super::config::FaucetConfig;
 use super::error::FaucetError;
 use super::hot_wallet::HotWallet;
@@ -33,18 +34,28 @@ pub struct FundRequest {
     pub captcha_token: Option<String>,
 }
 
-pub struct ClientIp(pub Option<SocketAddr>);
+/// Raw inputs for client-IP resolution. The trust decision is made in the
+/// handler where the faucet config is available (`client_ip::resolve`).
+pub struct ClientIp {
+    pub peer: Option<SocketAddr>,
+    pub forwarded: Option<String>,
+}
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        Ok(Self(
-            parts
+        Ok(Self {
+            peer: parts
                 .extensions
                 .get::<ConnectInfo<SocketAddr>>()
                 .map(|info| info.0),
-        ))
+            forwarded: parts
+                .headers
+                .get("x-forwarded-for")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned),
+        })
     }
 }
 
@@ -166,13 +177,13 @@ fn respond(result: Result<Value, FaucetError>, config: &FaucetConfig) -> impl In
 
 async fn fund_handler<E: StorageEngine + 'static>(
     State(state): State<Arc<FaucetState<E>>>,
-    ClientIp(connect): ClientIp,
+    ClientIp { peer, forwarded }: ClientIp,
     Json(request): Json<FundRequest>,
 ) -> impl IntoResponse {
-    let ip = connect
-        .map(|addr| addr.ip().to_string())
-        .unwrap_or_else(|| "127.0.0.1".into());
-    let result = state.fund(&ip, &request).await;
+    let result = match resolve_client_ip(forwarded.as_deref(), peer, &state.config) {
+        Ok(ip) => state.fund(&ip, &request).await,
+        Err(error) => Err(error),
+    };
     respond(result, &state.config)
 }
 
@@ -223,12 +234,23 @@ mod tests {
     use strangecoin_storage::RocksDbEngine;
     use tower::ServiceExt;
 
-    fn state(dir: &TestDir, node_chain: u32, balance: u64) -> Arc<FaucetState<RocksDbEngine>> {
+    fn state_with(
+        dir: &TestDir,
+        node_chain: u32,
+        balance: u64,
+        trusted: bool,
+    ) -> Arc<FaucetState<RocksDbEngine>> {
         let config = FaucetConfig {
             state_path: dir.path().join("state"),
             keystore_path: dir.path().join("hot.json"),
             amount_per_request: 1,
             min_balance: 5000,
+            trusted_proxy_headers: trusted,
+            trusted_proxy_cidrs: if trusted {
+                vec!["127.0.0.1/32".into()]
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         };
         let (wallet, _) = HotWallet::init(&config, "pass", DEVNET_ONLY_MNEMONIC).unwrap();
@@ -248,11 +270,19 @@ mod tests {
         ))
     }
 
-    fn request() -> FundRequest {
+    fn state(dir: &TestDir, node_chain: u32, balance: u64) -> Arc<FaucetState<RocksDbEngine>> {
+        state_with(dir, node_chain, balance, false)
+    }
+
+    fn request_for(index: u32) -> FundRequest {
         FundRequest {
-            address: crate::devnet_core::dev_account_address(1).unwrap(),
+            address: crate::devnet_core::dev_account_address(index).unwrap(),
             captcha_token: None,
         }
+    }
+
+    fn request() -> FundRequest {
+        request_for(1)
     }
 
     #[tokio::test]
@@ -298,6 +328,53 @@ mod tests {
         assert_eq!(responses[1].0, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(responses[1].1["error"], "rate_limited");
         assert_eq!(responses[1].1["retry_after_sec"], 86_400);
+    }
+
+    #[tokio::test]
+    async fn forwarded_clients_get_separate_daily_buckets() {
+        let dir = TestDir::new("faucet_api_xff");
+        let state = state_with(&dir, 3, 100_000, true);
+        let app = router(state);
+        for (index, client) in [1u32, 2].into_iter().zip(["203.0.113.1", "203.0.113.2"]) {
+            let body = serde_json::to_string(&request_for(index)).unwrap();
+            let request = Request::builder()
+                .method("POST")
+                .uri("/fund")
+                .extension(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()))
+                .header("content-type", "application/json")
+                .header("x-forwarded-for", client)
+                .body(Body::from(body))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "client {client} was limited"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn spoofed_forwarded_header_from_untrusted_peer_is_rejected() {
+        let dir = TestDir::new("faucet_api_xff_spoof");
+        let state = state_with(&dir, 3, 100_000, true);
+        let app = router(state);
+        let body = serde_json::to_string(&request()).unwrap();
+        let request = Request::builder()
+            .method("POST")
+            .uri("/fund")
+            .extension(ConnectInfo(
+                "203.0.113.7:1234".parse::<SocketAddr>().unwrap(),
+            ))
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", "198.51.100.1")
+            .body(Body::from(body))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"], "bad_proxy_headers");
     }
 
     #[tokio::test]

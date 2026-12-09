@@ -35,10 +35,24 @@ fn wait_tcp(port: u16, label: &str) {
 }
 
 fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, Value) {
+    http_with_headers(port, method, path, body, &[])
+}
+
+fn http_with_headers(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    headers: &[(&str, &str)],
+) -> (u16, Value) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("listener");
     let body = body.unwrap_or("");
+    let extra = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect::<String>();
     let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}",
         body.len()
     );
     stream.write_all(request.as_bytes()).unwrap();
@@ -80,6 +94,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Self {
+        Self::new_with(tag, false)
+    }
+
+    fn new_with(tag: &str, trusted_proxy: bool) -> Self {
         let dir = strangecoin::test_support::TestDir::new(tag);
         let chain_dir = dir.path().join("chain");
         let state_dir = dir.path().join("state");
@@ -110,6 +128,12 @@ impl Fixture {
             amount_per_request: 1,
             min_balance: 1,
             chain_id: 3,
+            trusted_proxy_headers: trusted_proxy,
+            trusted_proxy_cidrs: if trusted_proxy {
+                vec!["127.0.0.1/32".into()]
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         };
         let (_, keystore) = HotWallet::init(&config, "testpass", DEVNET_ONLY_MNEMONIC).unwrap();
@@ -178,6 +202,54 @@ fn faucet_funds_devnet_and_enforces_daily_limit() {
         rpc_response["result"].is_object(),
         "funded tx missing from node mempool: {rpc_response}"
     );
+}
+
+#[test]
+fn faucet_enforces_daily_limit_per_forwarded_client_ip() {
+    let fixture = Fixture::new_with("faucet_e2e_xff", true);
+    let first = json!({
+        "address": strangecoin::devnet_core::dev_account_address(1).unwrap(),
+        "captcha_token": "",
+    })
+    .to_string();
+    let second = json!({
+        "address": strangecoin::devnet_core::dev_account_address(2).unwrap(),
+        "captcha_token": "",
+    })
+    .to_string();
+
+    let (status, body) = http_with_headers(
+        fixture.faucet_port,
+        "POST",
+        "/fund",
+        Some(&first),
+        &[("X-Forwarded-For", "203.0.113.1")],
+    );
+    assert_eq!(status, 200, "first client: {body}");
+    let (status, body) = http_with_headers(
+        fixture.faucet_port,
+        "POST",
+        "/fund",
+        Some(&first),
+        &[("X-Forwarded-For", "203.0.113.1")],
+    );
+    assert_eq!(
+        status, 429,
+        "first client is limited after one request: {body}"
+    );
+    assert_eq!(body["error"], "rate_limited");
+    let (status, body) = http_with_headers(
+        fixture.faucet_port,
+        "POST",
+        "/fund",
+        Some(&second),
+        &[("X-Forwarded-For", "203.0.113.2")],
+    );
+    // A distinct bucket must not be `rate_limited`. The submit can still be
+    // rejected by the devnet's RBF guard (both funds share the hot-wallet
+    // nonce); only the quota verdict is under test here.
+    assert_ne!(status, 429, "second client has its own bucket: {body}");
+    assert_ne!(body["error"], "rate_limited", "second client: {body}");
 }
 
 #[test]
