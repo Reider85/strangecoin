@@ -1,12 +1,12 @@
 # Changelog
 
-## 4.0.0 — dev-experience + AI agents + MCP + ACP + professional UI
+## 4.0.0 — Dev-experience + AI agents (JSON-RPC, SDK, devnet, indexer, explorer, faucet, MCP hardening, ACP settlement, web UI)
 
-**Status**: Unreleased / Stage 4 extension closeout — no `v4.0.0-stage4` tag is
-claimed; residual and verification tracks remain open (FBP10: only facts
-confirmed by commits).
-**Date**: 2026-12-08
-**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`..`S4-res-P04`
+**Status**: Released — annotated tag `v4.0.0-stage4` (S4-VER-P02). Release asset
+verification remains an explicit FBP (CI-only, no `gh`/signing identity on the
+development host; see `docs/stage4/STAGE4_SUMMARY.md` §6).
+**Date**: 2026-12-09
+**Prompts**: `AI-P01`..`AI-P09`, `UI-P01`..`UI-P05`, `S4-core-P01`..`S4-core-P08`, `S4-ui-P01`..`S4-ui-P04`, `S4-res-P01`..`S4-res-P04`, `S4-VER-P01`..`S4-VER-P02`
 (`analytics/prompt-stage3.md` §8..§10, `analytics/prompt-stage4.md`, `analytics/BACKLOG.md`).
 
 ### Что сделано
@@ -127,14 +127,16 @@ confirmed by commits).
    the `faucet-web` job, docs gates and the two Rust e2e gates
    (`tests/faucet_explorer_e2e.rs`, `tests/docs_quickstart_smoke.rs`).
        FBPs in `docs/spec/faucet_web.md` §8 / `docs/spec/docs_site.md` §8.
-- **Design system 2.0 — single source for egui + web** (S4-ui-P04): `assets/design/tokens.toml` v2 now carries semantic roles; `tools/web-kit/gen_tokens.py` generates both `tools/web-kit/tokens.css` and `crates/strangecoin-ui/src/tokens_generated.rs`, so hand-coded palette duplication in `tokens.rs`/`theme.rs` is gone. `assets/design/i18n/{en,ru,zh}/*.ftl` + `key_map.toml` generate the existing Fluent catalogs and all three web JSON catalogs byte-identically. One AA test (`tests/token_contrast.rs`) checks the same pairs from the TOML for both renderers; `tests/token_codegen.rs` snapshots generated output; `check_token_duplicates.py` and CI job `design-system` enforce no duplicate literals and 100 % en/ru/zh parity. Web focus/keyboard DOM checks added to all three SPAs, manual checklist in `docs/spec/ui_professional.md` §7.4.2 (v2.0). ADR-0031 Amendment G / ADR-0036 Amendment B. No `v4.0.0-stage4` tag (FBP10).
+- **Design system 2.0 — single source for egui + web** (S4-ui-P04): `assets/design/tokens.toml` v2 now carries semantic roles; `tools/web-kit/gen_tokens.py` generates both `tools/web-kit/tokens.css` and `crates/strangecoin-ui/src/tokens_generated.rs`, so hand-coded palette duplication in `tokens.rs`/`theme.rs` is gone. `assets/design/i18n/{en,ru,zh}/*.ftl` + `key_map.toml` generate the existing Fluent catalogs and all three web JSON catalogs byte-identically. One AA test (`tests/token_contrast.rs`) checks the same pairs from the TOML for both renderers; `tests/token_codegen.rs` snapshots generated output; `check_token_duplicates.py` and CI job `design-system` enforce no duplicate literals and 100 % en/ru/zh parity.    Web focus/keyboard DOM checks added to all three SPAs, manual checklist in `docs/spec/ui_professional.md` §7.4.2 (v2.0). ADR-0031 Amendment G / ADR-0036 Amendment B. At this prompt the tag was not yet set (FBP10); closed by S4-VER-P02.
 - **Agent JSON-RPC surface** (AI-P04): `crates/strangecoin-api/` with 12
   `agent_*` methods, session/challenge auth and permission matrix. Honesty
   note: several methods still return hard-coded data and are not yet wired
   into the node — the UI-P05 adapter therefore derives activity from local
   chain state and marks indexer-backed rows as stubs. `agent_getActivity` is
   no longer hardcoded: S4-core-P07 replaced its fixture with a typed
-  `ActivityIndex` data source (typed error when no indexer is wired).
+  `ActivityIndex` data source (typed error when no indexer is wired). AI-P06
+  completed the closeout by wiring the server into the node and deleting all
+  fixture branches (`docs/spec/agent_integration.md` v1.2).
 - **HD wallet** (S4-core-P02): `crates/strangecoin-wallet/` — BIP-39 mnemonics
   (12/24 words, English + vendored Trezor Russian wordlist), BIP-44
   `m/44'/1234'/...` derivation with xpub watch-only support, AES-GCM/PBKDF2
@@ -262,7 +264,20 @@ confirmed by commits).
   client built for v1 must be upgraded before it can verify Create/Call
    blocks. Pre-mainnet breaking change; after mainnet freeze any further
    witness-format change requires a SCIP + activation height.
-- **Wallet module path**: `strangecoin::wallet::Wallet` is gone; import
+ - **JSON-RPC surface**: the node now serves `eth_*`/`sc_*` on opt-in `[rpc]`
+   (`/rpc` HTTP, `/ws` subscriptions) and `agent_*` on opt-in
+   `[rpc] agent_enabled` (`:9002`); `agent_acpSend` is additionally available
+   on `:8545`. Legacy clients that assumed no listener, or an unauthenticated
+   write tool, must be updated: write tools require a session and node-side
+   signing is off by default (`eth_sendTransaction` → `SigningNotSupported`,
+   replayed raw tx → `-32042`). Historical calls/receipts are typed
+   `-32044`/tip-only rather than silently faked.
+ - **Config keys**: new opt-in tables `[rpc]`, `[mcp]`, `[explorer]`, `[indexer]`,
+   `[metrics]`, `[acp]`, `[ui]`, `[sync]` (`snapshot_*`, `witness_*`,
+   `witness_v2_enabled`), `[node] mode` plus `rate_limit_per_type.acp_*` /
+   `get_snapshot` / `snapshot_chunk` / `get_witness` / `witness`. The removed
+   `storage.engine` key is ignored with a stale-key warning (S3-P08/S4-res-P04).
+ - **Wallet module path**: `strangecoin::wallet::Wallet` is gone; import
    `strangecoin_wallet::Wallet`. Keystore file format and error strings are
    unchanged (`From<WalletError>` maps to `ConfigError` at the node boundary).
 - **LevelDB migration window closed**: the `legacy-migrate` feature,
@@ -272,30 +287,37 @@ confirmed by commits).
    the node still fails closed with that message and leaves the directory
    untouched. No storage format or consensus rule changes.
 
-### Not in this change
+### Verification and closing notes
 
-- **Stage 4 core**: all P01..P08 prompts and the AI-P05..AI-P09 extension are
-  implemented; web track `S4-ui-P01`..`S4-ui-P04` is closed (design-system
-   unification included); all four residual prompts `S4-res-P01..P04` are now
-   closed. Remaining Stage 4 work is the verification tracks
-   (`S4-VER-P01/P02`).
+- **Stage 4 closed**: all 23 prompts done (core P01..P08, AI-P01..P09,
+  UI-P01..P05, web `S4-ui-P01..P04`, residual `S4-res-P01..P04`) plus both
+  verification tracks. DoD 20/20 and honesty gates — `docs/stage4/STAGE4_SUMMARY.md`;
+  invariants 30/30 — `docs/stage4/INVARIANTS_ENFORCED.md` (S4-VER-P01 `431fb98`,
+  160 suites / 1453 passed / 0 failed). A fresh full test re-run in S4-VER-P02 was
+  interrupted by the Windows GNU link budget (no code change; `cargo check --workspace`
+  green) — documented FBP, §3.2 of the summary; CI remains authoritative.
 - **MCP write tools require a session token on stdio too** (AI-P07) — clients
   that called `submit_tx` without an AI-P06 session now get a typed `-32002`;
   `call_contract` stays read-only and anonymous.
-- **Production ACP settlement**: `NoopEscrowVault` remains until AI-P08; the
-  3-agent e2e uses a chain-backed test adapter (ADR-0028 Amendment B).
-- **TypeScript SDK locally unverified**: no Node.js/npm on the development
-  host; `npm test` is wired in CI (FBP11 precedent).
+- **Production ACP settlement** is live (`RealEscrowVault`, AI-P08);
+  `NoopEscrowVault` is test/fuzz-only (ADR-0030 Amendment A).
+- **TypeScript SDK / web**: vitest and axe ran locally with portable Node
+  22.23.5 (21/27/16 tests, 0 critical); `npm ci`, `npm audit` and Pages deploy
+  remain CI-authoritative (FBP11 precedent).
 - **Stage 5+**: paymaster full impl (`sponsor_tx` remains a stub), fee market,
-  Account Abstraction; indexer-backed ACP activity and connected-MCP/agent
-  session registries remain explicitly unavailable in the UI.
+  Account Abstraction; mobile UI; Go/Java/C++ SDK; ACP-over-gossip relay;
+  connected-MCP/agent session registries remain explicitly unavailable.
 - **Ops smoke not locally verified**: `docker compose up` (no Docker daemon on
   the dev host), `systemd-analyze verify` (no systemd) and the release
   `dry_run` dispatch / cosign verification (no `gh` CLI or signing identity)
   are CI-only; compose syntax and the systemd unit are checked in CI job
   `ops-artifacts` (FBP10 — see `docs/ops/release.md`).
-- **No release tag**: `v4.0.0-stage4` is gated on all Stage 4 core + extension
-  DoD criteria, not on this closeout alone.
+- **Release assets unverified (explicit FBP)**: 6 platform binaries,
+  `SHA256SUMS.txt`, cosign signatures and SLSA provenance require a hosted
+  `release.yml` run; no dispatch or run-id exists from the development host
+  (`docs/stage4/STAGE4_SUMMARY.md` §6). Tag immutability and sign-retry
+  hardening are in place (BF-S3-P05); `v4.0.0-stage4` is annotated and
+  immutable — hotfixes use `v4.0.x`, never a retag.
 
 ---
 

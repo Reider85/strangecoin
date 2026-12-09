@@ -240,7 +240,7 @@ The stage prompts live in [`analytics/`](.). Status below is verified against th
 | AI-P06 | Live wiring of `agent_*` JSON-RPC into the node (honesty closeout) | Done | `crates/strangecoin-api/src/`, `tests/agent_rpc.rs` |
 | UI-P01–P05 | ADR-0031 + design system + 5 egui screens + strangler closeout + a11y audit | Done | `crates/strangecoin-ui/`, `docs/spec/ui_professional.md` |
 
-**Open from `prompt-stage4.md`** (carried to the residual / verification tracks): `AI-P07` MCP hardening, `AI-P08` real EscrowVault settlement, `AI-P09` ACP/MCP SDK bindings, `S4-ui-P01`…`P04` web explorer SPA / Agent Console / faucet web UI / design system 2.0, `S4-res-P01`…`P04` snapshot sync P2P wire / witness relay / stateless VM verification / ops packaging, `S4-VER-P01`/`P02` invariant regression + DoD verification for the `v4.0.0-stage4` tag. See [`analytics/BACKLOG.md`](BACKLOG.md) and the Changelog "Not in this change" section.
+**Closed in `prompt-stage4.md`**: `AI-P07` MCP hardening, `AI-P08` real EscrowVault settlement, `AI-P09` ACP/MCP SDK bindings, `S4-ui-P01`…`P04` web explorer SPA / Agent Console / faucet web UI / design system 2.0, `S4-res-P01`…`P04` snapshot sync P2P wire / witness relay / stateless VM verification / ops packaging, `S4-VER-P01`/`P02` invariant regression + DoD verification for the `v4.0.0-stage4` tag. Evidence: [`docs/stage4/STAGE4_SUMMARY.md`](../docs/stage4/STAGE4_SUMMARY.md), [`analytics/BACKLOG.md`](BACKLOG.md) §4 and the Changelog 4.0.0 section.
 
 ## Roadmap
 
@@ -254,12 +254,12 @@ The stage prompts live in [`analytics/`](.). Status below is verified against th
 - [x] Indices (txid / height / contract), stateless validation witnesses
 - [x] State pruning + archival mode, snapshot sync with commitments
 
-### Stage 4 — Dev-experience + AI agents: CORE DONE (closeout, tag pending DoD)
+### Stage 4 — Dev-experience + AI agents: DONE (`v4.0.0-stage4`)
 - [x] JSON-RPC (`eth_*`, `sc_*`, `agent_*`), MCP server, ACP transport
 - [x] HD wallet, Rust/TS/Python SDK, `cargo strangecoin`, one-command devnet
 - [x] Explorer backend, testnet faucet, indexer + GraphQL, Prometheus metrics
 - [x] Professional UI: 5 screens, design system, WCAG AA, i18n en/ru/zh
-- [ ] Residual + verification tracks: `S4-res-P01…P04`, `S4-VER-P01/P02`, `AI-P07…P09`, web UI (`S4-ui-P01…P04`)
+- [x] Residual + verification tracks: `S4-res-P01…P04`, `S4-VER-P01/P02`, `AI-P07…P09`, web UI (`S4-ui-P01…P04`) — DoD 20/20, tag `v4.0.0-stage4`
 
 ### Stage 5 — Advanced features
 - [ ] Paymaster full implementation (real `agent_sponsorTx`), EIP-1559-style fee market

@@ -1,6 +1,6 @@
 [package]
 name = "strangecoin-storage"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Strangecoin storage crate: StorageEngine trait, versioned key schema, RocksDB backend (Stage 3)"

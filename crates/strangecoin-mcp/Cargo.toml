@@ -1,6 +1,6 @@
 [package]
 name = "strangecoin-mcp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Strangecoin MCP (Model Context Protocol) server: 7 tools, 4 resources, stdio + HTTP+SSE transports (ADR-0029)"
@@ -8,12 +8,12 @@ description = "Strangecoin MCP (Model Context Protocol) server: 7 tools, 4 resou
 [dependencies]
 # Pure-core types (Block/Transaction/Receipt/ExecutionContext) — the MCP
 # handler is a thin shell over them (gate 3 of prompt-stage3.md §8.3).
-strangecoin-core = { path = "../strangecoin-core", version = "3.0.0" }
+strangecoin-core = { path = "../strangecoin-core", version = "4.0.0" }
 # Noise-XX reuse for HTTP+SSE auth + Ed25519 response signing keys
 # (ADR-0029: `strangecoin_net::noise`, ADR-0020 transport). The Stage 2
 # `snow = "=0.10.0"` pin is inherited transitively through this crate —
 # strangecoin-mcp never names `snow` directly (AI-P02 deviation note).
-strangecoin-net = { path = "../strangecoin-net", version = "0.1.0" }
+strangecoin-net = { path = "../strangecoin-net", version = "0.2.0" }
 tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros", "io-util"] }
 serde = { version = "1.0", features = ["derive"] }
 # Pinned exact per AI-P02 KГ ("serde_json pinned, storage precedent");

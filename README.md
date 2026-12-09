@@ -20,7 +20,7 @@
 
 ## Why you should care
 
-- **11 crates, ~95k lines of Rust, 1,355+ tests** — PoW consensus, WASM VM, Noise-encrypted P2P with Erlay, RocksDB storage with stateless witnesses and snapshot sync
+- **11 crates, ~95k lines of Rust, 1,453 passing tests (160 suites)** — PoW consensus, WASM VM, Noise-encrypted P2P with Erlay, RocksDB storage with stateless witnesses and snapshot sync
 - **MCP server built in** — your LLM reads chain state and submits transactions as tools (`get_block`, `get_balance`, `submit_tx`, `call_contract`, …), no custom plugin
 - **ACP wire protocol** — agents negotiate tasks, escrow payments and settle peer-to-peer (`ACP_NEGOTIATE` → `ACP_TASK` → `ACP_SETTLE`)
 - **Full developer stack** — `eth_*` / `sc_*` / `agent_*` JSON-RPC, Rust + TypeScript + Python SDK, one-command devnet, block explorer backend, testnet faucet, indexer with GraphQL, Prometheus metrics
