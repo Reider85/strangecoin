@@ -8,7 +8,9 @@ use crate::model::{ActivityRecord, BlockRecord, EventRecord, LifecycleRecord, Tx
 use crate::schema::*;
 use std::path::Path;
 use std::sync::Arc;
-use strangecoin_api::{ActivityIndex, ActivityQuery};
+use strangecoin_api::{
+    ActivityIndex, ActivityQuery, EventLogIndex, EventPage, EventQuery, IndexedLog,
+};
 use strangecoin_storage::{Cf, RocksDbEngine, StorageEngine, StorageError, WriteBatchOp};
 use thiserror::Error;
 
@@ -252,6 +254,72 @@ impl ActivityIndex for IndexerActivityClient {
         let limit = if query.limit == 0 { 50 } else { query.limit };
         rows.truncate(limit);
         Ok(rows)
+    }
+}
+
+/// Event-log data source used by explorer `/api/v1/events` (BF-S4-P01).
+///
+/// Reads the index rows written while each block was adopted; the coverage
+/// envelope is derived from the oldest row and the indexer cursor, so the
+/// explorer can state exactly how far back its history goes. No clock/RNG.
+#[derive(Clone)]
+pub struct IndexerEventClient {
+    pub store: Arc<IndexerStore>,
+}
+
+impl EventLogIndex for IndexerEventClient {
+    fn events(&self, query: &EventQuery) -> std::result::Result<EventPage, String> {
+        let mut rows: Vec<EventRecord> = self
+            .store
+            .events_all()
+            .map_err(|err| format!("indexer event read failed: {err}"))?;
+        let available_from = rows.first().map(|row| row.height);
+        let indexed_through = self.store.cursor().ok().map(|(height, _)| height);
+        let wanted_topic = query.topic.map(|topic| format!("0x{}", hex::encode(topic)));
+        rows.retain(|row| {
+            query.from_height.is_none_or(|h| row.height >= h)
+                && query.to_height.is_none_or(|h| row.height <= h)
+                && query
+                    .contract
+                    .as_ref()
+                    .is_none_or(|address| address == &row.address)
+                && wanted_topic.as_ref().is_none_or(|topic| {
+                    row.topics.iter().any(|t| t == topic) || format!("0x{}", row.topic0) == *topic
+                })
+        });
+        rows.sort_by(|a, b| {
+            a.height
+                .cmp(&b.height)
+                .then_with(|| a.tx_index.cmp(&b.tx_index))
+                .then_with(|| a.log_index.cmp(&b.log_index))
+        });
+        if query.limit > 0 {
+            rows.truncate(query.limit);
+        }
+        let logs = rows
+            .into_iter()
+            .map(|row| {
+                let topics = if row.topics.is_empty() {
+                    vec![format!("0x{}", row.topic0)]
+                } else {
+                    row.topics
+                };
+                IndexedLog {
+                    height: row.height,
+                    tx_index: row.tx_index,
+                    log_index: row.log_index,
+                    address: row.address,
+                    topics,
+                    data: format!("0x{}", row.data_hex),
+                    tx_hash: row.txid,
+                }
+            })
+            .collect();
+        Ok(EventPage {
+            logs,
+            available_from,
+            indexed_through,
+        })
     }
 }
 

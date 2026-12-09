@@ -387,3 +387,79 @@ async fn two_agent_acp_activity_and_batch_are_real_index_rows() {
         "one-signature batch must produce a real activity row: {rows:?}"
     );
 }
+
+/// BF-S4-P01: the explorer's read seam sees historical rows below tip with
+/// full topics/txid and an honest coverage envelope; older format versions
+/// fail closed so partially populated event rows are never served as complete.
+#[tokio::test(flavor = "multi_thread")]
+async fn event_log_index_serves_history_and_v2_format_is_rejected() {
+    use strangecoin_api::{EventLogIndex, EventQuery};
+    use strangecoin_indexer::model::EventRecord;
+    use strangecoin_indexer::schema::{cursor_key, encode_cursor, event_key, format_version_key};
+    use strangecoin_storage::{Cf, WriteBatchOp};
+
+    let dir = TestDir::new("indexer_event_index");
+    let store = Arc::new(IndexerStore::open(dir.path().join("index")).unwrap());
+    let row = |height: u64, log_index: u32| EventRecord {
+        height,
+        tx_index: 0,
+        log_index,
+        address: "sc1contract".into(),
+        topic0: "11".repeat(32),
+        data_hex: "2a".into(),
+        topics: vec![format!("0x{}", "11".repeat(32))],
+        txid: format!("0x{}", "22".repeat(32)),
+    };
+    store
+        .write_batch(vec![
+            WriteBatchOp::Put {
+                cf: Cf::Transactions,
+                key: event_key(1, 0, 0),
+                value: serde_json::to_vec(&row(1, 0)).unwrap(),
+            },
+            WriteBatchOp::Put {
+                cf: Cf::Transactions,
+                key: event_key(2, 0, 0),
+                value: serde_json::to_vec(&row(2, 0)).unwrap(),
+            },
+            WriteBatchOp::Put {
+                cf: Cf::Meta,
+                key: cursor_key(),
+                value: encode_cursor(3, "abc"),
+            },
+        ])
+        .unwrap();
+
+    let client = strangecoin_indexer::IndexerEventClient {
+        store: Arc::clone(&store),
+    };
+    let page = client
+        .events(&EventQuery {
+            from_height: Some(1),
+            to_height: Some(2),
+            limit: 0,
+            ..EventQuery::default()
+        })
+        .expect("indexed history must be readable");
+    assert_eq!(page.logs.len(), 2);
+    assert_eq!(page.logs[0].height, 1);
+    assert_eq!(page.logs[1].height, 2);
+    assert_eq!(page.available_from, Some(1));
+    assert_eq!(page.indexed_through, Some(3));
+    assert_eq!(page.logs[0].topics, vec![format!("0x{}", "11".repeat(32))]);
+    assert_eq!(page.logs[0].tx_hash, format!("0x{}", "22".repeat(32)));
+
+    let stale = dir.path().join("stale");
+    std::fs::create_dir_all(&stale).unwrap();
+    let stale_store = IndexerStore::open(&stale).unwrap();
+    stale_store
+        .write_batch(vec![WriteBatchOp::Put {
+            cf: Cf::Meta,
+            key: format_version_key(),
+            value: 2u32.to_be_bytes().to_vec(),
+        }])
+        .unwrap();
+    drop(stale_store);
+    let err = IndexerStore::open(&stale).err().unwrap();
+    assert!(err.to_string().contains("format version"), "{err}");
+}

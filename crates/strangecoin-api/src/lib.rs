@@ -41,6 +41,7 @@ pub mod backend;
 pub mod context;
 pub mod error;
 pub mod eth;
+pub mod event_index;
 #[cfg(feature = "explorer")]
 pub mod explorer;
 pub mod methods;
@@ -73,6 +74,7 @@ pub use context::{
     InMemoryChallengeSink, SignerMode,
 };
 pub use error::{AgentError, AgentResult, RpcError, RpcResult};
+pub use event_index::{EventLogIndex, EventPage, EventQuery, IndexedLog, UnavailableEventIndex};
 pub use rate_limit::{TokenBucketConfig, TokenBucketRateLimiter};
 pub use server::{
     AgentApiServer, JsonRpcServer, RequestMetrics, RpcServerConfig, RpcState, ServerConfig,

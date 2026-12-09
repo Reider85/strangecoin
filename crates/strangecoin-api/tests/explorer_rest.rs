@@ -11,6 +11,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
 use serde_json::Value;
 use strangecoin_api::backend::{ChainBackend, ChainEvent, ConfirmedTx, MockChainBackend};
+use strangecoin_api::event_index::{EventLogIndex, EventPage, EventQuery, IndexedLog};
 use strangecoin_api::explorer::{ExplorerConfig, ExplorerServer, ExplorerState};
 use strangecoin_core::state::witness::StateWitness;
 use strangecoin_core::types::{AccountState, Block, Transaction};
@@ -332,4 +333,121 @@ async fn write_methods_are_refused_and_cache_headers_are_honest() {
 
     let missing = call(&server, Method::GET, "/api/v1/contracts/sc1unknown").await;
     assert_eq!(missing.0, StatusCode::NOT_FOUND);
+}
+
+/// Injected event index: one historical row below tip with an honest coverage
+/// envelope. No clock/RNG, deterministic output (V-21).
+#[derive(Clone)]
+struct FixtureEventIndex;
+
+impl EventLogIndex for FixtureEventIndex {
+    fn events(&self, _query: &EventQuery) -> std::result::Result<EventPage, String> {
+        Ok(EventPage {
+            logs: vec![IndexedLog {
+                height: 7,
+                tx_index: 0,
+                log_index: 0,
+                address: "sc1contract".into(),
+                topics: vec![format!("0x{}", "11".repeat(32))],
+                data: "0x2a".into(),
+                tx_hash: format!("0x{}", "22".repeat(32)),
+            }],
+            available_from: Some(5),
+            indexed_through: Some(TIP),
+        })
+    }
+}
+
+#[tokio::test]
+async fn events_with_live_index_serve_history_below_tip() {
+    let server = ExplorerServer::new_with_events(
+        ExplorerConfig {
+            scan_blocks: 50,
+            ..ExplorerConfig::default()
+        },
+        Arc::new(fixture()),
+        Arc::new(FixtureEventIndex),
+    );
+    let response = call(
+        &server,
+        Method::GET,
+        "/api/v1/events?from_block=5&to_block=10",
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.3["source"], "index");
+    assert_eq!(response.3["historical_available"].as_bool(), Some(true));
+    assert_eq!(response.3["truncated"].as_bool(), Some(false));
+    assert_eq!(response.3["available_from"], 5);
+    assert_eq!(response.3["items"][0]["block_number"], 7);
+    assert_eq!(response.3["items"][0]["data"], "0x2a");
+}
+
+#[tokio::test]
+async fn events_without_index_mark_incomplete_ranges_honestly() {
+    let server = server();
+    let response = call(
+        &server,
+        Method::GET,
+        "/api/v1/events?from_block=1&to_block=1",
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.3["source"], "tip-only");
+    assert_eq!(response.3["historical_available"].as_bool(), Some(false));
+    assert_eq!(response.3["truncated"].as_bool(), Some(true));
+    assert_eq!(response.3["available_from"], TIP);
+}
+
+#[tokio::test]
+async fn call_proxy_uses_read_only_vm_and_refuses_writes() {
+    let server = server();
+    let ok = call(
+        &server,
+        Method::GET,
+        "/api/v1/contracts/sc1alice/call?data=0x00",
+    )
+    .await;
+    assert_eq!(ok.0, StatusCode::OK);
+    assert_eq!(ok.3["return_data"], "0x");
+    assert_eq!(ok.3["status"], "success");
+
+    let post = call(
+        &server,
+        Method::POST,
+        "/api/v1/contracts/sc1alice/call?data=0x00",
+    )
+    .await;
+    assert_eq!(post.0, StatusCode::METHOD_NOT_ALLOWED);
+
+    let oversized = format!("0x{}", "00".repeat(2_049));
+    let bad = call(
+        &server,
+        Method::GET,
+        &format!("/api/v1/contracts/sc1alice/call?data={oversized}"),
+    )
+    .await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+
+    let missing = call(&server, Method::GET, "/api/v1/contracts/sc1unknown/call").await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn search_does_not_hit_an_unknown_bech32_address() {
+    let server = server();
+    let response = call(&server, Method::GET, "/api/v1/search?q=sc1nonexistent").await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert!(
+        response.3["hit"].is_null(),
+        "bech32 prefix alone is not a search hit"
+    );
+}
+
+#[tokio::test]
+async fn contract_view_has_unified_verification_marker() {
+    let server = server();
+    let response = call(&server, Method::GET, "/api/v1/contracts/sc1alice").await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.3["verification"], "unavailable");
 }

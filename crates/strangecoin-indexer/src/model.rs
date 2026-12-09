@@ -59,6 +59,13 @@ pub struct EventRecord {
     pub address: String,
     pub topic0: String,
     pub data_hex: String,
+    /// Full topic array as `0x`-prefixed hex (BF-S4-P01). Older rows decode
+    /// with an empty array and are represented by `topic0` alone.
+    #[serde(default)]
+    pub topics: Vec<String>,
+    /// Transaction hash as `0x`-prefixed hex (BF-S4-P01).
+    #[serde(default)]
+    pub txid: String,
 }
 
 impl TxRecord {

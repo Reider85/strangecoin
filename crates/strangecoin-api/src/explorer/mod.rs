@@ -5,9 +5,11 @@
 //! write endpoints and no consensus decisions here — every response is a pure
 //! function of chain state (invariant #23).
 //!
-//! S4-core-P07 (indexer) is not closed yet, so address search and event
-//! filters are bounded/tip-only degradations of the full design; the gaps are
-//! marked explicitly in every response and in `docs/spec/explorer_api.md`.
+//! Address search is existence-checked via an O(1) account lookup but its
+//! history is still a bounded scan. Events prefer the live indexer through an
+//! injected [`EventLogIndex`] and degrade to tip receipts with an explicit
+//! `source: "tip-only"` flag. Gaps are marked in every response and in
+//! `docs/spec/explorer_api.md` (BF-S4-P01).
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +26,7 @@ use tower_http::cors::CorsLayer;
 use tracing::info;
 
 use crate::backend::ChainBackend;
+use crate::event_index::{EventLogIndex, UnavailableEventIndex};
 use crate::rate_limit::{TokenBucketConfig, TokenBucketRateLimiter};
 
 mod handlers;
@@ -37,8 +40,11 @@ pub const API_PREFIX: &str = "/api/v1";
 pub const DEFAULT_LIMIT: usize = 20;
 /// Hard cap on `limit`, independent of the per-node configuration.
 pub const HARD_MAX_LIMIT: usize = 100;
-/// Bounded height window for address scans without S4-core-P07.
+/// Bounded height window for address scans.
 pub const DEFAULT_SCAN_BLOCKS: u64 = 1_000;
+/// Maximum decoded calldata bytes accepted by the read-only `call` proxy.
+/// Bounded before hex decoding (fail-closed before allocation/VM work).
+pub const MAX_CALL_DATA_BYTES: usize = 2 * 1024;
 
 /// Route inventory — the single source of truth checked against
 /// `docs/spec/explorer_api.yaml` by `tests/explorer_openapi_sync.rs`.
@@ -48,6 +54,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("/api/v1/txs/{txid}", "GET"),
     ("/api/v1/addresses/{address}", "GET"),
     ("/api/v1/contracts/{address}", "GET"),
+    ("/api/v1/contracts/{address}/call", "GET"),
     ("/api/v1/events", "GET"),
     ("/api/v1/search", "GET"),
     ("/health", "GET"),
@@ -68,6 +75,10 @@ pub struct ExplorerConfig {
     pub allowed_origins: Vec<String>,
     /// Cache lifetime (seconds) for content-addressed responses.
     pub cache_max_age_secs: u64,
+    /// Budget for the read-only `call` proxy. `tokio::time::timeout` bounds the
+    /// async wrapper; gas bounds the VM frame (a synchronous wasm frame is not
+    /// preemptible — honest limitation, see spec §6).
+    pub call_timeout_ms: u64,
 }
 
 impl Default for ExplorerConfig {
@@ -79,6 +90,7 @@ impl Default for ExplorerConfig {
             scan_blocks: DEFAULT_SCAN_BLOCKS,
             allowed_origins: Vec::new(),
             cache_max_age_secs: 3_600,
+            call_timeout_ms: 5_000,
         }
     }
 }
@@ -97,6 +109,9 @@ impl ExplorerConfig {
         if self.scan_blocks == 0 {
             return Err("explorer.scan_blocks must be non-zero".into());
         }
+        if self.call_timeout_ms == 0 {
+            return Err("explorer.call_timeout_ms must be non-zero".into());
+        }
         Ok(())
     }
 }
@@ -110,6 +125,9 @@ pub struct ExplorerState {
     pub limiter: Arc<Mutex<TokenBucketRateLimiter>>,
     /// Transport limits.
     pub config: Arc<ExplorerConfig>,
+    /// Historical event-log source. Without a live indexer this fails closed
+    /// and the events handler degrades to tip receipts with `source: "tip-only"`.
+    pub events: Arc<dyn EventLogIndex>,
     /// Injected clock edge — wall clock in production, a fixed value in tests.
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
@@ -141,8 +159,16 @@ impl ExplorerState {
             backend,
             limiter: Arc::new(Mutex::new(TokenBucketRateLimiter::new(bucket_config))),
             config: Arc::new(config),
+            events: Arc::new(UnavailableEventIndex),
             now_ms: Arc::new(clock),
         }
+    }
+
+    /// Inject a live event-log index (BF-S4-P01). Source-compatible with the
+    /// existing constructors: without it, events fail closed to tip-only.
+    pub fn with_events(mut self, events: Arc<dyn EventLogIndex>) -> Self {
+        self.events = events;
+        self
     }
 
     /// Consume one token for `key`. A poisoned lock fails closed.
@@ -226,6 +252,23 @@ impl ExplorerServer {
         }
     }
 
+    /// Server with a live event-log index injected (BF-S4-P01).
+    pub fn new_with_events(
+        config: ExplorerConfig,
+        backend: Arc<dyn ChainBackend>,
+        events: Arc<dyn EventLogIndex>,
+    ) -> Self {
+        ExplorerServer {
+            state: ExplorerState::new(config, backend).with_events(events),
+        }
+    }
+
+    /// Inject a live event-log index into an already built router state.
+    pub fn with_events(mut self, events: Arc<dyn EventLogIndex>) -> Self {
+        self.state.events = events;
+        self
+    }
+
     pub fn state(&self) -> &ExplorerState {
         &self.state
     }
@@ -270,6 +313,10 @@ pub fn explorer_router(state: ExplorerState) -> Router {
         .route("/api/v1/txs/{txid}", get(handlers::transaction))
         .route("/api/v1/addresses/{address}", get(handlers::address))
         .route("/api/v1/contracts/{address}", get(handlers::contract))
+        .route(
+            "/api/v1/contracts/{address}/call",
+            get(handlers::call_contract),
+        )
         .route("/api/v1/events", get(handlers::events))
         .route("/api/v1/search", get(handlers::search))
         .route("/health", get(handlers::health))

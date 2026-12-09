@@ -37,7 +37,9 @@ impl IndexPrefix {
 /// Schema marker stored in the indexer's own meta CF.
 /// v2 adds the ACP payload-in-details projection and the escrow lifecycle
 /// namespaces (ADR-0024 Amendment C); v1 indexer DBs are regenerated.
-pub const INDEXER_FORMAT_VERSION: u32 = 2;
+/// v3 adds full topics + txid to event rows (BF-S4-P01) so the explorer can
+/// serve historical logs without fabricating them; v1/v2 DBs are regenerated.
+pub const INDEXER_FORMAT_VERSION: u32 = 3;
 
 pub fn cursor_key() -> Vec<u8> {
     vec![IndexPrefix::Cursor.byte()]

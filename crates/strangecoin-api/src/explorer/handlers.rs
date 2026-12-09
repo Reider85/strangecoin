@@ -3,15 +3,20 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use strangecoin_core::serialize::{serialize_block, txid};
 use strangecoin_core::types::{Account, Block, Transaction};
-use strangecoin_core::vm::TxStatus;
+use strangecoin_core::vm::{TxStatus, BLOCK_GAS_LIMIT};
 
 use super::types::*;
-use super::{ApiError, ApiResult, ExplorerConfig, ExplorerState, HARD_MAX_LIMIT};
+use super::{
+    ApiError, ApiResult, ExplorerConfig, ExplorerState, HARD_MAX_LIMIT, MAX_CALL_DATA_BYTES,
+};
+use crate::backend::BackendError;
+use crate::event_index::{EventQuery, IndexedLog};
 
 type Params = HashMap<String, String>;
 
@@ -110,6 +115,43 @@ fn status_str(status: TxStatus) -> &'static str {
         TxStatus::Reverted => "reverted",
         TxStatus::OutOfGas => "out_of_gas",
         TxStatus::Failed => "failed",
+    }
+}
+
+/// Gas quantity for the read-only call proxy. Mirrors `eth_call`: an optional
+/// `0x` prefix, at most 16 hex digits, radix 16, default `BLOCK_GAS_LIMIT`.
+fn parse_gas_param(params: &Params) -> ApiResult<u64> {
+    match params.get("gas") {
+        None => Ok(BLOCK_GAS_LIMIT),
+        Some(value) => {
+            let raw = value.strip_prefix("0x").unwrap_or(value);
+            if raw.is_empty() || raw.len() > 16 {
+                return Err(ApiError::bad_request("gas must be a u64 quantity"));
+            }
+            u64::from_str_radix(raw, 16)
+                .map_err(|_| ApiError::bad_request("gas must be a u64 quantity"))
+        }
+    }
+}
+
+fn backend_error(err: BackendError) -> ApiError {
+    match err {
+        BackendError::NotFound(message) => ApiError::not_found(message),
+        BackendError::Rejected(message) | BackendError::Internal(message) => {
+            ApiError::internal(message)
+        }
+        BackendError::Unsupported(message) => ApiError::internal(message),
+    }
+}
+
+fn indexed_event(log: IndexedLog) -> EventView {
+    EventView {
+        address: log.address,
+        topics: log.topics,
+        data: log.data,
+        block_number: log.height,
+        tx_hash: log.tx_hash,
+        log_index: log.log_index as usize,
     }
 }
 
@@ -322,34 +364,125 @@ pub async fn contract(
         abi_available: false,
         source_verified: false,
         verification_available: false,
+        verification: "unavailable",
+    }))
+}
+
+/// `GET /api/v1/contracts/{address}/call?data=&gas=` — read-only VM proxy
+/// (BF-S4-P01). Reuses the exact `ChainBackend::call` seam used by `eth_call`
+/// and MCP; write variants are refused by the GET-only router (405).
+pub async fn call_contract(
+    State(state): State<ExplorerState>,
+    Path(address): Path<String>,
+    Query(params): Query<Params>,
+) -> ApiResult<Json<CallView>> {
+    if address.is_empty() || address.len() > 256 {
+        return Err(ApiError::bad_request("invalid address length"));
+    }
+    let calldata_hex = params
+        .get("data")
+        .or_else(|| params.get("input"))
+        .map(String::as_str)
+        .unwrap_or("0x");
+    let raw = calldata_hex.strip_prefix("0x").unwrap_or(calldata_hex);
+    if raw.len() % 2 != 0 {
+        return Err(ApiError::bad_request(
+            "calldata hex has an odd number of digits",
+        ));
+    }
+    if raw.len() / 2 > MAX_CALL_DATA_BYTES {
+        return Err(ApiError::bad_request(format!(
+            "calldata exceeds {MAX_CALL_DATA_BYTES} bytes"
+        )));
+    }
+    let calldata = hex::decode(raw)
+        .map_err(|err| ApiError::bad_request(format!("bad calldata hex: {err}")))?;
+    let gas = parse_gas_param(&params)?;
+    let timeout = Duration::from_millis(state.config.call_timeout_ms);
+    let backend = Arc::clone(&state.backend);
+    let result = tokio::time::timeout(timeout, async move {
+        tokio::task::spawn_blocking(move || backend.call(&address, calldata, gas)).await
+    })
+    .await;
+    let result = match result {
+        Ok(Ok(result)) => result.map_err(backend_error)?,
+        Ok(Err(err)) => return Err(ApiError::internal(format!("call task failed: {err}"))),
+        Err(_) => return Err(ApiError::internal("read-only call timed out")),
+    };
+    Ok(Json(CallView {
+        return_data: hex_data(&result.return_data),
+        gas_used: result.gas_used,
+        status: status_str(result.status),
     }))
 }
 
 /// `GET /api/v1/events?contract=&topic=&from_block=&to_block=&cursor=&limit=`.
-/// ADR-0024 has no receipts CF, so only the current tip can be served; a
-/// historical range is answered with an empty, explicitly marked page.
+/// Prefers a live `EventLogIndex` (history below tip); without one it projects
+/// tip receipts and marks every incomplete range explicitly (BF-S4-P01).
 pub async fn events(
     State(state): State<ExplorerState>,
     Query(params): Query<Params>,
 ) -> ApiResult<Json<EventsView>> {
     let config = Arc::clone(&state.config);
     let limit = parse_limit(&params, &config)?;
+    let skip = parse_u64_param(&params, "cursor")?.unwrap_or(0) as usize;
     let tip = state.backend.tip_height().unwrap_or(0);
     let from = parse_u64_param(&params, "from_block")?.unwrap_or(tip);
     let to = parse_u64_param(&params, "to_block")?.unwrap_or(tip);
+    let contract = params.get("contract").map(String::as_str);
+    let topic = params
+        .get("topic")
+        .map(|value| decode_hash(value))
+        .transpose()?;
+
+    // Live index first: `limit: 0` asks the source for the full filtered range
+    // so the deterministic cursor pagination below stays local and bounded.
+    let query = EventQuery {
+        from_height: Some(from),
+        to_height: Some(to),
+        contract: contract.map(str::to_string),
+        topic,
+        limit: 0,
+    };
+    if let Ok(page) = state.events.events(&query) {
+        let available_from = page.available_from;
+        let indexed_through = page.indexed_through.unwrap_or(tip);
+        let truncated = available_from.is_none()
+            || from < available_from.unwrap_or(tip)
+            || to > indexed_through;
+        let total = page.logs.len();
+        let items = page
+            .logs
+            .into_iter()
+            .skip(skip)
+            .take(limit)
+            .map(indexed_event)
+            .collect::<Vec<_>>();
+        let next_cursor = (skip + limit < total).then(|| (skip + limit).to_string());
+        return Ok(Json(EventsView {
+            items,
+            next_cursor,
+            limit,
+            historical_available: !truncated,
+            truncated,
+            available_from,
+            source: "index",
+        }));
+    }
+
+    // Typed unavailability (or no indexer wired): tip receipts only. Never
+    // claim historical availability for a range the source cannot serve.
     if from > tip || to < tip || from > to {
         return Ok(Json(EventsView {
             items: Vec::new(),
             next_cursor: None,
             limit,
             historical_available: false,
+            truncated: true,
+            available_from: Some(tip),
+            source: "tip-only",
         }));
     }
-    let contract = params.get("contract").map(String::as_str);
-    let topic = params
-        .get("topic")
-        .map(|value| decode_hash(value))
-        .transpose()?;
     let mut matching = Vec::new();
     let mut log_index = 0usize;
     for receipt in state.backend.tip_receipts() {
@@ -377,22 +510,21 @@ pub async fn events(
             log_index += 1;
         }
     }
-    let skip = parse_u64_param(&params, "cursor")?.unwrap_or(0) as usize;
+    let total = matching.len();
     let items = matching
         .into_iter()
         .skip(skip)
         .take(limit)
         .collect::<Vec<_>>();
-    let next_cursor = if items.len() == limit {
-        Some((skip + limit).to_string())
-    } else {
-        None
-    };
+    let next_cursor = (skip + limit < total).then(|| (skip + limit).to_string());
     Ok(Json(EventsView {
         items,
         next_cursor,
         limit,
-        historical_available: true,
+        historical_available: false,
+        truncated: from < tip || to > tip,
+        available_from: Some(tip),
+        source: "tip-only",
     }))
 }
 
@@ -446,7 +578,9 @@ pub async fn search(
                 scan_truncated: false,
             })
     } else if query.starts_with("sc1") || query.starts_with("tsc1") || query.starts_with("rsc1") {
-        Some(SearchHit {
+        // BF-S4-P01: a bech32 prefix alone is not a hit. Confirm the account
+        // exists via the O(1) state lookup; otherwise report unknown-address.
+        state.backend.get_account(query).map(|_| SearchHit {
             kind: "address",
             id: query.to_string(),
             url: format!("/address/{query}"),

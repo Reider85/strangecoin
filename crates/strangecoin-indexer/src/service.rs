@@ -297,6 +297,12 @@ impl<V: IndexerChainView> IndexerService<V> {
                             address: log.address.clone(),
                             topic0: log.topics.first().map(hex::encode).unwrap_or_default(),
                             data_hex: hex::encode(&log.data),
+                            topics: log
+                                .topics
+                                .iter()
+                                .map(|topic| format!("0x{}", hex::encode(topic)))
+                                .collect(),
+                            txid: format!("0x{}", hex::encode(receipt.txid)),
                         })?,
                     });
                 }

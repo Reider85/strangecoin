@@ -72,6 +72,9 @@ fn every_query_parameter_used_by_handlers_is_documented() {
         "topic",
         "from_block",
         "to_block",
+        "data",
+        "input",
+        "gas",
     ] {
         assert!(
             SPEC.contains(&format!("name: {name}")),

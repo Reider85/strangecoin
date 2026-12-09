@@ -3,11 +3,13 @@ info:
   title: Strangecoin Explorer REST API
   version: 1.0.0
   description: |
-    Read-only web backend (S4-core-P05). Every GET response is a pure
-    function of chain state (invariant #23). No write proxy exists: POST
-    and other mutating methods are answered with 405. Honest degradation
-    without S4-core-P07: address search scans a bounded height window and
-    event/receipt data is tip-only (ADR-0024); details in explorer_api.md.
+    Read-only web backend (S4-core-P05, BF-S4-P01). Every GET response is a
+    pure function of chain state (invariant #23). No write proxy exists: POST
+    and other mutating methods are answered with 405. Address hits are
+    existence-checked via an O(1) account lookup but their history is a bounded
+    scan. Events prefer the live indexer (`source: "index"`) and degrade to tip
+    receipts (`source: "tip-only"`) with explicit coverage flags; receipts stay
+    tip-only (ADR-0024). Details in explorer_api.md.
 servers:
   - url: http://127.0.0.1:8547
     description: Opt-in loopback listener ([explorer] enabled = true)
@@ -98,10 +100,43 @@ paths:
           description: Contract view
         "404":
           description: No account or code at this address
+  "/api/v1/contracts/{address}/call":
+    get:
+      operationId: callContract
+      summary: Read-only eth_call proxy over the shared VM frame (no state change)
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema: { type: string }
+        - name: data
+          in: query
+          required: false
+          schema: { type: string, pattern: "^0x[0-9a-fA-F]*$" }
+          description: Calldata hex; at most 2048 decoded bytes
+        - name: input
+          in: query
+          required: false
+          schema: { type: string, pattern: "^0x[0-9a-fA-F]*$" }
+          description: Alias for data
+        - name: gas
+          in: query
+          required: false
+          schema: { type: string }
+          description: Hex quantity (<= 16 digits); defaults to BLOCK_GAS_LIMIT
+      responses:
+        "200":
+          description: CallView with return_data, gas_used and status
+        "400":
+          description: Oversized/malformed calldata or gas
+        "404":
+          description: No account or code at this address
+        "500":
+          description: VM rejection or call timeout
   /api/v1/events:
     get:
       operationId: listEvents
-      summary: Tip-only log filter by contract/topic/block range
+      summary: Log filter by contract/topic/block range (index or tip-only)
       parameters:
         - name: contract
           in: query
@@ -129,7 +164,11 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 100 }
       responses:
         "200":
-          description: Event page; historical_available=false outside the tip
+          description: >
+            Event page with coverage flags: source is "index" or "tip-only";
+            historical_available is true only for a fully covered indexed
+            range, truncated marks an incomplete range, available_from is the
+            oldest served height; a tip-only page never claims history.
   /api/v1/search:
     get:
       operationId: search
@@ -198,6 +237,39 @@ components:
         url: { type: string }
         height: { type: integer, nullable: true }
         scan_truncated: { type: boolean }
+    CallView:
+      type: object
+      required: [return_data, gas_used, status]
+      properties:
+        return_data: { type: string, pattern: "^0x[0-9a-fA-F]*$" }
+        gas_used: { type: integer, format: uint64 }
+        status: { type: string, enum: [success, reverted, out_of_gas, failed] }
+    EventsView:
+      type: object
+      required: [items, next_cursor, limit, historical_available, truncated, available_from, source]
+      properties:
+        items:
+          type: array
+          items: { type: object }
+        next_cursor: { type: string, nullable: true }
+        limit: { type: integer }
+        historical_available: { type: boolean }
+        truncated: { type: boolean }
+        available_from: { type: integer, format: uint64, nullable: true }
+        source: { type: string, enum: [index, tip-only] }
+    ContractView:
+      type: object
+      required: [address, code_size, code_hash, storage_root, abi, abi_available, source_verified, verification_available, verification]
+      properties:
+        address: { type: string }
+        code_size: { type: integer }
+        code_hash: { type: string, nullable: true }
+        storage_root: { type: string, nullable: true }
+        abi: { nullable: true }
+        abi_available: { type: boolean }
+        source_verified: { type: boolean }
+        verification_available: { type: boolean }
+        verification: { type: string, enum: [unavailable] }
     ApiError:
       type: object
       required: [error]

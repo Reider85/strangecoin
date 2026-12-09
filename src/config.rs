@@ -227,6 +227,9 @@ pub struct ExplorerConfig {
     /// Cache lifetime for content-addressed (height/txid) responses.
     #[serde(default = "default_explorer_cache_max_age_secs")]
     pub cache_max_age_secs: u64,
+    /// Timeout budget for the read-only `call` proxy (milliseconds).
+    #[serde(default = "default_explorer_call_timeout_ms")]
+    pub call_timeout_ms: u64,
 }
 
 fn default_explorer_http_port() -> u16 {
@@ -249,6 +252,10 @@ fn default_explorer_cache_max_age_secs() -> u64 {
     3_600
 }
 
+fn default_explorer_call_timeout_ms() -> u64 {
+    5_000
+}
+
 impl Default for ExplorerConfig {
     fn default() -> Self {
         ExplorerConfig {
@@ -259,6 +266,7 @@ impl Default for ExplorerConfig {
             scan_blocks: default_explorer_scan_blocks(),
             allowed_origins: Vec::new(),
             cache_max_age_secs: default_explorer_cache_max_age_secs(),
+            call_timeout_ms: default_explorer_call_timeout_ms(),
         }
     }
 }
@@ -274,6 +282,7 @@ impl ExplorerConfig {
             scan_blocks: self.scan_blocks,
             allowed_origins: self.allowed_origins.clone(),
             cache_max_age_secs: self.cache_max_age_secs,
+            call_timeout_ms: self.call_timeout_ms,
         }
     }
 }
@@ -1173,6 +1182,11 @@ impl Config {
         if self.explorer.scan_blocks == 0 {
             return Err(StrangecoinError::ConfigError(
                 "explorer.scan_blocks must be non-zero".into(),
+            ));
+        }
+        if self.explorer.call_timeout_ms == 0 {
+            return Err(StrangecoinError::ConfigError(
+                "explorer.call_timeout_ms must be non-zero".into(),
             ));
         }
         // S4-core-P07: `[indexer]` sanity — fail before opening a second DB.
@@ -2270,6 +2284,7 @@ agent_ttl_blocks = 720
         assert_eq!(cfg.explorer.http_port, 8547);
         assert_eq!(cfg.explorer.max_limit, 20);
         assert_eq!(cfg.explorer.scan_blocks, 1_000);
+        assert_eq!(cfg.explorer.call_timeout_ms, 5_000);
         cfg.validate()
             .expect("default explorer table must validate");
 
@@ -2291,6 +2306,7 @@ max_limit = 40
 scan_blocks = 500
 allowed_origins = ["http://localhost:5173"]
 cache_max_age_secs = 60
+call_timeout_ms = 2_500
 "#;
         let cfg: Config = toml::from_str(with_explorer).expect("[explorer] must parse");
         assert!(cfg.explorer.enabled);
@@ -2300,6 +2316,7 @@ cache_max_age_secs = 60
         assert_eq!(cfg.explorer.scan_blocks, 500);
         assert_eq!(cfg.explorer.allowed_origins, ["http://localhost:5173"]);
         assert_eq!(cfg.explorer.cache_max_age_secs, 60);
+        assert_eq!(cfg.explorer.call_timeout_ms, 2_500);
         cfg.validate().expect("parsed explorer table must validate");
     }
 
@@ -2320,6 +2337,9 @@ cache_max_age_secs = 60
         assert!(cfg.validate().is_err());
         cfg.explorer.max_limit = 20;
         cfg.explorer.scan_blocks = 0;
+        assert!(cfg.validate().is_err());
+        cfg.explorer.scan_blocks = 1_000;
+        cfg.explorer.call_timeout_ms = 0;
         assert!(cfg.validate().is_err());
     }
 

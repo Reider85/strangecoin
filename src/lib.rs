@@ -1674,32 +1674,6 @@ pub async fn run_async() {
         );
     }
 
-    // S4-core-P05 (explorer): opt-in read-only REST surface over the same
-    // facade-backed ChainBackend. No write proxy — every route is GET.
-    #[cfg(feature = "explorer")]
-    if config.explorer.enabled {
-        let explorer_config = config.explorer.server_config();
-        if let Err(err) = explorer_config.validate() {
-            error!(target: "explorer", %err, "invalid explorer config; listener not started");
-        } else {
-            let explorer_server = strangecoin_api::explorer::ExplorerServer::new(
-                explorer_config,
-                Arc::clone(&node.blockchain) as Arc<dyn strangecoin_api::ChainBackend>,
-            );
-            let explorer_shutdown = Arc::clone(&shutdown);
-            tokio::spawn(async move {
-                if let Err(err) = explorer_server.serve(explorer_shutdown).await {
-                    error!(target: "explorer", %err, "explorer REST server exited");
-                }
-            });
-            info!(
-                target: "explorer",
-                http_port = config.explorer.http_port,
-                "explorer REST listener enabled (opt-in)"
-            );
-        }
-    }
-
     // S4-core-P07 (indexer): opt-in derived-data index + GraphQL listener.
     // Separate database (ADR-0024 Amendment B), EventBus-driven ingestion,
     // bootstrap from the canonical chain — no wall-clock trigger anywhere.
@@ -1709,6 +1683,11 @@ pub async fn run_async() {
     // indexer opened a store. Otherwise the typed `UnavailableIndex` remains.
     #[cfg(all(feature = "rpc", feature = "indexer", feature = "net"))]
     let mut agent_activity: Option<Arc<dyn strangecoin_api::ActivityIndex>> = None;
+    // BF-S4-P01: the explorer's historical event source is the same indexer
+    // store. The explorer listener is started after this block so it can
+    // receive the injected EventLogIndex.
+    #[cfg(all(feature = "explorer", feature = "indexer", feature = "net"))]
+    let mut explorer_events: Option<Arc<dyn strangecoin_api::EventLogIndex>> = None;
     #[cfg(all(feature = "indexer", feature = "net"))]
     if config.indexer.enabled {
         match crate::indexer_bridge::open_indexer_store(&config.indexer.path) {
@@ -1743,6 +1722,13 @@ pub async fn run_async() {
                     })
                         as Arc<dyn strangecoin_api::ActivityIndex>);
                 }
+                #[cfg(all(feature = "explorer", feature = "indexer", feature = "net"))]
+                {
+                    explorer_events = Some(Arc::new(strangecoin_indexer::IndexerEventClient {
+                        store: Arc::clone(&store),
+                    })
+                        as Arc<dyn strangecoin_api::EventLogIndex>);
+                }
                 let schema_data = strangecoin_indexer::IndexerSchemaData {
                     store,
                     events: service.broadcast_sender(),
@@ -1770,6 +1756,43 @@ pub async fn run_async() {
             Err(err) => {
                 error!(target: "indexer", %err, "indexer database not opened; listener not started");
             }
+        }
+    }
+
+    // S4-core-P05 (explorer, BF-S4-P01): opt-in read-only REST surface over
+    // the same facade-backed ChainBackend. Started after the indexer so the
+    // events endpoint can serve history below tip; without an indexer it
+    // degrades honestly to tip receipts (`source: "tip-only"`).
+    #[cfg(feature = "explorer")]
+    if config.explorer.enabled {
+        let explorer_config = config.explorer.server_config();
+        if let Err(err) = explorer_config.validate() {
+            error!(target: "explorer", %err, "invalid explorer config; listener not started");
+        } else {
+            #[cfg(all(feature = "explorer", feature = "indexer", feature = "net"))]
+            let event_index = explorer_events.take().unwrap_or_else(|| {
+                Arc::new(strangecoin_api::UnavailableEventIndex)
+                    as Arc<dyn strangecoin_api::EventLogIndex>
+            });
+            #[cfg(not(all(feature = "explorer", feature = "indexer", feature = "net")))]
+            let event_index: Arc<dyn strangecoin_api::EventLogIndex> =
+                Arc::new(strangecoin_api::UnavailableEventIndex);
+            let explorer_server = strangecoin_api::explorer::ExplorerServer::new_with_events(
+                explorer_config,
+                Arc::clone(&node.blockchain) as Arc<dyn strangecoin_api::ChainBackend>,
+                event_index,
+            );
+            let explorer_shutdown = Arc::clone(&shutdown);
+            tokio::spawn(async move {
+                if let Err(err) = explorer_server.serve(explorer_shutdown).await {
+                    error!(target: "explorer", %err, "explorer REST server exited");
+                }
+            });
+            info!(
+                target: "explorer",
+                http_port = config.explorer.http_port,
+                "explorer REST listener enabled (opt-in)"
+            );
         }
     }
 

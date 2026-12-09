@@ -49,6 +49,19 @@ pub struct TipReceipt {
     pub log_count: usize,
 }
 
+/// Deterministic result of a read-only `eth_call` proxy (BF-S4-P01). The VM
+/// frame is the same one used by `eth_call`/MCP; only `return_data` is returned
+/// by the JSON-RPC surface, but the explorer also exposes the deterministic
+/// gas/status projection of the same `ExecutionResult`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CallView {
+    /// `0x`-prefixed hex return data.
+    pub return_data: String,
+    pub gas_used: u64,
+    /// `success` / `reverted` / `out_of_gas` / `failed`.
+    pub status: &'static str,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TxDetail {
     pub txid: String,
@@ -100,6 +113,9 @@ pub struct ContractView {
     pub abi_available: bool,
     pub source_verified: bool,
     pub verification_available: bool,
+    /// Unified schema marker: always `"unavailable"` (no on-chain ABI or
+    /// verifier result is persisted). Never `null`, never fabricated.
+    pub verification: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -117,8 +133,15 @@ pub struct EventsView {
     pub items: Vec<EventView>,
     pub next_cursor: Option<String>,
     pub limit: usize,
-    /// False whenever the requested range is not the current tip.
+    /// True only when the requested range is fully covered by the source.
+    /// Always false for the `tip-only` source.
     pub historical_available: bool,
+    /// True when the requested range extends beyond the source's coverage.
+    pub truncated: bool,
+    /// Oldest height the source can serve; `null` for an empty source.
+    pub available_from: Option<u64>,
+    /// `"index"` (live indexer) or `"tip-only"` (tip receipts fallback).
+    pub source: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,7 +153,8 @@ pub struct SearchHit {
     pub url: String,
     /// Present for block hits.
     pub height: Option<u64>,
-    /// Address hits scan a bounded window until S4-core-P07 lands.
+    /// Address hits are existence-checked via the O(1) account lookup, but
+    /// their transaction history still comes from a bounded scan.
     pub scan_truncated: bool,
 }
 
