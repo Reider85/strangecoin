@@ -120,7 +120,7 @@ counters); quotas survive restart.
 ## 6. Fixed deviations (FBP)
 
 1. **Two HTTP paths, no general HTTP client** — BF-S4-P02 adds a pinned
-   rustls `=0.23.48` / tokio-rustls `=0.26.6` / webpki-roots `=0.26.10` path
+   rustls `=0.23.48` / tokio-rustls `=0.26.6` / webpki-roots `=0.26.11` path
    (ring crypto provider, no second C TLS backend, no `reqwest`). Direct
    hCaptcha/Turnstile calls are performed by this crate; `loopback` remains the
    documented dev mode. The real external HTTPS round-trip is not locally

@@ -96,6 +96,10 @@ allow = [
     # LicenseRef-UFL-1.0" — OFL-1.1 is a real SPDX license, the non-SPDX UFL
     # part is granted per-crate below.
     "OFL-1.1",
+    # [NIGHTLY-AUDIT-2026-12-10] webpki-roots moved MPL-2.0 -> CDLA-Permissive-2.0
+    # at 0.26.9 (Mozilla's curated CA bundle; permissive data license, allows
+    # redistribution + commercial use). Reached via the faucet captcha TLS path.
+    "CDLA-Permissive-2.0",
 ]
 
 # [UI-P02-B] eframe 0.30 split the default fonts out of epaint into the new

@@ -19,7 +19,11 @@ axum = { version = "=0.8.9", features = ["json"], optional = true }
 # Stage 4 pin policy; webpki-roots 0.26.x still targets rustls-pki-types 1.x.
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
 tokio-rustls = { version = "=0.26.6", default-features = false, optional = true }
-webpki-roots = { version = "=0.26.10", optional = true }
+# [NIGHTLY-AUDIT-2026-12-10] 0.26.10 is RUSTSEC-2026-0381 (distrusted emSign
+# root). 0.26.11 is the compatibility package the advisory marks unaffected: it
+# carries no trusted store of its own and re-exports the roots from a separately
+# resolved webpki-roots 1.x (>=1.0.10, patched) — same rustls-pki-types 1.x API.
+webpki-roots = { version = "=0.26.11", optional = true }
 strangecoin-vm-wasm = { path = "crates/strangecoin-vm-wasm", optional = true }
 # Stage 2 network crate (S2-P05); populated by S2-P06..S2-P20.
 strangecoin-net = { path = "crates/strangecoin-net", version = "0.2.0", optional = true }
