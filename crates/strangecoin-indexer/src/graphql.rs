@@ -106,6 +106,27 @@ impl From<crate::model::EventRecord> for EventGql {
     }
 }
 
+/// Declarative subgraph row (BF-S4-P03): JSON data is an arbitrary mapping
+/// result but height/seq/entity are chain-derived, deterministic fields.
+#[derive(SimpleObject, Debug)]
+pub struct SubgraphEntityGql {
+    pub entity: String,
+    pub height: u64,
+    pub seq: u32,
+    pub data: async_graphql::Json<serde_json::Value>,
+}
+
+impl From<crate::model::SubgraphEntityRecord> for SubgraphEntityGql {
+    fn from(row: crate::model::SubgraphEntityRecord) -> Self {
+        Self {
+            entity: row.entity,
+            height: row.height,
+            seq: row.seq,
+            data: async_graphql::Json(row.data),
+        }
+    }
+}
+
 #[derive(SimpleObject, Debug)]
 pub struct ActivityGql {
     pub id: String,
@@ -231,6 +252,34 @@ impl QueryRoot {
         });
         rows.truncate(cap(limit, data.max_page));
         Ok(rows.into_iter().map(EventGql::from).collect())
+    }
+
+    /// `subgraphEntities` (BF-S4-P03): rows from declarative mappings only.
+    /// `entity` is the mapping's target entity name; `first` is page-capped
+    /// like every other list. No arbitrary JSON filter is accepted.
+    async fn subgraph_entities(
+        &self,
+        ctx: &Context<'_>,
+        entity: Option<String>,
+        from_height: Option<u64>,
+        to_height: Option<u64>,
+        first: Option<u32>,
+    ) -> async_graphql::Result<Vec<SubgraphEntityGql>> {
+        let data = ctx.data_unchecked::<IndexerSchemaData>();
+        let mut rows = data.store.subgraph_entities_all().map_err(gql_err)?;
+        rows.retain(|row| {
+            entity.as_ref().is_none_or(|entity| entity == &row.entity)
+                && from_height.is_none_or(|h| row.height >= h)
+                && to_height.is_none_or(|h| row.height <= h)
+        });
+        rows.sort_by(|a, b| {
+            b.height
+                .cmp(&a.height)
+                .then_with(|| a.entity.cmp(&b.entity))
+                .then_with(|| b.seq.cmp(&a.seq))
+        });
+        rows.truncate(cap(first, data.max_page));
+        Ok(rows.into_iter().map(SubgraphEntityGql::from).collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -391,9 +440,10 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ActivityRecord, BlockRecord, LifecycleRecord};
+    use crate::model::{ActivityRecord, BlockRecord, LifecycleRecord, SubgraphEntityRecord};
     use crate::schema::{
-        activity_key, block_key, escrow_lifecycle_key, format_version_key, INDEXER_FORMAT_VERSION,
+        activity_key, block_key, escrow_lifecycle_key, format_version_key, subgraph_entity_key,
+        INDEXER_FORMAT_VERSION,
     };
     use crate::store::IndexerStore;
     use strangecoin_storage::{Cf, WriteBatchOp};
@@ -430,6 +480,37 @@ mod tests {
             snapshot, r#"{"blocks":[{"height":7,"hash":"abc"}]}"#,
             "GraphQL snapshot drift"
         );
+    }
+
+    #[tokio::test]
+    async fn subgraph_entities_query_is_a_deterministic_snapshot() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = Arc::new(IndexerStore::open(dir.path()).expect("indexer db"));
+        let row = SubgraphEntityRecord {
+            entity: "Transfer".into(),
+            height: 5,
+            seq: 0,
+            data: serde_json::json!({ "kind": "transfer", "value": 7 }),
+        };
+        store
+            .write_batch(vec![WriteBatchOp::Put {
+                cf: Cf::State,
+                key: subgraph_entity_key("Transfer", 5, 0),
+                value: serde_json::to_vec(&row).unwrap(),
+            }])
+            .unwrap();
+        let schema = test_schema(Arc::clone(&store));
+        let response = schema
+            .execute(
+                "{ subgraphEntities(entity: \"Transfer\", first: 5) { entity height seq data } }",
+            )
+            .await;
+        assert_eq!(
+            serde_json::to_string(&response.data).unwrap(),
+            r#"{"subgraphEntities":[{"entity":"Transfer","height":5,"seq":0,"data":{"kind":"transfer","value":7}}]}"#,
+            "GraphQL subgraph snapshot drift"
+        );
+        assert_eq!(store.subgraph_entities("Transfer").unwrap().len(), 1);
     }
 
     fn test_schema(store: Arc<IndexerStore>) -> IndexerSchema {

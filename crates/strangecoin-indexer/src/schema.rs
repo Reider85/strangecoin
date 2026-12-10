@@ -21,7 +21,11 @@ pub enum IndexPrefix {
     Event = 0x05,
     ActivityByHeight = 0x06,
     ActivityByAgent = 0x07,
+    /// Primary subgraph row: `[0x08][entity][NUL][height BE][seq BE]`.
     SubgraphEntity = 0x08,
+    /// Reorg sweep index for subgraph rows:
+    /// `[0x0B][height BE][entity][NUL][seq BE]` → primary key (BF-S4-P03).
+    SubgraphEntityByHeight = 0x0B,
     /// S4-ui-P02 / ADR-0024 C: authoritative AI-P08 lifecycle record.
     EscrowLifecycle = 0x09,
     /// Reverse index: escrow txid → task hash.
@@ -39,7 +43,9 @@ impl IndexPrefix {
 /// namespaces (ADR-0024 Amendment C); v1 indexer DBs are regenerated.
 /// v3 adds full topics + txid to event rows (BF-S4-P01) so the explorer can
 /// serve historical logs without fabricating them; v1/v2 DBs are regenerated.
-pub const INDEXER_FORMAT_VERSION: u32 = 3;
+/// v4 (BF-S4-P03) adds the height-first subgraph sweep index — no rows were
+/// ever written under `SubgraphEntity`, so regeneration loses no user data.
+pub const INDEXER_FORMAT_VERSION: u32 = 4;
 
 pub fn cursor_key() -> Vec<u8> {
     vec![IndexPrefix::Cursor.byte()]
@@ -166,6 +172,23 @@ pub fn subgraph_entity_key(entity: &str, height: u64, seq: u32) -> Vec<u8> {
     key
 }
 
+pub fn subgraph_height_prefix(height: u64) -> Vec<u8> {
+    let mut key = Vec::with_capacity(9);
+    key.push(IndexPrefix::SubgraphEntityByHeight.byte());
+    key.extend_from_slice(&height.to_be_bytes());
+    key
+}
+
+/// Secondary key used by the reorg sweep. The value is the primary
+/// `subgraph_entity_key`, so Phase A can delete both halves of the row.
+pub fn subgraph_height_key(entity: &str, height: u64, seq: u32) -> Vec<u8> {
+    let mut key = subgraph_height_prefix(height);
+    key.extend_from_slice(entity.as_bytes());
+    key.push(0);
+    key.extend_from_slice(&encode_u32_be(seq));
+    key
+}
+
 pub fn value_as_u64(bytes: &[u8]) -> Option<u64> {
     bytes.try_into().ok().map(u64::from_be_bytes)
 }
@@ -218,6 +241,19 @@ mod tests {
         let cursor = encode_cursor(12, "abc123");
         assert_eq!(decode_cursor(&cursor), Some((12, "abc123".into())));
         assert_eq!(decode_cursor(&[0u8; 4]), None);
+    }
+
+    #[test]
+    fn subgraph_keys_order_by_height_and_sweep_prefix_matches() {
+        let primary = subgraph_entity_key("Transfer", 7, 3);
+        assert!(primary.starts_with(&subgraph_entity_prefix("Transfer")));
+        assert!(subgraph_entity_key("Transfer", 7, 3) < subgraph_entity_key("Transfer", 8, 0));
+        let sweep = subgraph_height_key("Transfer", 7, 3);
+        let prefix = subgraph_height_prefix(7);
+        assert!(sweep.starts_with(&prefix));
+        assert!(!subgraph_height_key("Transfer", 8, 0).starts_with(&prefix));
+        assert!(subgraph_height_key("A", 7, 0) < subgraph_height_key("B", 7, 0));
+        assert_eq!(decode_height_from_tagged(&sweep), Some(7));
     }
 
     #[test]

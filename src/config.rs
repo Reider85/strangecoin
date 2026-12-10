@@ -310,6 +310,10 @@ pub struct IndexerConfig {
     /// Hot-wallet addresses whose outgoing transfers are faucet fundings.
     #[serde(default)]
     pub faucet_addresses: Vec<String>,
+    /// Declarative subgraph mapping files (or directories containing
+    /// `*.toml`), loaded and validated before the indexer starts.
+    #[serde(default)]
+    pub subgraph_mappings: Vec<PathBuf>,
 }
 
 fn default_indexer_http_port() -> u16 {
@@ -403,6 +407,7 @@ impl Default for IndexerConfig {
             max_page: default_indexer_max_page(),
             batch_executor: String::new(),
             faucet_addresses: Vec::new(),
+            subgraph_mappings: Vec::new(),
         }
     }
 }

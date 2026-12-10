@@ -549,11 +549,11 @@ templates/contract/   # Cargo.toml + rust-toolchain.toml + src/lib.rs (ABI_JSON 
 crates/strangecoin-indexer/src/
 ├── lib.rs            # pub mod chain/graphql/model/schema/service/store/subgraph; strangler boundary (net/monolith-free)
 ├── schema.rs         # IndexPrefix tags, BE height/u32 keys, cursor codec; node SCHEMA_VERSION=2 untouched
-├── store.rs          # IndexerStore over RocksDbEngine at [indexer] path; point-gets + sorted prefix scans; Phase A delete_height_ops; IndexerActivityClient (ActivityIndex impl)
+├── store.rs          # IndexerStore over RocksDbEngine at [indexer] path; point-gets + sorted prefix scans; Phase A delete_height_ops (subgraph sweep via 0x0B); IndexerActivityClient (ActivityIndex impl)
 ├── chain.rs          # IndexerChainView trait (facade adapter in `src/indexer_bridge.rs`)
 ├── service.rs        # IndexerEvent/IndexerService: EventBus-driven ingest, bootstrap, idempotent reindex, S3-P09 reorg Phase A/B, ACP/batch/faucet activity
-├── subgraph.rs       # declarative TOML mapping interpreter (topic/data/literal only, no arbitrary code)
-├── graphql.rs        # async-graphql =7.0.17 Query/Subscription + axum /graphql + /graphql/ws; deterministic height ordering/page caps
+├── subgraph.rs       # BF-S4-P03: declarative TOML loader/validator + transform (topic/data/literal only, no arbitrary code)
+├── graphql.rs        # async-graphql =7.0.17 Query/Subscription + axum /graphql + /graphql/ws; deterministic height ordering/page caps; subgraphEntities
 src/indexer_bridge.rs # S4-core-P07: facade→IndexerChainView, NodeEvent→IndexerEvent bridge, EventBusAcpSink (net AcpActivitySink)
 src/events.rs         # NodeEvent::AcpActivity variant (feature `indexer`, chain-derived fields only)
 

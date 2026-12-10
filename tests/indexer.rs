@@ -18,6 +18,8 @@ use strangecoin_api::{
     ActivityIndex, ActivityQuery, AgentSession, AgentSessionManager, UnavailableIndex,
 };
 use strangecoin_core::types::{AgentId, CallTx, Transaction};
+use strangecoin_core::vm::{Log, Receipt, TxStatus};
+use strangecoin_indexer::subgraph::SubgraphMappingFile;
 use strangecoin_indexer::{
     graphql, IndexerActivityClient, IndexerChainView, IndexerOptions, IndexerService, IndexerStore,
 };
@@ -70,6 +72,7 @@ fn test_options() -> IndexerOptions {
         batch_executor: String::new(),
         faucet_addresses: Vec::new(),
         max_page: 10,
+        subgraph_mappings: Vec::new(),
     }
 }
 
@@ -462,4 +465,201 @@ async fn event_log_index_serves_history_and_v2_format_is_rejected() {
     drop(stale_store);
     let err = IndexerStore::open(&stale).err().unwrap();
     assert!(err.to_string().contains("format version"), "{err}");
+}
+
+/// BF-S4-P03: a declarative mapping from TOML to persisted entities, with
+/// idempotent reindex, reorg rollback through the height sweep index, and a
+/// deterministic GraphQL snapshot. Receipts are injected through a mock view:
+/// the indexer's seam is `IndexerChainView`, not the VM runtime.
+#[derive(Clone)]
+struct MappingView {
+    current: Arc<Mutex<(Arc<BlockchainFacade>, Vec<Receipt>)>>,
+}
+
+impl MappingView {
+    fn new(facade: Arc<BlockchainFacade>, receipts: Vec<Receipt>) -> Self {
+        Self {
+            current: Arc::new(Mutex::new((facade, receipts))),
+        }
+    }
+
+    fn switch(&self, facade: Arc<BlockchainFacade>, receipts: Vec<Receipt>) {
+        *self.current.lock().unwrap() = (facade, receipts);
+    }
+}
+
+impl IndexerChainView for MappingView {
+    fn tip_height(&self) -> Option<u64> {
+        self.current
+            .lock()
+            .unwrap()
+            .0
+            .tip()
+            .map(|block| block.index)
+    }
+
+    fn block_at(&self, height: u64) -> Option<strangecoin_core::types::Block> {
+        self.current
+            .lock()
+            .unwrap()
+            .0
+            .chain_snapshot()
+            .into_iter()
+            .find(|block| block.index == height)
+    }
+
+    fn block_by_hash(&self, hash: &str) -> Option<strangecoin_core::types::Block> {
+        self.current.lock().unwrap().0.block_by_hash(hash)
+    }
+
+    fn tip_receipts(&self) -> Vec<Receipt> {
+        self.current.lock().unwrap().1.clone()
+    }
+}
+
+fn mapped_receipts(data: &[u8]) -> Vec<Receipt> {
+    [("sc1a", [0xaa; 32]), ("sc1b", [0xbb; 32])]
+        .into_iter()
+        .map(|(contract, topic)| Receipt {
+            txid: [0x22; 32],
+            gas_used: 0,
+            logs: vec![Log {
+                address: contract.into(),
+                topics: vec![topic, [0x33; 32]],
+                data: data.to_vec(),
+            }],
+            status: TxStatus::Success,
+            block_height: 1,
+            tx_index: 0,
+            value_transfers: Vec::new(),
+        })
+        .collect()
+}
+
+fn mapping_toml() -> String {
+    let a = "aa".repeat(32);
+    let b = "bb".repeat(32);
+    format!(
+        r#"
+[[rules]]
+contract = "sc1a"
+event = "{a}"
+entity = "TransferA"
+
+[rules.fields.amount]
+op = "data"
+offset = 0
+len = 4
+
+[rules.fields.kind]
+op = "literal"
+value = "a"
+
+[rules.fields.sender]
+op = "topic"
+index = 1
+
+[[rules]]
+contract = "sc1b"
+event = "{b}"
+entity = "TransferB"
+
+[rules.fields.amount]
+op = "data"
+offset = 0
+len = 4
+"#
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subgraph_mappings_ingest_reindex_reorg_and_graphql_are_real() {
+    let dir = TestDir::new("indexer_subgraphs");
+    let facade_a = Arc::new(create_test_blockchain(&dir.path().join("a")));
+    craft_block_at(&facade_a, Vec::new(), 111);
+    let tip_a = facade_a.tip().unwrap();
+    let view = MappingView::new(Arc::clone(&facade_a), mapped_receipts(&[1, 2, 3, 4, 5]));
+    let store = Arc::new(IndexerStore::open(dir.path().join("index")).unwrap());
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let events = spawn_event_bridge(facade_a.event_bus(), Arc::clone(&shutdown));
+    let mut options = test_options();
+    options.subgraph_mappings = vec![SubgraphMappingFile::parse(&mapping_toml()).unwrap()];
+    let service = IndexerService::new(
+        Arc::clone(&store),
+        Arc::new(view.clone()),
+        events,
+        options,
+        Arc::clone(&shutdown),
+    );
+    service.bootstrap().unwrap();
+    tokio::spawn(service.run());
+
+    let rows = store.subgraph_entities("TransferA").unwrap();
+    assert_eq!(
+        rows.len(),
+        1,
+        "mapping must produce one row per matched log"
+    );
+    assert_eq!(rows[0].data["amount"], "01020304");
+    assert_eq!(rows[0].data["kind"], "a");
+    assert_eq!(rows[0].data["sender"], format!("{}", "33".repeat(32)));
+    assert_eq!(store.subgraph_entities_all().unwrap().len(), 2);
+
+    facade_a
+        .event_bus()
+        .publish(strangecoin::events::NodeEvent::BlockApplied {
+            height: 1,
+            hash: tip_a.hash.clone(),
+        });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        store.subgraph_entities_all().unwrap().len(),
+        2,
+        "reindex must be idempotent"
+    );
+
+    let (sender, _) = tokio::sync::broadcast::channel(8);
+    let schema = graphql::schema(graphql::IndexerSchemaData {
+        store: Arc::clone(&store),
+        events: sender,
+        max_page: 10,
+    });
+    let response = schema
+        .execute("{ subgraphEntities(entity: \"TransferA\") { entity height seq data } }")
+        .await;
+    assert_eq!(
+        serde_json::to_string(&response.data).unwrap(),
+        format!(
+            r#"{{"subgraphEntities":[{{"entity":"TransferA","height":1,"seq":0,"data":{{"amount":"01020304","kind":"a","sender":"{}"}}}}]}}"#,
+            "33".repeat(32)
+        ),
+        "GraphQL subgraph snapshot drift"
+    );
+
+    let facade_b = Arc::new(create_test_blockchain(&dir.path().join("b")));
+    craft_block_at(&facade_b, Vec::new(), 222);
+    let tip_b = facade_b.tip().unwrap();
+    assert_ne!(tip_a.hash, tip_b.hash, "fork must differ at height 1");
+    view.switch(Arc::clone(&facade_b), mapped_receipts(&[9, 9, 9, 9]));
+    facade_a
+        .event_bus()
+        .publish(strangecoin::events::NodeEvent::BlockReorged {
+            old_tip: tip_a.hash.clone(),
+            new_tip: tip_b.hash.clone(),
+        });
+    wait_for(|| {
+        store
+            .subgraph_entities("TransferA")
+            .unwrap()
+            .first()
+            .map(|row| row.data["amount"] == "09090909")
+            .unwrap_or(false)
+    })
+    .await;
+    let rows = store.subgraph_entities_all().unwrap();
+    assert_eq!(rows.len(), 2, "reorg must not leave stale subgraph rows");
+    assert!(rows
+        .iter()
+        .all(|row| row.height == 1 && row.data["amount"] == "09090909"));
+    assert_eq!(store.block_height_by_hash(&tip_b.hash).unwrap(), Some(1));
 }

@@ -11,6 +11,7 @@ use crate::chain::IndexerChainView;
 use crate::model::*;
 use crate::schema::*;
 use crate::store::{IndexerError, IndexerStore, Result};
+use crate::subgraph::SubgraphMappingFile;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use strangecoin_core::types::Transaction;
@@ -61,6 +62,9 @@ pub struct IndexerOptions {
     /// Hot-wallet addresses whose outgoing transfers are faucet fundings.
     pub faucet_addresses: Vec<String>,
     pub max_page: usize,
+    /// Validated declarative mappings, in deterministic load order. Empty
+    /// means the subgraph pipeline is off (BF-S4-P03).
+    pub subgraph_mappings: Vec<SubgraphMappingFile>,
 }
 
 impl Default for IndexerOptions {
@@ -69,6 +73,7 @@ impl Default for IndexerOptions {
             batch_executor: String::new(),
             faucet_addresses: Vec::new(),
             max_page: 100,
+            subgraph_mappings: Vec::new(),
         }
     }
 }
@@ -218,6 +223,7 @@ impl<V: IndexerChainView> IndexerService<V> {
         });
 
         let mut seq = 0u32;
+        let mut subgraph_seq = 0u32;
         for (index, tx) in block.transactions.iter().enumerate() {
             let mut row = TxRecord::from_transaction(height, index as u32, tx);
             let mut activity: Option<(String, String, String, serde_json::Value)> = None;
@@ -305,6 +311,34 @@ impl<V: IndexerChainView> IndexerService<V> {
                             txid: format!("0x{}", hex::encode(receipt.txid)),
                         })?,
                     });
+
+                    // BF-S4-P03: declarative mapping of this log, if any.
+                    // `transform` only reads the log and sorted mapping
+                    // fields — no clock/RNG/arbitrary code (V-21).
+                    let topic0 = log.topics.first().map(hex::encode).unwrap_or_default();
+                    let mapped = self.options.subgraph_mappings.iter().find_map(|mapping| {
+                        mapping.transform(&log.address, &topic0, &log.topics, &log.data)
+                    });
+                    if let Some((entity, data)) = mapped {
+                        let row = SubgraphEntityRecord {
+                            entity: entity.clone(),
+                            height,
+                            seq: subgraph_seq,
+                            data,
+                        };
+                        let primary = subgraph_entity_key(&entity, height, subgraph_seq);
+                        ops.push(WriteBatchOp::Put {
+                            cf: strangecoin_storage::Cf::State,
+                            key: primary.clone(),
+                            value: serde_json::to_vec(&row)?,
+                        });
+                        ops.push(WriteBatchOp::Put {
+                            cf: strangecoin_storage::Cf::State,
+                            key: subgraph_height_key(&entity, height, subgraph_seq),
+                            value: primary,
+                        });
+                        subgraph_seq = subgraph_seq.saturating_add(1);
+                    }
                 }
             }
         }

@@ -4,7 +4,9 @@
 //! reads are point-gets or sorted prefix scans. The store never consults a
 //! clock or RNG.
 
-use crate::model::{ActivityRecord, BlockRecord, EventRecord, LifecycleRecord, TxRecord};
+use crate::model::{
+    ActivityRecord, BlockRecord, EventRecord, LifecycleRecord, SubgraphEntityRecord, TxRecord,
+};
 use crate::schema::*;
 use std::path::Path;
 use std::sync::Arc;
@@ -144,8 +146,14 @@ impl IndexerStore {
         self.scan_values(Cf::Transactions, &[IndexPrefix::Event.byte()])
     }
 
-    pub fn subgraph_entities(&self, entity: &str) -> Result<Vec<serde_json::Value>> {
+    /// Rows for one entity, in `(height, seq)` order (key order is numeric).
+    pub fn subgraph_entities(&self, entity: &str) -> Result<Vec<SubgraphEntityRecord>> {
         self.scan_values(Cf::State, &subgraph_entity_prefix(entity))
+    }
+
+    /// All subgraph rows, sorted by entity then `(height, seq)`.
+    pub fn subgraph_entities_all(&self) -> Result<Vec<SubgraphEntityRecord>> {
+        self.scan_values(Cf::State, &[IndexPrefix::SubgraphEntity.byte()])
     }
 
     fn scan_values<T: serde::de::DeserializeOwned>(&self, cf: Cf, prefix: &[u8]) -> Result<Vec<T>> {
@@ -173,8 +181,10 @@ impl IndexerStore {
     }
 
     /// Phase A of a reorg (S3-P09 pattern): delete every derived row belonging
-    /// to `height`, including secondary indexes and subgraph entities.
-    /// Called with a shared batch; the caller supplies Phase B puts afterwards.
+    /// to `height`, including secondary indexes. Subgraph rows are found via
+    /// the height-first `SubgraphEntityByHeight` key, whose value is the
+    /// primary `SubgraphEntity` key (BF-S4-P03). One shared batch; the caller
+    /// supplies Phase B puts afterwards.
     pub fn delete_height_ops(&self, height: u64, ops: &mut Vec<WriteBatchOp>) -> Result<()> {
         if let Some(old) = self.block(height)? {
             ops.push(WriteBatchOp::Delete {
@@ -187,6 +197,7 @@ impl IndexerStore {
             (Cf::Transactions, tx_height_prefix(height)),
             (Cf::Transactions, event_height_prefix(height)),
             (Cf::State, activity_height_prefix(height)),
+            (Cf::State, subgraph_height_prefix(height)),
         ] {
             for (key, value) in self.engine.iterate_prefix(cf, &prefix)? {
                 ops.push(WriteBatchOp::Delete {
@@ -215,6 +226,13 @@ impl IndexerStore {
                             key: activity_agent_key(&row.agent_id, row.height, row.seq),
                         });
                     }
+                }
+                // Subgraph sweep rows point at the entity-first primary key.
+                if cf == Cf::State && prefix[0] == IndexPrefix::SubgraphEntityByHeight.byte() {
+                    ops.push(WriteBatchOp::Delete {
+                        cf: Cf::State,
+                        key: value.clone(),
+                    });
                 }
             }
         }

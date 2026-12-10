@@ -13,7 +13,7 @@
 isolation — the indexer stores ids, never keys)
 **Threat vectors:** V-21 (non-determinism), V-44 (subscription flood), V-45
 (escrow-link forgery — the indexer only records handler-verified ACP messages)
-**Spec version:** 1.0
+**Spec version:** 1.1 (BF-S4-P03 — declarative subgraphs wired end-to-end)
 
 ## 1. Overview
 
@@ -34,9 +34,11 @@ indexer DB only costs a rebuild from the chain — consensus is unaffected.
   `SCHEMA_VERSION=2`; no CF is added to `Cf::ALL` (ADR-0024 Amendment B).
 - Rows live in the existing seven CFs behind indexer-local tags
   (`IndexPrefix::Block/TxByHeight/TxById/Event/ActivityByHeight/
-  ActivityByAgent/SubgraphEntity`); the `(height, hash)` cursor lives in
-  `meta`. Every key is fixed-width big-endian → lexicographic order == numeric
-  height order.
+  ActivityByAgent/SubgraphEntity/SubgraphEntityByHeight`); the `(height, hash)`
+  cursor lives in `meta`. Every key is fixed-width big-endian → lexicographic
+  order == numeric height order. Subgraph rows have two keys in the same atomic
+  batch: an entity-first primary row and a height-first sweep row whose value
+  is the primary key (BF-S4-P03). `INDEXER_FORMAT_VERSION=4`.
 - `IndexerChainView` is the read seam over `BlockchainFacade`
   (`indexer_bridge::FacadeChainView`). `IndexerEvent` is the write seam:
   the node bridges `NodeEvent` → `IndexerEvent` through a bounded channel.
@@ -80,8 +82,9 @@ record per task under `IndexPrefix::EscrowLifecycle` plus a reverse
 `taskHash`, `agentA`, `agentB`, `state` (`Negotiated`/`Tasked`/`Settled`/
 `Revoked`/`Timeout`), `escrowTxid`, `idBytes`, `deadlineBlock`,
 `createdHeight`, `updatedHeight`. Lifecycle rows follow the node store's
-semantics: keyed by task, **not reverted on reorg**. `INDEXER_FORMAT_VERSION=2`
-(S4-ui-P02); a version-1 indexer DB is rejected with a regenerate hint.
+semantics: keyed by task, **not reverted on reorg**. The indexer format is
+fail-closed (v4 today; v2 at S4-ui-P02); an older indexer DB is rejected with
+a regenerate hint.
 
 ## 5. GraphQL API
 
@@ -89,7 +92,9 @@ Opt-in listener on `127.0.0.1:<http_port>` (default 8550), `async-graphql
 =7.0.17` + `async-graphql-axum =7.0.17`:
 
 - `POST /graphql` — `blocks(fromHeight,toHeight,limit)`,
-  `txs(...)`, `events(...)`, `agentActivity(agentId,counterparty,kind,fromHeight,
+  `txs(...)`, `events(...)`,
+  `subgraphEntities(entity,fromHeight,toHeight,first)` (BF-S4-P03),
+  `agentActivity(agentId,counterparty,kind,fromHeight,
   toHeight,limit)` and
   `escrowLifecycle(agentA,agentB,escrowTxid,state,fromHeight,toHeight,limit)`.
 - `GET /graphql/ws` — subscriptions `newHeads`, `agentActivity` (now a full
@@ -104,13 +109,25 @@ Example:
 { agentActivity(agentId: "02ab…", limit: 10) { id kind height counterparty escrowTxid } }
 ```
 
-## 6. Custom subgraphs (declarative only)
+## 6. Custom subgraphs (declarative only, wired in BF-S4-P03)
 
-A TOML document maps `contract + event(topic0)` → entity with a fixed set of
-field transforms (`topic{index}`, `data{offset,len}`, `literal{value}`). There
-is no interpreter for arbitrary code and no WASM execution; parsing rejects
-out-of-range declarations before any mapping is installed. Mapping results are
-stored under the `SubgraphEntity` key namespace and can be queried by entity.
+`[indexer] subgraph_mappings` lists explicit `.toml` files **or directories**
+(all `*.toml` inside, paths sorted). At startup each file is parsed and
+validated (non-empty contract/entity, `event` = 64 lowercase hex chars, unique
+`(contract,event)` across files, whitelisted transforms and bounded
+topic/data ranges); any error is fail-closed — the indexer/GraphQL listener is
+not started with a partially installed mapping.
+
+A rule maps `contract + event(topic0)` → entity with a fixed set of field
+transforms (`topic{index}`, `data{offset,len}`, `literal{value}`). There is no
+interpreter for arbitrary code and no WASM execution. During
+`collect_block_ops` each receipt log (while the block is the tip — see FBP 3)
+runs through the mappings in load order; the first matching rule produces one
+`SubgraphEntityRecord` per log. Rows are stored under the `SubgraphEntity`
+namespace plus the height-first `SubgraphEntityByHeight` sweep key, and are
+exposed through `subgraphEntities(...)`. A reorg deletes both halves through
+`delete_height_ops` in the same Phase A/B batch as other derived rows;
+reindexing the same height is idempotent.
 
 ## 7. Configuration `[indexer]`
 
@@ -122,6 +139,7 @@ path = "./data/indexer"  # MUST differ from [storage] path
 max_page = 100
 batch_executor = ""      # set to the deployed BatchExecutor address
 faucet_addresses = []    # hot-wallet addresses for `faucet` rows
+subgraph_mappings = []   # .toml files or directories of .toml mappings
 ```
 
 Config validation fails at load on port collisions, `max_page ∉ 1..=1000`, or
@@ -162,17 +180,39 @@ Config validation fails at load on port collisions, `max_page ∉ 1..=1000`, or
 10. **Escrow lifecycle is not reorg-aware** — `MetaLifecycleStore` has no revert
     path and the projection mirrors it; reorgs do not roll terminal states back.
     This is labelled in the console, never presented as canonical-chain truth.
-11. **`INDEXER_FORMAT_VERSION=2` is fail-closed** — old (v1) indexer databases
-    are derived transport artifacts and must be regenerated, not auto-upgraded.
+11. **`INDEXER_FORMAT_VERSION` is fail-closed** — older indexer databases are
+    derived transport artifacts and must be regenerated, not auto-upgraded
+    (v4 adds the subgraph sweep index; no rows existed under the old
+    `SubgraphEntity` tag).
+12. **No glob dependency** — `subgraph_mappings` accepts explicit files and
+    directories (sorted `*.toml`), not shell glob patterns like `path/*.toml`
+    (no new pinned crate for a config convenience).
+13. **Mappings are validated structurally, not against chain contents** —
+    an unknown contract/event is a non-matching log, i.e. produces no entity
+    row; the loader cannot know which addresses will emit logs before ingest.
+    Whitelisted transforms only; malformed declarations are typed rejects.
+14. **Subgraph rows inherit tip-only log coverage** — like `events`, mapping
+    results exist for logs observed while the block was the tip; historical
+    logs require a bootstrap/reindex at that height. No entity is fabricated
+    for logs the node never exposed.
+15. **Verification scope (BF-S4-P03)**: `cargo check --workspace`,
+    `clippy --all-targets -- -D warnings`, `cargo fmt --all -- --check`,
+    `cargo test -p strangecoin-indexer` (13) and
+    `cargo test --features indexer --test indexer` (5) are green locally;
+    a full `cargo test --workspace` was interrupted by the host's disk/link
+    budget (23 GB free, `target/` >560 GB), so the remaining suites are
+    CI-authoritative. Affected `agent_rpc`/`agent_console_e2e` targets were
+    compile-checked (`--no-run`) locally.
 
 ## 9. Verification evidence
 
 - `crates/strangecoin-indexer/src/schema.rs` — key ordering, cursor round-trip,
   agent-index grouping (determinism).
 - `crates/strangecoin-indexer/src/subgraph.rs` — declarative mapping golden +
-  out-of-range rejection.
+  out-of-range/invalid/declaration-duplicate rejection, deterministic loader.
+- `crates/strangecoin-indexer/src/schema.rs` — primary/sweep key ordering.
 - `crates/strangecoin-indexer/src/graphql.rs` — deterministic snapshot of a
-  `blocks` query (`async-graphql` in-process execution).
+  `blocks` query (and `subgraphEntities`, BF-S4-P03) with in-process execution.
 - `tests/indexer.rs` (feature `indexer`) — EventBus-driven indexing with
   idempotent reindex; reorg rollback/reindex with a switched chain view;
   two-agent ACP negotiation through the real `AcpHandler` → index →

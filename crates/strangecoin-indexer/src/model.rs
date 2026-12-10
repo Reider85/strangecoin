@@ -68,6 +68,17 @@ pub struct EventRecord {
     pub txid: String,
 }
 
+/// One row produced by a declarative subgraph mapping (BF-S4-P03). Derived
+/// API-layer JSON, never consensus state; `seq` disambiguates rows sharing a
+/// height and keeps the (height, seq) ordering deterministic.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubgraphEntityRecord {
+    pub entity: String,
+    pub height: u64,
+    pub seq: u32,
+    pub data: serde_json::Value,
+}
+
 impl TxRecord {
     /// Derive a row from a canonical transaction. `txid` uses the core
     /// canonical hash, so the row is stable across nodes.

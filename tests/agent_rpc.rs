@@ -330,6 +330,7 @@ async fn e2e_session_batch_block_indexer_activity() {
         batch_executor: target.clone(),
         faucet_addresses: Vec::new(),
         max_page: 100,
+        subgraph_mappings: Vec::new(),
     };
     let service = indexer_bridge::indexer_service(
         Arc::clone(&store),

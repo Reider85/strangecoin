@@ -1690,71 +1690,87 @@ pub async fn run_async() {
     let mut explorer_events: Option<Arc<dyn strangecoin_api::EventLogIndex>> = None;
     #[cfg(all(feature = "indexer", feature = "net"))]
     if config.indexer.enabled {
-        match crate::indexer_bridge::open_indexer_store(&config.indexer.path) {
-            Ok(store) => {
-                let options = strangecoin_indexer::IndexerOptions {
-                    batch_executor: config.indexer.batch_executor.clone(),
-                    faucet_addresses: config.indexer.faucet_addresses.clone(),
-                    max_page: config.indexer.max_page,
-                };
-                let events = crate::indexer_bridge::spawn_event_bridge(
-                    Arc::clone(&node.event_bus),
-                    Arc::clone(&shutdown),
-                );
-                let service = crate::indexer_bridge::indexer_service(
-                    Arc::clone(&store),
-                    Arc::clone(&node.blockchain),
-                    events,
-                    options.clone(),
-                    Arc::clone(&shutdown),
-                );
-                if let Err(err) = service.bootstrap() {
-                    error!(target: "indexer", %err, "indexer bootstrap failed; live events still apply");
+        'indexer: {
+            let subgraph_mappings = match strangecoin_indexer::subgraph::load_subgraph_mappings(
+                &config.indexer.subgraph_mappings,
+            ) {
+                Ok(mappings) => mappings,
+                Err(err) => {
+                    error!(target: "indexer", %err, "invalid subgraph mappings; indexer not started");
+                    break 'indexer;
                 }
-                #[cfg(all(feature = "metrics", feature = "indexer", feature = "net"))]
-                {
-                    metrics_indexer = Some(Arc::clone(&store));
-                }
-                #[cfg(all(feature = "rpc", feature = "indexer", feature = "net"))]
-                {
-                    agent_activity = Some(Arc::new(strangecoin_indexer::IndexerActivityClient {
-                        store: Arc::clone(&store),
-                    })
-                        as Arc<dyn strangecoin_api::ActivityIndex>);
-                }
-                #[cfg(all(feature = "explorer", feature = "indexer", feature = "net"))]
-                {
-                    explorer_events = Some(Arc::new(strangecoin_indexer::IndexerEventClient {
-                        store: Arc::clone(&store),
-                    })
-                        as Arc<dyn strangecoin_api::EventLogIndex>);
-                }
-                let schema_data = strangecoin_indexer::IndexerSchemaData {
-                    store,
-                    events: service.broadcast_sender(),
-                    max_page: options.max_page,
-                };
-                let schema = strangecoin_indexer::graphql::schema(schema_data);
-                tokio::spawn(async move { service.run().await });
-                let shutdown_graphql = Arc::clone(&shutdown);
-                let graphql_addr =
-                    std::net::SocketAddr::from(([127, 0, 0, 1], config.indexer.http_port));
-                tokio::spawn(async move {
-                    if let Err(err) =
-                        strangecoin_indexer::graphql::serve(schema, graphql_addr, shutdown_graphql)
-                            .await
-                    {
-                        error!(target: "indexer", %err, "GraphQL listener exited");
+            };
+            match crate::indexer_bridge::open_indexer_store(&config.indexer.path) {
+                Ok(store) => {
+                    let options = strangecoin_indexer::IndexerOptions {
+                        batch_executor: config.indexer.batch_executor.clone(),
+                        faucet_addresses: config.indexer.faucet_addresses.clone(),
+                        max_page: config.indexer.max_page,
+                        subgraph_mappings,
+                    };
+                    let events = crate::indexer_bridge::spawn_event_bridge(
+                        Arc::clone(&node.event_bus),
+                        Arc::clone(&shutdown),
+                    );
+                    let service = crate::indexer_bridge::indexer_service(
+                        Arc::clone(&store),
+                        Arc::clone(&node.blockchain),
+                        events,
+                        options.clone(),
+                        Arc::clone(&shutdown),
+                    );
+                    if let Err(err) = service.bootstrap() {
+                        error!(target: "indexer", %err, "indexer bootstrap failed; live events still apply");
                     }
-                });
-                info!(
-                    target: "indexer",
-                    http_port = config.indexer.http_port,
-                    "indexer + GraphQL listener enabled (opt-in)"
-                );
-            }
-            Err(err) => {
-                error!(target: "indexer", %err, "indexer database not opened; listener not started");
+                    #[cfg(all(feature = "metrics", feature = "indexer", feature = "net"))]
+                    {
+                        metrics_indexer = Some(Arc::clone(&store));
+                    }
+                    #[cfg(all(feature = "rpc", feature = "indexer", feature = "net"))]
+                    {
+                        agent_activity =
+                            Some(Arc::new(strangecoin_indexer::IndexerActivityClient {
+                                store: Arc::clone(&store),
+                            })
+                                as Arc<dyn strangecoin_api::ActivityIndex>);
+                    }
+                    #[cfg(all(feature = "explorer", feature = "indexer", feature = "net"))]
+                    {
+                        explorer_events = Some(Arc::new(strangecoin_indexer::IndexerEventClient {
+                            store: Arc::clone(&store),
+                        })
+                            as Arc<dyn strangecoin_api::EventLogIndex>);
+                    }
+                    let schema_data = strangecoin_indexer::IndexerSchemaData {
+                        store,
+                        events: service.broadcast_sender(),
+                        max_page: options.max_page,
+                    };
+                    let schema = strangecoin_indexer::graphql::schema(schema_data);
+                    tokio::spawn(async move { service.run().await });
+                    let shutdown_graphql = Arc::clone(&shutdown);
+                    let graphql_addr =
+                        std::net::SocketAddr::from(([127, 0, 0, 1], config.indexer.http_port));
+                    tokio::spawn(async move {
+                        if let Err(err) = strangecoin_indexer::graphql::serve(
+                            schema,
+                            graphql_addr,
+                            shutdown_graphql,
+                        )
+                        .await
+                        {
+                            error!(target: "indexer", %err, "GraphQL listener exited");
+                        }
+                    });
+                    info!(
+                        target: "indexer",
+                        http_port = config.indexer.http_port,
+                        "indexer + GraphQL listener enabled (opt-in)"
+                    );
+                }
+                Err(err) => {
+                    error!(target: "indexer", %err, "indexer database not opened; listener not started");
+                }
             }
         }
     }

@@ -169,6 +169,7 @@ impl Env {
                 batch_executor: String::new(),
                 faucet_addresses: Vec::new(),
                 max_page: 100,
+                subgraph_mappings: Vec::new(),
             },
             Arc::clone(&shutdown),
         );
