@@ -183,6 +183,7 @@ path = "tests/docs_quickstart_smoke.rs"
 # rebuilds for a hard cap on that growth; the one-time invalidation after
 # this change is a normal partial rebuild. See AGENTS.md "Disk budget".
 incremental = false
+strip = "debuginfo"
 
 [profile.release]
 lto = true
