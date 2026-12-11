@@ -90,7 +90,8 @@ struct Handles {
     indexer_cursor: IntGauge,
     indexer_available: IntGauge,
     faucet_available: IntGauge,
-    tip_lag_available: IntGauge,
+    tip_lag_blocks: IntGauge,
+    sync_status: IntGauge,
 }
 
 pub struct MetricsContext {
@@ -299,12 +300,17 @@ impl Metrics {
             faucet_available: int_gauge(
                 &registry,
                 "strangecoin_faucet_available",
-                "Always 0: faucet is a separate process",
+                "1 after the last observed healthy faucet check in this process (0: no faucet handle attached)",
             ),
-            tip_lag_available: int_gauge(
+            tip_lag_blocks: int_gauge(
                 &registry,
-                "strangecoin_tip_lag_available",
-                "Always 0: remote peer heights are not retained",
+                "strangecoin_tip_lag_blocks",
+                "max(0, remote tip height - local tip height) from the last sync round",
+            ),
+            sync_status: int_gauge(
+                &registry,
+                "strangecoin_sync_status",
+                "Sync state: 0=idle, 1=bootstrapping, 2=synced, 3=stale (NodeEvent::SyncProgress)",
             ),
         };
         Self {
@@ -333,6 +339,17 @@ impl Metrics {
             NodeEvent::MiningFinished => self.handles.mining_finished.inc(),
             NodeEvent::PeerScoreChanged { .. } => {}
             NodeEvent::StatePersisted { .. } => self.handles.state_persisted.inc(),
+            NodeEvent::SyncProgress {
+                local_height,
+                remote_height,
+                status,
+            } => {
+                let lag = remote_height
+                    .map(|remote| remote.saturating_sub(*local_height))
+                    .unwrap_or(0);
+                self.handles.tip_lag_blocks.set(lag as i64);
+                self.handles.sync_status.set(status.as_code());
+            }
             #[cfg(feature = "indexer")]
             NodeEvent::AcpActivity { .. } => {}
             #[cfg(feature = "indexer")]
@@ -349,9 +366,28 @@ impl Metrics {
         self.handles.sync_rounds.inc();
     }
 
+    /// BF-S4-P04: observation-only feeder for the faucet health check. Gauges
+    /// are process-local; with no feeder attached the value stays 0 and the
+    /// metric help text says why (no fabricated health).
+    pub fn record_faucet_health(&self, available: bool) {
+        self.handles.faucet_available.set(i64::from(available));
+    }
+
+    /// BF-S4-P04: direct sync-state feeder (tests and in-process adapters).
+    pub fn record_sync_state(
+        &self,
+        local_height: u64,
+        remote_height: Option<u64>,
+        status: crate::events::SyncStatus,
+    ) {
+        let lag = remote_height
+            .map(|remote| remote.saturating_sub(local_height))
+            .unwrap_or(0);
+        self.handles.tip_lag_blocks.set(lag as i64);
+        self.handles.sync_status.set(status.as_code());
+    }
+
     fn refresh(&self) {
-        self.handles.faucet_available.set(0);
-        self.handles.tip_lag_available.set(0);
         let Some(context) = self.context.get() else {
             return;
         };
@@ -560,6 +596,41 @@ mod tests {
         assert!(first.contains("strangecoin_blocks_applied_total 2"));
         assert!(first.contains("strangecoin_mempool_evictions_total 1"));
         assert!(first.contains("strangecoin_faucet_available 0"));
-        assert!(first.contains("strangecoin_tip_lag_available 0"));
+        assert!(first.contains("strangecoin_tip_lag_blocks 0"));
+        assert!(first.contains("strangecoin_sync_status 0"));
+    }
+
+    #[test]
+    fn sync_event_drives_lag_and_status() {
+        let metrics = Metrics::fixture();
+        metrics.record_event(&NodeEvent::SyncProgress {
+            local_height: 10,
+            remote_height: Some(14),
+            status: crate::events::SyncStatus::Stale,
+        });
+        let body = String::from_utf8(metrics.encode()).unwrap();
+        assert!(body.contains("strangecoin_tip_lag_blocks 4"));
+        assert!(body.contains("strangecoin_sync_status 3"));
+
+        metrics.record_sync_state(14, None, crate::events::SyncStatus::Synced);
+        let body = String::from_utf8(metrics.encode()).unwrap();
+        assert!(body.contains("strangecoin_tip_lag_blocks 0"));
+        assert!(body.contains("strangecoin_sync_status 2"));
+    }
+
+    #[test]
+    fn faucet_health_feeder_changes_the_gauge() {
+        let metrics = Metrics::fixture();
+        assert!(String::from_utf8(metrics.encode())
+            .unwrap()
+            .contains("strangecoin_faucet_available 0"));
+        metrics.record_faucet_health(true);
+        assert!(String::from_utf8(metrics.encode())
+            .unwrap()
+            .contains("strangecoin_faucet_available 1"));
+        metrics.record_faucet_health(false);
+        assert!(String::from_utf8(metrics.encode())
+            .unwrap()
+            .contains("strangecoin_faucet_available 0"));
     }
 }

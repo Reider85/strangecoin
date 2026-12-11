@@ -24,6 +24,14 @@
 
 pub mod blockchain_view;
 pub mod discovery;
+
+/// BF-S4-P04: deterministic trace-id derivation for the ACP handler span.
+/// Same domain/key -> same id on every node (no wall clock, no RNG).
+pub(crate) fn trace_id(domain: &str, key: &str) -> String {
+    let digest = blake3::hash(format!("{domain}:{key}").as_bytes());
+    hex::encode(digest.as_bytes())[..16].to_string()
+}
+
 pub mod error;
 pub mod gossip;
 pub mod noise;

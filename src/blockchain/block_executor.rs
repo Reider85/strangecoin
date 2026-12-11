@@ -125,6 +125,14 @@ pub fn validate_and_apply(
     block: &Block,
     view: &BlockView<'_>,
 ) -> Result<State, StrangecoinError> {
+    // BF-S4-P04: OTel correlation span; the key is the canonical block hash,
+    // so replay and live adoption of the same block share a trace id.
+    let _span = tracing::info_span!(
+        "block_executor.apply",
+        trace_id = %crate::trace_id("block", &block.hash),
+        height = block.index,
+    )
+    .entered();
     // Invariant #7 / P12 (BUG-S1-006): bound block and per-transaction sizes
     // before any other validation. Wire parsing already enforces these limits,
     // but a `ChainSnapshot` deserialized and adopted through `adopt_candidate`

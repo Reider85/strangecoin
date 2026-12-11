@@ -334,6 +334,10 @@ pub struct MetricsConfig {
     pub enabled: bool,
     #[serde(default = "default_metrics_port")]
     pub port: u16,
+    /// BF-S4-P04: optional OTLP/gRPC collector endpoint (e.g.
+    /// `http://127.0.0.1:4317`). `None` keeps the local span ring only.
+    #[serde(default)]
+    pub otlp_endpoint: Option<String>,
 }
 
 fn default_metrics_port() -> u16 {
@@ -345,6 +349,7 @@ impl Default for MetricsConfig {
         Self {
             enabled: false,
             port: default_metrics_port(),
+            otlp_endpoint: None,
         }
     }
 }
@@ -1223,6 +1228,16 @@ impl Config {
             return Err(StrangecoinError::ConfigError(
                 "metrics.port must be non-zero and distinct from rpc/explorer/indexer ports".into(),
             ));
+        }
+        if let Some(endpoint) = &self.metrics.otlp_endpoint {
+            let valid = (endpoint.starts_with("http://") || endpoint.starts_with("https://"))
+                && endpoint.len() > "http://".len()
+                && !endpoint.chars().any(char::is_whitespace);
+            if !valid {
+                return Err(StrangecoinError::ConfigError(
+                    "metrics.otlp_endpoint must be an http(s) URL without whitespace".into(),
+                ));
+            }
         }
         // AI-P06: the agent listener gets its own port; never collide with a
         // listener that may already be bound by this node.
@@ -2372,11 +2387,16 @@ path = "./data/rocksdb"
 [metrics]
 enabled = true
 port = 9600
+otlp_endpoint = "http://127.0.0.1:4317"
 "#,
         )
         .expect("metrics table");
         assert!(parsed.metrics.enabled);
         assert_eq!(parsed.metrics.port, 9600);
+        assert_eq!(
+            parsed.metrics.otlp_endpoint.as_deref(),
+            Some("http://127.0.0.1:4317")
+        );
         parsed
             .validate()
             .expect("parsed metrics table must validate");
@@ -2398,6 +2418,18 @@ port = 9600
         cfg.metrics.enabled = true;
         cfg.metrics.port = 9595;
         cfg.validate().expect("opt-in metrics table must validate");
+    }
+
+    #[test]
+    fn metrics_otlp_endpoint_is_validated() {
+        let mut cfg = Config::default();
+        cfg.metrics.otlp_endpoint = Some("ftp://collector:4317".into());
+        assert!(cfg.validate().is_err());
+        cfg.metrics.otlp_endpoint = Some("http://collector:4317".into());
+        cfg.validate().expect("http OTLP endpoint must validate");
+        cfg.metrics.otlp_endpoint = None;
+        cfg.validate()
+            .expect("absent OTLP endpoint keeps the local ring");
     }
 
     #[test]

@@ -2,74 +2,103 @@
   "title": "Strangecoin node — S4-core-P08",
   "uid": "strangecoin-node-metrics",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": { "selected": true, "text": "Prometheus", "value": "Prometheus" }
+      },
+      {
+        "name": "job",
+        "type": "query",
+        "query": "label_values(strangecoin_tip_height, job)",
+        "refresh": 1,
+        "includeAll": true,
+        "multi": true,
+        "current": { "selected": true, "text": "All", "value": "$__all" }
+      },
+      {
+        "name": "instance",
+        "type": "query",
+        "query": "label_values(strangecoin_tip_height{job=~\"$job\"}, instance)",
+        "refresh": 1,
+        "includeAll": true,
+        "multi": true,
+        "current": { "selected": true, "text": "All", "value": "$__all" }
+      }
+    ]
+  },
   "panels": [
     {
       "type": "stat",
       "title": "Tip height",
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
-      "targets": [{ "expr": "strangecoin_tip_height", "refId": "A" }]
+      "targets": [{ "expr": "strangecoin_tip_height{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "A" }]
     },
     {
       "type": "stat",
       "title": "Connected peers",
       "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
-      "targets": [{ "expr": "strangecoin_peers_connected", "refId": "A" }]
+      "targets": [{ "expr": "strangecoin_peers_connected{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "A" }]
     },
     {
       "type": "stat",
       "title": "Mempool",
       "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
-      "targets": [{ "expr": "strangecoin_mempool_txs", "refId": "A" }]
+      "targets": [{ "expr": "strangecoin_mempool_txs{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "A" }]
     },
     {
       "type": "stat",
       "title": "Banned peers",
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
-      "targets": [{ "expr": "strangecoin_peers_banned", "refId": "A" }]
+      "targets": [{ "expr": "strangecoin_peers_banned{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "title": "Blocks applied / rate",
       "gridPos": { "h": 8, "w": 8, "x": 0, "y": 4 },
-      "targets": [{ "expr": "rate(strangecoin_blocks_applied_total[5m])", "refId": "A" }]
+      "targets": [{ "expr": "rate(strangecoin_blocks_applied_total{job=~\"$job\",instance=~\"$instance\"}[5m])", "datasource": "${datasource}", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "title": "Block timestamp delta",
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 4 },
-      "targets": [{ "expr": "strangecoin_block_time_seconds", "refId": "A" }]
+      "targets": [{ "expr": "strangecoin_block_time_seconds{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "title": "RPC latency p99",
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 4 },
-      "targets": [{ "expr": "histogram_quantile(0.99, rate(strangecoin_rpc_request_duration_seconds_bucket[5m]))", "refId": "A" }]
+      "targets": [{ "expr": "histogram_quantile(0.99, rate(strangecoin_rpc_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\"}[5m]))", "datasource": "${datasource}", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "title": "MCP / ACP request rate",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
       "targets": [
-        { "expr": "rate(strangecoin_mcp_requests_total[5m])", "refId": "A" },
-        { "expr": "rate(strangecoin_acp_accepted_total[5m])", "refId": "B" }
+        { "expr": "rate(strangecoin_mcp_requests_total{job=~\"$job\",instance=~\"$instance\"}[5m])", "datasource": "${datasource}", "refId": "A" },
+        { "expr": "rate(strangecoin_acp_accepted_total{job=~\"$job\",instance=~\"$instance\"}[5m])", "datasource": "${datasource}", "refId": "B" }
       ]
     },
     {
       "type": "timeseries",
       "title": "Storage CF live size",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
-      "targets": [{ "expr": "strangecoin_storage_cf_*_size_bytes", "refId": "A" }]
+      "targets": [{ "expr": "{__name__=~\"strangecoin_storage_cf_.*_size_bytes\",job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "A" }]
     },
     {
       "type": "stat",
-      "title": "Indexer / faucet / tip-lag availability",
+      "title": "Indexer / faucet / sync status / tip lag",
       "gridPos": { "h": 4, "w": 24, "x": 0, "y": 20 },
       "targets": [
-        { "expr": "strangecoin_indexer_available", "refId": "A" },
-        { "expr": "strangecoin_faucet_available", "refId": "B" },
-        { "expr": "strangecoin_tip_lag_available", "refId": "C" }
+        { "expr": "strangecoin_indexer_available{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "A" },
+        { "expr": "strangecoin_faucet_available{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "B" },
+        { "expr": "strangecoin_sync_status{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "C" },
+        { "expr": "strangecoin_tip_lag_blocks{job=~\"$job\",instance=~\"$instance\"}", "datasource": "${datasource}", "refId": "D" }
       ]
     }
   ]

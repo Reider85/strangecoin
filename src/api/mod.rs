@@ -357,6 +357,9 @@ impl EventDigest {
                 self.state_persisted += 1;
                 self.last_height = *height;
             }
+            NodeEvent::SyncProgress { local_height, .. } => {
+                self.last_height = *local_height;
+            }
             NodeEvent::MiningStarted | NodeEvent::MiningFinished => {}
             #[cfg(feature = "indexer")]
             NodeEvent::AcpActivity { .. } => {}

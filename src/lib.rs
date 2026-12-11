@@ -12,6 +12,14 @@ use tracing::{debug, error, info, warn, Instrument};
 
 use crate::network::sync_engine::{Inbox, Incoming};
 
+/// BF-S4-P04: deterministic correlation id for tracing spans. Derived from
+/// domain data only (no clock, no RNG), so the same logical block or sync
+/// round yields the same id across runs and nodes.
+pub fn trace_id(domain: &str, key: &str) -> String {
+    let digest = blake3::hash(format!("{domain}:{key}").as_bytes());
+    hex::encode(digest.as_bytes())[..16].to_string()
+}
+
 pub mod acp;
 pub mod address;
 pub mod api;
@@ -719,6 +727,18 @@ impl Node {
     /// no `UPDATE_BLOCKCHAIN` gossip push and no `GET_BLOCKCHAIN` fallback
     /// anymore — headers-first is the only sync path.
     pub async fn sync_blockchain(&mut self) {
+        let local_tip_at_start = self.blockchain.chain_snapshot().len().saturating_sub(1) as u64;
+        // BF-S4-P04: one span per sync round. `Instrument` (not `.entered()`)
+        // keeps the spawned future `Send` while nested wire spans inherit the
+        // trace context within the same task.
+        let span = tracing::info_span!(
+            "sync_engine.round",
+            trace_id = %crate::trace_id("sync", &format!("{}:{}", self.network_id, local_tip_at_start)),
+        );
+        self.sync_blockchain_inner().instrument(span).await;
+    }
+
+    async fn sync_blockchain_inner(&mut self) {
         let start_time = SystemTime::now();
         let rate_limiter = Arc::clone(&self.rate_limiter);
         let shutdown = Arc::clone(&self.shutdown);
@@ -735,6 +755,10 @@ impl Node {
             .cloned()
             .collect();
         info!(peers = ?peers, "Список пиров для синхронизации");
+        // BF-S4-P04: the peer's tip height is derived from the downloaded
+        // candidate (the old code discarded it after enqueuing). No wall
+        // clock and no RNG — heights are consensus fields.
+        let mut remote_tip: Option<u64> = None;
 
         for peer in peers.iter() {
             if shutdown.load(Ordering::Relaxed) {
@@ -773,6 +797,7 @@ impl Node {
             {
                 Ok(outcome) => {
                     if let Some(candidate) = outcome.candidate {
+                        remote_tip = candidate.last().map(|block| block.index);
                         info!(
                             peer = %peer,
                             headers = outcome.headers_ingested,
@@ -812,6 +837,21 @@ impl Node {
                 }
             }
         }
+        let local_height = blockchain.chain_snapshot().len().saturating_sub(1) as u64;
+        let status = if peers.is_empty() {
+            events::SyncStatus::Idle
+        } else if remote_tip.is_some() {
+            events::SyncStatus::Stale
+        } else if local_height == 0 {
+            events::SyncStatus::Bootstrapping
+        } else {
+            events::SyncStatus::Synced
+        };
+        self.event_bus.publish(events::NodeEvent::SyncProgress {
+            local_height,
+            remote_height: remote_tip,
+            status,
+        });
         let duration = SystemTime::now()
             .duration_since(start_time)
             .unwrap()
@@ -1246,10 +1286,6 @@ pub async fn run_async() {
     // AI-P02 (spec mcp_server.md §4.1): `--mcp-stdio` hands stdout to the
     // MCP JSON-RPC stream — tracing must go to stderr in that mode (the
     // fmt writer defaults to stdout).
-    #[cfg(feature = "metrics-otel")]
-    {
-        crate::metrics_otel::install();
-    }
     #[cfg(not(feature = "metrics-otel"))]
     {
         let tracing_builder = tracing_subscriber::fmt()
@@ -1399,6 +1435,15 @@ pub async fn run_async() {
     } else {
         crate::config::Config::default()
     };
+
+    // BF-S4-P04: the OTel subscriber needs the resolved [metrics] config,
+    // so it is installed here rather than before config loading. In OTel
+    // mode early startup logs (before this point) are not emitted — FBP in
+    // docs/spec/metrics.md.
+    #[cfg(feature = "metrics-otel")]
+    {
+        crate::metrics_otel::install(config.metrics.otlp_endpoint.as_deref());
+    }
 
     // AI-P02 (ADR-0029, spec mcp_server.md §4.1): `--mcp-stdio` — MCP-only
     // child process over stdin/stdout; no P2P/mining/network services start.

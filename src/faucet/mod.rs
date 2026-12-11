@@ -135,13 +135,16 @@ async fn serve(args: &[String]) -> Result<(), FaucetError> {
         config.requests_per_ip_per_day,
         config.requests_per_address_per_day,
     )?);
-    let state = Arc::new(FaucetState::new(
+    let state = FaucetState::new(
         config.clone(),
         Ledger::rpc(config.rpc_addr()?),
         wallet,
         limiter,
         captcha,
-    ));
+    );
+    #[cfg(feature = "metrics")]
+    let state = state.with_metrics(Arc::new(crate::metrics::Metrics::new()));
+    let state = Arc::new(state);
     let listener = TcpListener::bind(config.listen()?).await?;
     info!(target: "faucet", addr = %listener.local_addr()?, chain_id = config.chain_id, "faucet listening");
     if config.chain_id == strangecoin_core::consensus::CHAIN_ID_REGTEST {

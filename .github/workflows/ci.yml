@@ -243,10 +243,11 @@ jobs:
       - name: Explorer OpenAPI sync gate (S4-core-P05)
         run: cargo test -p strangecoin-api --features explorer --test explorer_openapi_sync
 
-      - name: Metrics opt-in gate (S4-core-P08)
+      - name: Metrics opt-in gate (S4-core-P08, BF-S4-P04)
         run: |
           cargo check --features metrics,metrics-otel
           cargo test --features metrics --test metrics
+          cargo test --features metrics,metrics-otel --lib metrics_otel
 
       # S4-ui-P02: the agent console consumes real indexer rows. The e2e
       # drives two agents through the real ACP handler + settlement and
@@ -639,6 +640,21 @@ jobs:
           "$py" docs-site/generate.py --root . --version v4.0.0-stage4 --check
           "$py" docs-site/check_links.py docs-site/src
           "$py" docs-site/check_snippets.py --root .
+
+      # BF-S4-P04: PromQL sanity gate (parser stub, no promtool dependency).
+      - name: "PromQL dashboard sanity (BF-S4-P04)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
+            py=python3
+          elif command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then
+            py=python
+          else
+            echo "::error::no working python interpreter (python3/python)"
+            exit 1
+          fi
+          "$py" scripts/dev/check_promql.py
 
   # S4-res-P04: static validation of the ops artifacts. Full `docker compose up`
   # smoke and a live release dispatch are intentionally NOT in push CI — they

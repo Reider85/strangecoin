@@ -376,6 +376,15 @@ impl AcpHandler {
     /// by the connection loop). Every refusal charges the peer exactly per
     /// the variant's scoring class — see [`AcpReject`].
     pub fn handle(&self, payload: &[u8], peer: NodeId) -> Result<AcpAccepted, AcpReject> {
+        // BF-S4-P04: OTel span keyed by the frame digest — the same message
+        // relayed through a second node keeps the same correlation id.
+        let digest = blake3::hash(payload);
+        let _span = tracing::info_span!(
+            "acp::handler",
+            trace_id = %crate::trace_id("acp", &hex::encode(digest.as_bytes())),
+            peer = %peer,
+        )
+        .entered();
         let started = Instant::now();
         let result = self.handle_inner(payload, peer);
         if let Some(sink) = &self.metrics_sink {

@@ -99,7 +99,8 @@ fn metrics_endpoint_is_opt_in_read_only_and_exposes_the_declared_series() {
         "strangecoin_acp_duration_seconds",
         "strangecoin_indexer_available",
         "strangecoin_faucet_available",
-        "strangecoin_tip_lag_available",
+        "strangecoin_tip_lag_blocks",
+        "strangecoin_sync_status",
     ] {
         assert!(body.contains(name), "missing metric {name}");
     }

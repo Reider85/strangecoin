@@ -65,6 +65,11 @@ pub struct FaucetState<E: StorageEngine> {
     pub wallet: HotWallet,
     pub limiter: Arc<FaucetLimiter<E>>,
     pub captcha: Captcha,
+    /// BF-S4-P04: optional in-process metrics handle. The health gauge changes
+    /// only after a real `/status` or `/fund` check; without a handle it stays
+    /// 0 (documented in the metric help text, never fabricated).
+    #[cfg(feature = "metrics")]
+    pub metrics: Option<Arc<crate::metrics::Metrics>>,
 }
 
 impl<E: StorageEngine> FaucetState<E> {
@@ -81,7 +86,15 @@ impl<E: StorageEngine> FaucetState<E> {
             wallet,
             limiter,
             captcha,
+            #[cfg(feature = "metrics")]
+            metrics: None,
         }
+    }
+
+    #[cfg(feature = "metrics")]
+    pub fn with_metrics(mut self, metrics: Arc<crate::metrics::Metrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     pub async fn status(&self) -> Result<Value, FaucetError> {
@@ -184,6 +197,10 @@ async fn fund_handler<E: StorageEngine + 'static>(
         Ok(ip) => state.fund(&ip, &request).await,
         Err(error) => Err(error),
     };
+    #[cfg(feature = "metrics")]
+    if let Some(metrics) = state.metrics.as_ref() {
+        metrics.record_faucet_health(result.is_ok());
+    }
     respond(result, &state.config)
 }
 
@@ -191,6 +208,16 @@ async fn status_handler<E: StorageEngine + 'static>(
     State(state): State<Arc<FaucetState<E>>>,
 ) -> impl IntoResponse {
     let result = state.status().await;
+    #[cfg(feature = "metrics")]
+    if let Some(metrics) = state.metrics.as_ref() {
+        let healthy = result
+            .as_ref()
+            .ok()
+            .and_then(|value| value.get("funds_available"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        metrics.record_faucet_health(healthy);
+    }
     respond(result, &state.config)
 }
 

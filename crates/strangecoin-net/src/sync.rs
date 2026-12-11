@@ -28,7 +28,7 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, warn, Instrument};
 
 use crate::error::NetError;
 use crate::noise::{NodeKeypair, NoiseHandshake, NoiseTransport};
@@ -293,6 +293,26 @@ pub struct SyncOutcome {
 /// the caller's job. Every socket operation is bounded by
 /// [`SYNC_IO_TIMEOUT`]; the shutdown flag is polled between phases.
 pub async fn sync_headers_first(
+    addr: SocketAddr,
+    network_id: u32,
+    identity: &NodeKeypair,
+    local_chain: &[Block],
+    shutdown: &Arc<AtomicBool>,
+) -> Result<SyncOutcome, NetError> {
+    // BF-S4-P04: nested span. `Instrument` keeps the future `Send` while the
+    // root `sync_engine.round` span from the caller stays the parent.
+    let local_tip = local_chain.len().saturating_sub(1) as u64;
+    let span = tracing::info_span!(
+        "sync_engine.wire",
+        trace_id = %crate::trace_id("sync-wire", &format!("{}:{}:{}", network_id, addr, local_tip)),
+        peer = %addr,
+    );
+    sync_headers_first_inner(addr, network_id, identity, local_chain, shutdown)
+        .instrument(span)
+        .await
+}
+
+async fn sync_headers_first_inner(
     addr: SocketAddr,
     network_id: u32,
     identity: &NodeKeypair,

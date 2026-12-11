@@ -10,10 +10,13 @@ Status: Implemented (Stage 4 core track). Источник: `analytics/prompt-st
 [metrics]
 enabled = false   # по умолчанию выключено; явный opt-in оператора
 port = 9595       # loopback 127.0.0.1, должен отличаться от rpc/ws/explorer/indexer
+otlp_endpoint = "http://127.0.0.1:4317"  # BF-S4-P04: опциональный OTLP/gRPC коллектор
 ```
 
-Валидация в `Config::validate` — fail-at-load (порт ненулевой и не коллидирует с другими
-листенерами), включая выключенный режим (прецедент `[rpc]`/`[explorer]`). Миграция config.json →
+`otlp_endpoint` по умолчанию отсутствует — работает только локальный span ring. Валидация в
+`Config::validate` — fail-at-load (порт ненулевой и не коллидирует с другими листенерами;
+endpoint — http(s) URL без пробелов), включая выключенный режим (прецедент `[rpc]`/`[explorer]`).
+Миграция config.json →
 config.toml пишет `[metrics]` по умолчанию (listener off).
 
 `GET /metrics` — read-only, `text/plain; version=0.0.4; charset=utf-8`; любой не-GET → 405.
@@ -39,10 +42,11 @@ Graceful shutdown через общий `Arc<AtomicBool>` (100 ms poll), как 
 | `rpc_requests_total` / `rpc_errors_total` / `rpc_request_duration_seconds` | counter/histogram | обёртка `execute_one` (`strangecoin-api`) |
 | `mcp_requests_total` / `mcp_errors_total` / `mcp_request_duration_seconds` | counter/histogram | `McpServer::handle` (`strangecoin-mcp`) |
 | `acp_accepted_total` / `acp_rejected_total` / `acp_duration_seconds` | counter/histogram | `AcpHandler::handle` (`strangecoin-net`, `AcpMetricsSink`) |
-| `sync_rounds_total` | counter | sync-task loop ( ADR-0007 ) |
+| `sync_rounds_total` | counter | sync-task loop (ADR-0007) |
+| `sync_status` | gauge | `NodeEvent::SyncProgress`: 0=idle, 1=bootstrapping, 2=synced, 3=stale |
+| `tip_lag_blocks` | gauge | `max(0, remote_height - local_height)` из того же события (height-derived, без wall clock) |
 | `indexer_cursor_height` / `indexer_available` | gauge | `IndexerStore::cursor()` при `[indexer] enabled`; иначе `available=0` |
-| `faucet_available` | gauge | всегда `0` — faucet отдельный процесс, узел не имеет его состояния |
-| `tip_lag_available` | gauge | всегда `0` — удалённая высота из HELLO не сохраняется (честный маркер) |
+| `faucet_available` | gauge | `record_faucet_health(bool)` после реальной проверки `/status` или `/fund` в том же процессе; без подключённого handle остаётся `0` (причина в help-строке) |
 
 Гистограммы latencies: фиксированные buckets `0.001/0.005/0.01/0.05/0.25/1.0` сек.
 Distribution score — пять именованных gauge-бакетов (без динамических label'ов, чтобы
@@ -62,11 +66,23 @@ exposition был byte-identical). `Instant` используется **толь
 ## 4. OpenTelemetry (опционально)
 
 Фича `metrics-otel` (не в `default`) ставит `tracing-opentelemetry` слой поверх
-`tracing_subscriber::registry()` и `SdkTracerProvider` с **локальным** SpanExporter
-(структурные `tracing::debug!` + bounded ring на 256 span'ов для тестов). Удалённый OTLP-
-коллектор не настраивается — см. FBP-6. spans коррелируются по trace id между
-`block_executor`, `sync_engine` и `acp::handler` через уже существующие `tracing`-спаны.
-В OTel-режиме логи идут в stderr (включая `--mcp-stdio`), чтобы не портить stdout протокола.
+`tracing_subscriber::registry()` и `SdkTracerProvider`. Всегда подключён **локальный** SpanExporter
+(структурные `tracing::debug!` + bounded ring на 256 span'ов для тестов); при заданном
+`[metrics] otlp_endpoint` дополнительно подключается OTLP/gRPC batch-экспортер (`grpc-tonic`).
+
+BF-S4-P04 инструментированы три точки: `block_executor.apply` (`validate_and_apply`),
+`sync_engine.round` (`Node::sync_blockchain`, вложенный `sync_engine.wire` в `strangecoin-net`)
+и `acp::handler` (`AcpHandler::handle`). Каждый span несёт **явное поле `trace_id`**,
+детерминированно выведенное из доменных данных (`blake3(domain ‖ key)`, 16 hex-символов):
+хэш блока для apply, `network_id:local_tip` для раунда, дайджест кадра для ACP. Это
+даёт корреляцию между спанами одного логического события без системных часов, RNG и без
+изменения wire-формата. Это **не** автоматическая W3C `traceparent`-пропагация: OTel `trace_id`
+у независимых root-спанов различается, а поле `trace_id` хранится в ring как третья колонка
+`name:otel_trace_id:correlation` (юнит-тест проверяет общий correlation у трёх спанов).
+
+OTel-подписчик ставится после загрузки `config.toml` (endpoint нужен до сборки провайдера),
+поэтому ранние логи до этой точки в OTel-режиме не выводятся — FBP-9. В OTel-режиме логи идут
+в stderr (включая `--mcp-stdio`), чтобы не портить stdout протокола.
 
 ## 5. Зафиксированные отклонения (FBP)
 
@@ -80,13 +96,21 @@ exposition был byte-identical). `Instant` используется **толь
 3. Нет per-method label'ов: агрегированные счётчики детерминированы по порядку вывода
    (требование V-21 / invariant #23).
 4. Счётчики не персистятся (restart = 0); это observation-only series, не источник биллинга.
-5. `sync_percent` не фабрикуется: вместо него `sync_rounds_total`; `tip_lag` помечен
-   `tip_lag_available 0`, т.к. удалённая высота отбрасывается в `PeerManager`.
-6. OTel-экспортер локальный (debug + ring), без OTLP-сети; удалённый коллектор — Stage 4+
-   residual (честная пометка в спецификации, не «живой» трейсинг в коллектор).
-7. `faucet_available` всегда 0: faucet — отдельный бинарь, у узла нет его состояния;
-   реальный health доступен через `GET /status` самого faucet'а.
+5. `sync_percent` не фабрикуется: вместо него `sync_rounds_total`; BF-S4-P04 добавил
+   `sync_status` и `tip_lag_blocks` из `NodeEvent::SyncProgress` (удалённая высота берётся
+   из скачанного кандидата, а не из отброшенного HELLO). Старый маркер `tip_lag_available` удалён.
+6. Локальный exporter (debug + ring) сохраняется всегда; OTLP-сеть включается только при
+   явном `[metrics] otlp_endpoint`. Живой коллектор в локальной верификации отсутствует —
+   проверяется только сборка exporter'а и валидация endpoint'а (CI-only transport).
+7. `faucet_available` остаётся `0` без подключённого в-process handle: faucet — отдельный бинарь,
+   у узла нет его состояния. При подключённом handle значение меняется только после реального
+   `GET /status` / `POST /fund`; реальный health всегда доступен через `GET /status` faucet'а.
 8. CF size — RocksDB `estimate-live-data-size` (оценка движка), не точный `du` файлов.
+9. BF-S4-P04: `opentelemetry-otlp =0.31.0` pinned в той же линейке, что `opentelemetry_sdk`
+   (bump — только по pin policy); OTel-подписчик ставится после config load, ранние логи теряются.
+   Претензия аудита про «битый `rate(...])`» в dashboard не воспроизвелась: все `rate()` уже
+   имели `[5m]` и в HEAD, и в коммите `8678ecd`; исправлен реально невалидный wildcard в
+   имени метрики (`__name__=~"..."`) и добавлены переменные `datasource`/`job`/`instance`.
 
 ## 6. Верификация
 
@@ -94,7 +118,13 @@ exposition был byte-identical). `Instant` используется **толь
   root e2e `tests/metrics.rs` с реальным подпроцессом узла).
 - `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all -- --check`.
 - `cargo check --features metrics,metrics-otel` — отдельная проверка OTel-ветки (не default).
+- `cargo test --features metrics,metrics-otel --lib metrics_otel` — span-корреляция в ring.
+- `python scripts/dev/check_promql.py` — CI-гейт `source-gates` (parser-stub вместо promtool;
+  promtool в репозиторий не вводится).
 
 ## 7. Evidence
 
-(заполняется по факту прогонов в этом коммите)
+BF-S4-P04 (локально, Windows host): `cargo check --workspace`, `cargo test --workspace` (чанками),
+`cargo clippy --all-targets -- -D warnings`, `cargo test --features metrics,metrics-otel --lib metrics_otel`,
+`python scripts/dev/check_promql.py` — зелёные. Прогон OTLP против живого коллектора и CI-джобы
+ локально неверифицируемы (нет коллектора и `gh`).

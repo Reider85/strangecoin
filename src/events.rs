@@ -9,6 +9,36 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Причина [`NodeEvent::TxRejected`] для tx, вытесненных RBF-заменой.
 pub const REASON_REPLACED: &str = "Replaced";
 
+/// BF-S4-P04: состояние синхронизации для observation-слоя метрик.
+/// Значения детерминированы: коды фиксированы, без wall clock и RNG.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncStatus {
+    Idle,
+    Bootstrapping,
+    Synced,
+    Stale,
+}
+
+impl SyncStatus {
+    pub fn as_code(self) -> i64 {
+        match self {
+            SyncStatus::Idle => 0,
+            SyncStatus::Bootstrapping => 1,
+            SyncStatus::Synced => 2,
+            SyncStatus::Stale => 3,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyncStatus::Idle => "idle",
+            SyncStatus::Bootstrapping => "bootstrapping",
+            SyncStatus::Synced => "synced",
+            SyncStatus::Stale => "stale",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum NodeEvent {
     BlockApplied {
@@ -34,6 +64,13 @@ pub enum NodeEvent {
     },
     StatePersisted {
         height: u64,
+    },
+    /// BF-S4-P04: one completed sync round. `remote_height: None` means no
+    /// peer advertised a better branch. All fields are height-derived.
+    SyncProgress {
+        local_height: u64,
+        remote_height: Option<u64>,
+        status: SyncStatus,
     },
     /// S4-core-P07: accepted ACP message exported by the net observer to the
     /// indexer. All fields are chain/message-derived — no wall clock.
