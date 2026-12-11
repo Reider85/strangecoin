@@ -222,6 +222,35 @@ explicit `npm run i18n:check` per SPA. The unified AA test lives in
 now generated roles). Syntax-highlighting and chart palettes remain documented
 non-token exceptions (allowlist in `check_token_duplicates.py`).
 
+**Amendment C (2026-12-11, `[BF-S4-P06]`) — opt-in browser e2e harness.**
+Deviation 1 claimed a live-browser Playwright e2e gated by
+`STRANGECOIN_WEB_E2E=1` and documented in `tools/explorer/web/README.md`, but no
+harness, env var or README section existed. The claim is now made true by a
+dev-only, opt-in harness; decisions fixed before code:
+
+1. **Exact pin `@playwright/test =1.66.0`** (resolved 2026-12-11 with
+   `npm view`, `engines: node >=20`, satisfied by the pinned portable Node
+   22.23.5). Dev dependency in `tools/explorer/web/package.json` with a
+   committed `package-lock.json`; no production dependency. Browser binaries
+   are never committed and are installed only by CI/`npx playwright install`.
+   An upgrade needs this amendment (same rule as the base ADR's pins).
+2. **Two explicit modes.** `STRANGECOIN_WEB_E2E` unset/≠`1` → skip with a
+   printed reason (precedent: `tests/mcp_server.rs` env gate). With `=1`,
+   `STRANGECOIN_WEB_E2E_MODE=recorded` (default) runs three smoke scenarios in
+   a real Chromium against the built SPA with responses fulfilled from the
+   existing `tools/explorer/web/tests/fixtures.ts`; this is a *browser smoke*,
+   not backend e2e. `=devnet` requires `STRANGECOIN_BIN` (built with
+   `--features explorer`) and a new opt-in `sc devnet start --explorer-port`
+   flag that serves the explorer from the same `BlockchainFacade` as the RPC
+   listener; the devnet mode is exercised in an opt-in CI job (`vars.WEB_E2E`)
+   and is CI-only when browser binaries/the feature binary are unavailable on
+   the dev host. No config keys are renamed and devnet's default behavior is
+   unchanged.
+3. **Honesty.** Both modes assert only fields actually returned by the backend;
+   receipt/witness unavailability stays typed `Unavailable`. CI run outcomes
+   are not observable from the dev host and are labelled CI-only, per ADR
+   Deviation 7 and `docs/spec/faucet_web.md`.
+
 ## References
 
 - `analytics/prompt-stage4.md` §S4-ui-P01 (561–586) and §3 gate 2 (185)
