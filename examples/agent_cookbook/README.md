@@ -8,7 +8,8 @@ key, no wall clock.
 | `crates/strangecoin-sdk/examples/agent_cookbook.rs` | agent HD identity, rotating session key, direct funding, batched 3-entry transfer (b′), SDK-built ACP envelope | `cargo run -p strangecoin-sdk --example agent_cookbook` |
 | `typescript/src/rpc.ts` + `typescript/tests/run.ts` | TypeScript JSON-RPC reads, canonical JSON, typed relay failure | `cd sdk/typescript && npm install && npm test` (Node.js only) |
 | `python/tests/test_sdk.py` | pure-Python JSON-RPC, MCP/ACP typed stubs, lazy framework wrappers, typed batch helper | `cd sdk/python && python -m unittest discover -s tests` |
-| `typescript/batched_transfer.ts`, `python/batched_transfer.py` | (b′) single-signer 3-entry batch through `agent_signAndSubmitBatch` | env-gated: `STRANGECOIN_AGENT_RPC_URL`, `STRANGECOIN_AGENT_SESSION_TOKEN`, 3 × `STRANGECOIN_BATCH_RECIPIENTS` (live node, not CI) |
+| `python/single_agent_on_chain_read.py`, `typescript/single_agent_on_chain_read.ts` | (a) real JSON-RPC chain/tip read against an in-process node | `cargo test --test cookbook_live_smoke` (CI, BF-S4-P07); URL injected via `STRANGECOIN_AGENT_RPC_URL`. TS leg CI-only (no Node.js on dev host; FBP) |
+| `typescript/batched_transfer.ts`, `python/batched_transfer.py` | (b′) single-signer 3-entry batch through `agent_signAndSubmitBatch` | env-gated: `STRANGECOIN_AGENT_RPC_URL`, `STRANGECOIN_AGENT_SESSION_TOKEN`, 3 × `STRANGECOIN_BATCH_RECIPIENTS` (needs a session token + deployed executor, not CI) |
 | `tests/agents_three_party.rs` | A → B → C ACP chain, two on-chain escrows, verifier balance checks | `cargo test --test agents_three_party` |
 
 ## Honest scope

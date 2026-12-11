@@ -110,11 +110,13 @@ cargo run -p strangecoin-sdk --example agent_cookbook
 RPC-пути), кодирует три `BatchEntry` через `strangecoin_core::batch::
 encode_execute`, отправляет один `Call` на in-process devnet и проверяет
 балансы трёх получателей. Живой RPC-путь — `agent_signAndSubmitBatch` в
-`tests/agent_rpc.rs`; для TypeScript/Python добавлены типизированные хелперы
+`tests/agent_rpc.rs` (с BF-S4-P07 его e2e гоняется в CI с `--features indexer`);
+для TypeScript/Python добавлены типизированные хелперы
 `signAndSubmitBatch` / `sign_and_submit_batch` и env-gated примеры
 (`examples/agent_cookbook/{typescript,python}/batched_transfer.*`, нужны живой
 узел с `[rpc] agent_signer = "node_seed"`, задеплоенный `BatchExecutor` и токен
-сессии). Без них хелперы fail-closed с `NotAvailable`.
+сессии). Без них хелперы fail-closed с `NotAvailable`. Примеры (a) читают живой
+узел в CI через `STRANGECOIN_AGENT_RPC_URL` (см. «CI smoke» ниже).
 
 ## (e) Security notes
 
@@ -139,5 +141,14 @@ encode_execute`, отправляет один `Call` на in-process devnet и 
 - Rust parity: `cargo test --test agent_acp_relay` — direct-vs-relay через
   `:9002` и `:8545`.
 - Batch (b′): `cargo run -p strangecoin-sdk --example agent_cookbook` —
-  детерминированный in-process codec+WAT smoke; env-gated живые примеры
-  TypeScript/Python в CI не запускаются (нужны узел и токен сессии).
+  детерминированный in-process codec+WAT smoke.
+- BF-S4-P07: `cargo test --test cookbook_live_smoke` запускает **сами** файлы
+  `examples/agent_cookbook/{python,typescript}/single_agent_on_chain_read.*`
+  против in-process узла (`STRANGECOIN_AGENT_RPC_URL`), а не mock-транспорт;
+  `cargo test --features indexer --test agent_rpc` гоняет живой
+  session→batch→block→indexer→getActivity путь. env-gated остаются только
+  batched-transfer примеры TypeScript/Python: им нужен внешний токен сессии и
+  задеплоенный `BatchExecutor` (причина — внешняя зависимость, не в CI).
+  Python-нога живого smoke проверена локально; TypeScript-нога на хосте
+  разработчика пропускается (нет Node.js / `sdk/typescript/dist`) и
+  верифицируется только в CI — FBP по прецеденту `docs/spec/sdk.md` §11.6.

@@ -343,6 +343,39 @@ covered by `tests/agent_rpc.rs` and by the env-gated TypeScript/Python cookbook
 examples. Sponsored tx stays a typed Stage 5 stub (ADR-0032) — no fake
 sponsorship.
 
+**Amendment G (2026-12-12, BF-S4-P07) — honest response fields for the live
+`agent_*` methods.** This extends Amendment C (the wire shape stays
+`{activities, total_count, has_more}` and `{address, balance, pending,
+pending_available, currency}`), closing the audit finding that two fields were
+literal placeholders in otherwise live responses.
+
+- **Pagination.** `agent_getActivity` clamps `limit` to `1..=100`, queries one
+  extra row (`limit + 1`) and derives `has_more` from that probe; it never
+  claims `false` when the index holds more matching rows. `total_count` comes
+  from a new defaulted `ActivityIndex::count()` — `IndexerActivityClient`
+  overrides it with the same filter as `activities()` over the indexed rows;
+  backends without an override inherit the default wide-query count. No trait
+  implementation breaks and the SDK parser is unchanged. Height filters and
+  `(height desc, id asc)` ordering are untouched (V-21).
+- **Pending balance.** `AgentBackend` gains a defaulted
+  `pending_balance(address) -> Result<u64, BackendError>` returning
+  `Unsupported` when the backend has no mempool view. `BlockchainFacade`
+  overrides it with confirmed balance adjusted by mempool sends/receipts —
+  the same formula as `McpBackend::pending_balance` (one u128/i128 accumulator,
+  order-independent). The live response reports a real `pending` with
+  `pending_available=true` on success; on `Unsupported` it reports
+  `pending: null`, `pending_available=false` and the explicit marker
+  `pending_note: "unsupported_until_stage_5"`. A fabricated `"0"` is never
+  emitted as if it were a mempool reading. No config key, consensus rule or
+  pinned dependency changes.
+- **Verification honesty.** The `agent_rpc` e2e now runs in CI with
+  `--features indexer`. The cookbook CI smoke executes the real Python/TypeScript
+  examples (a) against an in-process JSON-RPC node via
+  `STRANGECOIN_AGENT_RPC_URL` instead of a mock-transport script. The V-53
+  fixture check is described as a literal blocklist in the threat models —
+  production `methods.rs` legitimately uses `serde_json::json!`, so the check
+  cannot be a blanket "no JSON literals in source" gate.
+
 ## Consequences
 
 ### Positive

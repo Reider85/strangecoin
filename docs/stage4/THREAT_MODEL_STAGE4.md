@@ -55,7 +55,7 @@ faucet, web SPA, npm supply-chain. Нумерация векторов — об�
 
 | Surface | Описание | Митигация / Status |
 |---------|----------|---------------------|
-| JSON-RPC (public port) | Внешний write-контракт: подмена `eth_sendTransaction`, злоупотребление подписью узла, утечка через error-сообщения | V-53: opt-in, loopback, typed `-32040/-32601/-32602/-32042`, source-gate на hardcoded fixtures; signing — вне узла (SDK/wallet) |
+| JSON-RPC (public port) | Внешний write-контракт: подмена `eth_sendTransaction`, злоупотребление подписью узла, утечка через error-сообщения | V-53: opt-in, loopback, typed `-32040/-32601/-32602/-32042`, literal-blocklist fixture-чек (7 литералов; BF-S4-P07), не blanket source-gate; signing — вне узла (SDK/wallet) |
 | WebSocket floods | Подписки и батчи как канал DoS: соединения, медленные читатели, событийный шторм | V-54: token bucket + `max_connections` + batch cap + timeout, bounded EventBus-кадры на MCP-стороне |
 | MCP write-tools / session abuse | Долгоживущие stdio/HTTP+SSE сессии с write-инструментами; подмена signer, replay кадров, бесконечная история | V-55 (V-MCP-01/02): fail-closed `SessionAuthorizer`, подпись+verify envelope, height-based TTL, cursor/nextCursor, caps + token bucket |
 | ACP relay spoofing | Агент шлёт relocation через `:9002`/`:8545`, минуя direct handler; replay nonce, подмена escrow txid, oversize | V-56: единый `AcpHandler` на всех путях, nonce write-ahead, receipt-checked `RealEscrowVault`, typed reject/session auth |

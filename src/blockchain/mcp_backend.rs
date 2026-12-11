@@ -42,20 +42,9 @@ impl McpBackend for BlockchainFacade {
     }
 
     fn pending_balance(&self, address: &str) -> u64 {
-        // Spec §2.2: confirmed adjusted by the mempool — subtract the
-        // sender's pending (value + fee), add pending incoming value.
-        // u64 addition is commutative, so iteration order cannot change the
-        // result (#23).
-        let mut delta = i128::from(self.get_balance(address));
-        for tx in self.mempool_transactions() {
-            if !tx.is_coinbase() && tx.sender() == address {
-                delta -= i128::from(tx.value().saturating_add(tx.fee()));
-            }
-            if tx.receiver() == Some(address) {
-                delta += i128::from(tx.value());
-            }
-        }
-        delta.clamp(0, i128::from(u64::MAX)) as u64
+        // Spec §2.2: confirmed adjusted by the mempool. The formula lives on
+        // the facade (BF-S4-P07) so the agent API reports the same figure.
+        BlockchainFacade::pending_balance(self, address)
     }
 
     fn submit_tx(&self, tx: Transaction) -> Result<[u8; 32], McpError> {

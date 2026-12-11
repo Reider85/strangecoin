@@ -19,7 +19,7 @@ use strangecoin_core::types::{AgentId, CallTx, Transaction};
 
 use crate::acp_relay::{relay_error, MAX_ACP_RELAY_BYTES};
 use crate::activity::ActivityIndex;
-use crate::backend::TxConfirmation;
+use crate::backend::{BackendError, TxConfirmation};
 use crate::context::{derive_session_subkey, subkey_address, ApiContext, BatchRecord};
 use crate::error::{AgentError, AgentResult};
 use crate::session::{AgentSession, AgentSessionManager, SessionMetadata, SessionPermission};
@@ -663,13 +663,15 @@ impl AgentMethodImpl {
     async fn get_activity(&self, params: Option<Value>) -> AgentResult<Value> {
         let req: ActivityRequest = serde_json::from_value(object_params(params))
             .map_err(|err| AgentError::InvalidParameters(err.to_string()))?;
+        let limit = req.limit.unwrap_or(50).clamp(1, 100);
         let query = crate::activity::ActivityQuery {
             agent_id: req.agent_id,
             counterparty: req.counterparty,
             kind: req.kind,
             from_height: req.from_height,
             to_height: req.to_height,
-            limit: req.limit.unwrap_or(50).clamp(1, 100),
+            // BF-S4-P07: one extra row is the honest pagination probe.
+            limit: limit + 1,
         };
         let index: &(dyn ActivityIndex + Send + Sync) = match &self.runtime {
             Some(ctx) => ctx.activity.as_ref(),
@@ -678,14 +680,19 @@ impl AgentMethodImpl {
         let rows = index
             .activities(&query)
             .map_err(AgentError::IndexerUnavailable)?;
+        let has_more = rows.len() > limit;
         let activities = rows
-            .iter()
+            .into_iter()
+            .take(limit)
             .map(|row| serde_json::to_value(row).unwrap_or(Value::Null))
             .collect::<Vec<_>>();
+        let total_count = index
+            .count(&query)
+            .map_err(AgentError::IndexerUnavailable)?;
         Ok(serde_json::json!({
             "activities": activities,
-            "total_count": activities.len(),
-            "has_more": false
+            "total_count": total_count,
+            "has_more": has_more
         }))
     }
 
@@ -707,11 +714,25 @@ impl AgentMethodImpl {
                     .map_err(|err| AgentError::InvalidParameters(format!("address: {err}")))?
             }
         };
+        // BF-S4-P07: never report a literal "0" as a mempool balance. The
+        // fallback capability marker is explicit; other backend failures are
+        // propagated instead of being hidden behind a plausible value.
+        let (pending, pending_available, pending_note) = match ctx.backend.pending_balance(&address)
+        {
+            Ok(value) => (Value::String(value.to_string()), true, Value::Null),
+            Err(BackendError::Unsupported(_)) => (
+                Value::Null,
+                false,
+                Value::String("unsupported_until_stage_5".into()),
+            ),
+            Err(err) => return Err(err.into()),
+        };
         Ok(serde_json::json!({
             "address": address,
             "balance": ctx.backend.get_balance(&address).to_string(),
-            "pending": "0",
-            "pending_available": false,
+            "pending": pending,
+            "pending_available": pending_available,
+            "pending_note": pending_note,
             "currency": "STR"
         }))
     }

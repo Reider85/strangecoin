@@ -17,6 +17,10 @@ impl AgentBackend for BlockchainFacade {
         BlockchainFacade::get_balance(self, address)
     }
 
+    fn pending_balance(&self, address: &str) -> std::result::Result<u64, BackendError> {
+        Ok(BlockchainFacade::pending_balance(self, address))
+    }
+
     fn get_nonce(&self, address: &str) -> u64 {
         BlockchainFacade::get_nonce(self, address)
     }

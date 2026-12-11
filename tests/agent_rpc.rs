@@ -272,6 +272,67 @@ async fn keyless_node_fails_closed_and_stubs_stay_typed() {
     assert_eq!(cost["fees_fixed_until_stage5"], true);
 }
 
+#[tokio::test]
+async fn pending_balance_comes_from_the_node_mempool() {
+    let dir = TestDir::new("agent_pending");
+    let facade = engine_facade(&dir);
+    let (clock, _) = height_cell(1);
+    let (context, _) = live_context(
+        &facade,
+        clock,
+        SignerMode::None,
+        None,
+        String::new(),
+        String::new(),
+        Arc::new(UnavailableIndex),
+    );
+
+    let (address, secret) = strangecoin::test_support::generate_keypair();
+    facade
+        .grant_initial_balance_to_first_wallet(&address)
+        .expect("funded mempool sender");
+    let confirmed = facade.get_balance(&address);
+    let mut tx = strangecoin::Transaction::transfer(
+        &address,
+        "recipient",
+        50,
+        facade.next_nonce(&address),
+        facade.chain_id(),
+    );
+    strangecoin::test_support::sign_transaction(&mut tx, &secret);
+    facade
+        .apply_tx(tx)
+        .expect("pending transfer enters the mempool");
+    assert_eq!(facade.mempool_transactions().len(), 1);
+
+    let reader = AgentSession::new_at_height(
+        "balance-reader".into(),
+        AgentId([0u8; 33]),
+        vec![strangecoin_api::session::SessionPermission::ReadAccount],
+        0,
+        0,
+        SessionMetadata::default(),
+    );
+    let mut methods = MethodRegistry::new();
+    methods.register_all_live(&context);
+    let result = methods
+        .execute_method(
+            "agent_getBalance",
+            &reader,
+            Some(json!({ "address": address })),
+        )
+        .await
+        .expect("live balance with a mempool view");
+    let pending: u64 = result["pending"]
+        .as_str()
+        .expect("real pending value")
+        .parse()
+        .expect("decimal atomic units");
+    assert_eq!(result["pending_available"], true);
+    assert!(pending < confirmed, "mempool send lowers pending balance");
+    assert!(result["pending_note"].is_null());
+}
+
 #[test]
 fn agent_methods_contain_no_hardcoded_fixtures() {
     let source = std::fs::read_to_string(
@@ -449,6 +510,19 @@ async fn e2e_session_batch_block_indexer_activity() {
     let outer_txid = batch["outer_txid"].as_str().expect("outer txid").to_owned();
     assert_eq!(outer_txid.len(), 64);
 
+    // BF-S4-P07: pending is backed by the node's mempool, not a literal "0".
+    let balance: Value = client
+        .call_with_bearer(
+            "agent_getBalance",
+            json!([{ "address": subkey_addr }]),
+            Some(&token),
+        )
+        .await
+        .expect("balance over live node");
+    assert_eq!(balance["pending_available"], true);
+    assert!(balance["pending"].as_str().is_some());
+    assert!(balance["pending_note"].is_null());
+
     let status: Value = client
         .call_with_bearer(
             "agent_getBatchStatus",
@@ -487,6 +561,12 @@ async fn e2e_session_batch_block_indexer_activity() {
             .await
             .expect("activity over live indexer");
         activity_rows = result["activities"].as_array().cloned().unwrap_or_default();
+        let total = result["total_count"].as_u64().expect("real index count");
+        assert_eq!(
+            result["has_more"],
+            total > activity_rows.len() as u64,
+            "pagination flags must agree with the index count"
+        );
         if activity_rows.iter().any(|row| row["kind"] == "batch") {
             break;
         }

@@ -246,6 +246,20 @@ pub struct IndexerActivityClient {
     pub store: Arc<IndexerStore>,
 }
 
+fn activity_matches(row: &ActivityRecord, query: &ActivityQuery) -> bool {
+    query
+        .agent_id
+        .as_ref()
+        .is_none_or(|id| id == &row.agent_id || id == &row.counterparty)
+        && query
+            .counterparty
+            .as_ref()
+            .is_none_or(|id| id == &row.counterparty || id == &row.agent_id)
+        && query.kind.as_ref().is_none_or(|kind| kind == &row.kind)
+        && query.from_height.is_none_or(|h| row.height >= h)
+        && query.to_height.is_none_or(|h| row.height <= h)
+}
+
 impl ActivityIndex for IndexerActivityClient {
     fn activities(
         &self,
@@ -255,23 +269,21 @@ impl ActivityIndex for IndexerActivityClient {
             .store
             .activities_all()
             .map_err(|err| format!("indexer read failed: {err}"))?;
-        rows.retain(|row| {
-            query
-                .agent_id
-                .as_ref()
-                .is_none_or(|id| id == &row.agent_id || id == &row.counterparty)
-                && query
-                    .counterparty
-                    .as_ref()
-                    .is_none_or(|id| id == &row.counterparty || id == &row.agent_id)
-                && query.kind.as_ref().is_none_or(|kind| kind == &row.kind)
-                && query.from_height.is_none_or(|h| row.height >= h)
-                && query.to_height.is_none_or(|h| row.height <= h)
-        });
+        rows.retain(|row| activity_matches(row, query));
         rows.sort_by(|a, b| b.height.cmp(&a.height).then_with(|| a.id.cmp(&b.id)));
         let limit = if query.limit == 0 { 50 } else { query.limit };
         rows.truncate(limit);
         Ok(rows)
+    }
+
+    fn count(&self, query: &ActivityQuery) -> std::result::Result<usize, String> {
+        Ok(self
+            .store
+            .activities_all()
+            .map_err(|err| format!("indexer read failed: {err}"))?
+            .iter()
+            .filter(|row| activity_matches(row, query))
+            .count())
     }
 }
 

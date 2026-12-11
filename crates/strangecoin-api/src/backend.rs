@@ -101,6 +101,14 @@ pub struct TxRecord {
 pub trait AgentBackend: Send + Sync {
     /// Confirmed balance at the current tip, atomic units.
     fn get_balance(&self, address: &str) -> u64;
+    /// Confirmed balance adjusted by mempool effects (BF-S4-P07). Backends
+    /// without a mempool view return `Unsupported`; the API layer turns that
+    /// into an explicit marker instead of a fabricated `pending` value.
+    fn pending_balance(&self, address: &str) -> Result<u64, BackendError> {
+        Err(BackendError::Unsupported(format!(
+            "pending balance is not available for {address} from this backend"
+        )))
+    }
     /// Confirmed nonce (account state).
     fn get_nonce(&self, address: &str) -> u64;
     /// Next mempool-valid nonce: `account.nonce + pending + 1` (BUG-S0-025

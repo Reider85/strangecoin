@@ -409,6 +409,22 @@ impl BlockchainFacade {
             .balance(address)
     }
 
+    /// Confirmed balance adjusted by mempool sends/receipts (BF-S4-P07).
+    /// Shared by the MCP and agent API adapters so both report the same
+    /// pending figure; u64 addition is commutative, so order cannot change it.
+    pub fn pending_balance(&self, address: &str) -> u64 {
+        let mut delta = i128::from(self.get_balance(address));
+        for tx in self.mempool_transactions() {
+            if !tx.is_coinbase() && tx.sender() == address {
+                delta -= i128::from(tx.value().saturating_add(tx.fee()));
+            }
+            if tx.receiver() == Some(address) {
+                delta += i128::from(tx.value());
+            }
+        }
+        delta.clamp(0, i128::from(u64::MAX)) as u64
+    }
+
     pub fn get_nonce(&self, address: &str) -> u64 {
         self.inner
             .read()

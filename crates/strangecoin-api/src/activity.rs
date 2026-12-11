@@ -51,6 +51,15 @@ pub trait ActivityIndex: Send + Sync {
     /// Return matching rows, ordered `(height desc, id asc)`, capped at
     /// `query.limit`. `Err` is a typed unavailability error — never a stub.
     fn activities(&self, query: &ActivityQuery) -> Result<Vec<ActivityRecord>, String>;
+
+    /// Number of matching rows, ignoring `query.limit` (BF-S4-P07). The
+    /// default counts a wide query so every existing source stays honest;
+    /// index-backed sources override it with a direct filtered count.
+    fn count(&self, query: &ActivityQuery) -> Result<usize, String> {
+        let mut wide = query.clone();
+        wide.limit = usize::MAX;
+        Ok(self.activities(&wide)?.len())
+    }
 }
 
 /// Default source when no indexer is wired: fail closed with a typed error.

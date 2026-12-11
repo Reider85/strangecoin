@@ -389,7 +389,23 @@ plus AI-P09's `agent_acpSend` = 15 total, all sourced from injected data.
   `(height desc, id asc)`. The spec's old `time_range`/`timestamp` fields are
   intentionally **not** served: the index stores block heights, not wall-clock
   values (determinism checklist).
-- `limit` — max items per call (default 50, clamped to 1..=100).
+- `limit` — max items per call (default 50, clamped to 1..=100). BF-S4-P07:
+  the method fetches `limit + 1` rows and derives `has_more` from the extra
+  row; `total_count` is the real count of matching index rows
+  (`ActivityIndex::count`), never the page length.
+
+### 5.5a. `agent_getBalance` (BF-S4-P07)
+
+```json
+{"address": "rsc1...", "balance": "1000", "pending": "950",
+ "pending_available": true, "pending_note": null, "currency": "STR"}
+```
+
+`pending` is the confirmed balance adjusted by pending mempool sends and
+receipts (same accumulator as `McpBackend::pending_balance`). A backend with no
+mempool view returns `pending: null`, `pending_available: false` and
+`pending_note: "unsupported_until_stage_5"` — a fabricated `"0"` is never
+presented as a mempool reading.
 
 ### 5.6. `agent_acpSend` (AI-P09)
 

@@ -1,6 +1,8 @@
-"""AI-P09 cookbook (b) CI smoke: LangChain tool wrapper over a devnet RPC.
+"""AI-P09 cookbook (b) dev-only mock smoke: LangChain tool wrapper.
 
-Deterministic transport — no network, no wall clock, no keys.
+Deterministic transport — no network, no wall clock, no keys. BF-S4-P07 moved
+CI coverage to the real live-node examples (`tests/cookbook_live_smoke.rs`);
+this file stays as a local, dependency-free helper.
 Run: PYTHONPATH=sdk/python python examples/agent_cookbook/python/cookbook_b_smoke.py
 """
 

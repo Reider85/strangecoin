@@ -251,11 +251,13 @@ jobs:
 
       # S4-ui-P02: the agent console consumes real indexer rows. The e2e
       # drives two agents through the real ACP handler + settlement and
-      # asserts the GraphQL activity/lifecycle projections.
-      - name: Agent console data gate (S4-ui-P02)
+      # asserts the GraphQL activity/lifecycle projections. BF-S4-P07 adds
+      # agent_rpc here so its indexer e2e (session→batch→block→activity)
+      # actually runs in CI instead of being compiled out.
+      - name: Agent console data gate (S4-ui-P02, BF-S4-P07)
         run: |
           cargo test -p strangecoin-indexer
-          cargo test --features indexer --test indexer --test agent_console_e2e -j 2
+          cargo test --features indexer --test indexer --test agent_console_e2e --test agent_rpc -j 2
 
       # S4-ui-P03: the faucet->explorer e2e needs the opt-in explorer listener;
       # the docs quickstart smoke spawns the real --mcp-stdio binary against a
@@ -309,9 +311,12 @@ jobs:
           python -m pip install pytest
           python -m pytest tests/
 
-      - name: Agent cookbook smoke (AI-P09)
-        run: |
-          PYTHONPATH=sdk/python python examples/agent_cookbook/python/cookbook_b_smoke.py
+      # BF-S4-P07: run the real cookbook scripts against an in-process node
+      # instead of a mock-transport stand-in. python3/node are preinstalled on
+      # ubuntu-latest; the Rust test skips with a stated reason if either is
+      # missing locally (SDK unit suites keep their own mock transports).
+      - name: Agent cookbook live smoke (AI-P09, BF-S4-P07)
+        run: cargo test --test cookbook_live_smoke
 
       # Deviation 6: nextest skips doctests; `cargo test --all` used to run
       # them — keep them green without losing coverage.

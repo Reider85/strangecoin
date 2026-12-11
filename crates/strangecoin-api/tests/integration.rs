@@ -33,6 +33,32 @@ impl ActivityIndex for FixtureIndex {
     }
 }
 
+/// BF-S4-P07: seven rows make the old `has_more: false` / `total_count = len`
+/// response provably wrong when the page limit is smaller than the index.
+struct BulkIndex;
+
+impl ActivityIndex for BulkIndex {
+    fn activities(&self, query: &ActivityQuery) -> Result<Vec<ActivityRecord>, String> {
+        if query.limit == 0 {
+            return Ok(Vec::new());
+        }
+        Ok((0..7)
+            .map(|i| ActivityRecord {
+                id: format!("row_{i}"),
+                height: 10 + i,
+                seq: 0,
+                kind: "batch".into(),
+                agent_id: "02aa".into(),
+                counterparty: "02bb".into(),
+                txid: None,
+                escrow_txid: None,
+                details: json!({ "index": i }),
+            })
+            .take(query.limit)
+            .collect())
+    }
+}
+
 #[tokio::test]
 async fn test_agent_api_server_startup() {
     let config = ServerConfig {
@@ -545,4 +571,69 @@ async fn test_error_handling() {
     if let Err(e) = result {
         assert!(e.to_string().contains("Invalid parameters"));
     }
+}
+
+#[tokio::test]
+async fn activity_pagination_reports_real_totals_and_has_more() {
+    let server = AgentApiServer::new_with_activity(ServerConfig::default(), Arc::new(BulkIndex))
+        .await
+        .unwrap();
+    let state = server.state().clone();
+    let session = state
+        .session_manager
+        .create_session(
+            AgentId([0u8; 33]),
+            vec![strangecoin_api::session::SessionPermission::ReadActivity],
+            strangecoin_api::session::SessionMetadata::default(),
+        )
+        .await
+        .unwrap();
+
+    let first = state
+        .methods
+        .execute_method("agent_getActivity", &session, Some(json!({ "limit": 3 })))
+        .await
+        .unwrap();
+    assert_eq!(first["activities"].as_array().unwrap().len(), 3);
+    assert_eq!(first["total_count"], 7);
+    assert_eq!(first["has_more"], true);
+
+    let all = state
+        .methods
+        .execute_method("agent_getActivity", &session, Some(json!({ "limit": 10 })))
+        .await
+        .unwrap();
+    assert_eq!(all["activities"].as_array().unwrap().len(), 7);
+    assert_eq!(all["total_count"], 7);
+    assert_eq!(all["has_more"], false);
+}
+
+#[tokio::test]
+async fn pending_balance_without_mempool_is_explicitly_unsupported() {
+    let backend: Arc<dyn strangecoin_api::AgentBackend> =
+        Arc::new(strangecoin_api::MockBackend::new(3));
+    let context = strangecoin_api::ApiContext::for_tests(backend);
+    let session = context
+        .session_manager
+        .create_session(
+            AgentId([0u8; 33]),
+            vec![strangecoin_api::session::SessionPermission::ReadAccount],
+            strangecoin_api::session::SessionMetadata::default(),
+        )
+        .await
+        .unwrap();
+    let mut methods = strangecoin_api::methods::MethodRegistry::new();
+    methods.register_all_live(&context);
+
+    let result = methods
+        .execute_method(
+            "agent_getBalance",
+            &session,
+            Some(json!({ "address": "rsc1test" })),
+        )
+        .await
+        .unwrap();
+    assert!(result["pending"].is_null());
+    assert_eq!(result["pending_available"], false);
+    assert_eq!(result["pending_note"], "unsupported_until_stage_5");
 }

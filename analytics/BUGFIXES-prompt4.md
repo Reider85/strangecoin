@@ -240,10 +240,25 @@ BF-S4-P09 (процессный долг: ADR-гейт, трассировка �
 - `crates/strangecoin-api/src/methods.rs`, `tests/agent_rpc.rs`, `.github/workflows/ci.yml`, THREAT_MODEL V-53, `docs/agents/cookbook.md`
 
 **КГ:**
-- [ ] Ни одно поле live-ответа не фиктивно (тест) — либо помечено честно
-- [ ] e2e agent_rpc(indexer) выполняется в CI
-- [ ] THREAT_MODEL не завышает механику гейта
-- [ ] Коммит `[BF-S4-P07] api: honest response fields + CI e2e coverage + wider fixture gate`
+- [x] Ни одно поле live-ответа не фиктивно — `has_more`/`total_count` из
+  `limit+1`-пробы и `ActivityIndex::count`, `pending` из mempool-адаптера либо
+  `pending: null` + `pending_note: "unsupported_until_stage_5"`; тесты
+  `crates/strangecoin-api/tests/integration.rs` (2 новых) + `tests/agent_rpc.rs`
+  (mempool + e2e-ассерты)
+- [x] e2e agent_rpc(indexer) выполняется в CI — `--test agent_rpc` добавлен в
+  шаг `cargo test --features indexer` (`.github/workflows/ci.yml:255-259`)
+- [x] THREAT_MODEL не завышает механику гейта — V-53 → «literal-blocklist» в
+  `docs/security/THREAT_MODEL.md` и `docs/stage4/THREAT_MODEL_STAGE4.md`
+- [x] Cookbook CI запускает реальные Python/TS-примеры (a) через
+  `tests/cookbook_live_smoke.rs` вместо mock-транспорта; TS-нога — CI-only
+  (на хосте нет Node.js/`dist`, FBP в `docs/agents/cookbook.md`)
+- [x] `cargo check --workspace`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo fmt --all -- --check` green; авторитетные тест-чанки green
+  (`strangecoin-api` 82, `agent_rpc`+indexer 5, `cookbook_live_smoke` 1).
+  Полный `cargo test --workspace` локально **не завершён** — ABORTED_LINK_BUDGET:
+  gcc-link тест-бинарей падал после kill харнессом (прецедент S4-VER-P02 §3.2),
+  CI-прогон неверифицируем с хоста (FBP10).
+- [x] Коммит `[BF-S4-P07] api: honest response fields + CI e2e coverage + wider fixture gate`
 
 ---
 
