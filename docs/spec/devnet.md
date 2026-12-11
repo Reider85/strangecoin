@@ -142,11 +142,13 @@ the one-command agent onboarding surface:
 5. Bounds: `agents = 1..=10` (one full funding per DEV account), `fund = 1..=1000`.
    Chain id 3 only — mainnet/testnet material is never touched.
 
-**FBP (ADR-0028 Amendment B):** the prompt's literal "N nodes" is not produced.
-P04 devnet nodes are isolated RPC-only processes with no P2P, so N of them
-cannot share a chain; a multi-node P2P devnet is Stage 5+. This command starts
-one chain and bootstraps N agent identities on it. It does **not** call the
-faucet process: funding is a direct dev-account transfer in the same chain,
-which is deterministic and avoids the faucet hot-wallet nonce caveat
+**FBP (ADR-0028 Amendment B; reclassified by BF-S4-P05 / Amendment F):** the
+prompt's literal "N nodes" is not produced. P04 devnet nodes are isolated
+RPC-only processes with no P2P, so N of them cannot share a chain; a
+multi-node P2P devnet is Stage 5+ research, now tracked in `analytics/BACKLOG.md`
+§5 ("Multi-node P2P agent devnet in CLI"). This command starts one chain and
+bootstraps N agent identities on it. It does **not** call the faucet process:
+funding is a direct dev-account transfer in the same chain, which is
+deterministic and avoids the faucet hot-wallet nonce caveat
 (`docs/spec/faucet.md` FBP 7). The faucet's `fund-agent` JSONL remains the
 testnet/regtest service path for external agents.

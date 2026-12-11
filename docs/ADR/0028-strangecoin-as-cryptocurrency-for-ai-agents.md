@@ -314,6 +314,35 @@ legacy `src/wallet.rs` stays S4-res-P04") is closed:
   rehearsal of the sign job (BF-S3-P05 tail). Docker/systemd/release live checks
   are CI-only and **not verified** on the Windows development host (FBP10).
 
+**Amendment F (2026-12-11, BF-S4-P05) — agent devnet scope reclassification and
+the batched-tx cookbook path.** The AI-P05 acceptance line "одна команда → N нод
++ фанды + ACP-bootstrap" was closed by deviation in Stage 4: `cargo strangecoin
+agent devnet` starts **one** in-process regtest chain and bootstraps N agent
+identities on it (real crafted funding, deterministic DEVNET ONLY keys, JSONL
+manifest). P04 devnet nodes are isolated RPC-only processes with no P2P, so N of
+them cannot share a chain. The multi-node variant is now an explicit Stage 5+
+research item (`analytics/BACKLOG.md` §5, "Multi-node P2P agent devnet in
+CLI") — not claimed as delivered. Implementation notes for that future track:
+N `Node`s with per-node storage/keystore/port isolation, node 0 as bootstrap
+peer, a `AcpWire` adapter over a live Noise connection (Stage 4 ACP e2e calls
+`AcpHandler::handle` in-process with synthetic node ids), and tip convergence
+before escrow verification because settlement mines locally on the receiving
+node. No consensus change and no config-key rename are implied by this
+reclassification.
+
+The cookbook promise in Amendment B ("the cookbook demonstrates a working
+batched tx instead") is now backed by an executable scenario (b′):
+`crates/strangecoin-sdk/examples/agent_cookbook.rs` deploys the shared
+`BatchExecutor` WAT (`crates/strangecoin-vm-wasm/examples/batch_executor.rs`,
+single source), encodes three `BatchEntry` values through `strangecoin_core::
+batch::encode_execute`, submits one signed `Call` on the in-process devnet and
+verifies the three recipient balances. This exercises the same codec/WAT path
+as the node's `agent_signAndSubmitBatch`; the live RPC method itself (which
+requires `[rpc] agent_signer = "node_seed"` and a deployed batch executor) is
+covered by `tests/agent_rpc.rs` and by the env-gated TypeScript/Python cookbook
+examples. Sponsored tx stays a typed Stage 5 stub (ADR-0032) — no fake
+sponsorship.
+
 ## Consequences
 
 ### Positive

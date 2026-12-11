@@ -182,9 +182,17 @@ BF-S4-P09 (процессный долг: ADR-гейт, трассировка �
 - `crates/strangecoin-cli/src/agent_devnet.rs`, `examples/agent_cookbook/*`, `docs/spec/devnet.md`, BACKLOG (при варианте B)
 
 **КГ:**
-- [ ] Либо N-нод e2e green (tip-консенсус + ACP через разные узлы), либо честный BACKLOG-перенос с переписанной КГ
-- [ ] Batched-tx пример существует и запускается (smoke)
-- [ ] Коммит `[BF-S4-P05] devnet: multi-node agent devnet (or honest reclass) + batched-tx example`
+- [x] Вариант B — честный BACKLOG-перенос с переписанной КГ AI-P05
+  (`analytics/BACKLOG.md` §5, строка "Multi-node P2P agent devnet in CLI";
+  `analytics/prompt-stage4.md:444`; ADR-0028 Amendment F; `docs/spec/devnet.md` §9).
+  N-нод P2P не заявлен как сделанный — причина: нет кросс-нодного ACP-пути,
+  требуется изоляция storage/keystore/портов и конвергенция tip перед escrow.
+- [x] Batched-tx пример (b′) существует и запускается: Rust in-process
+  `cargo run -p strangecoin-sdk --example agent_cookbook` (3 `BatchEntry` →
+  `core::batch::encode_execute` → общий `BatchExecutor` WAT → проверка трёх
+  балансов), типизированные TS/Python-хелперы с детерминированными mock-тестами
+  в CI; живые TS/Python-примеры env-gated с явной причиной.
+- [x] Коммит `[BF-S4-P05] devnet: multi-node reclass + batched-tx cookbook example`
 
 ---
 

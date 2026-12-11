@@ -145,6 +145,16 @@ export class RpcClient {
     }
     return value as AgentActivityItem[];
   }
+
+  /** BF-S4-P05: one outer signature for N entries via `agent_signAndSubmitBatch`.
+   * Requires a live node with `[rpc] agent_signer = "node_seed"` and a deployed
+   * BatchExecutor; otherwise `agentCall` maps -32601 to typed NotAvailable. */
+  async signAndSubmitBatch(
+    request: JsonRpcValue,
+    bearer?: string,
+  ): Promise<JsonRpcValue> {
+    return this.agentCall('agent_signAndSubmitBatch', [request], bearer);
+  }
 }
 
 export type { AgentBalance };

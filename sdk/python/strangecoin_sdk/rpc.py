@@ -108,6 +108,19 @@ class RpcClient:
             raise SdkError("InvalidResponse", "activity is not an array")
         return value
 
+    def sign_and_submit_batch(
+        self, request: Dict[str, Any], bearer: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """BF-S4-P05: one outer signature for N entries.
+
+        Requires a live node with `[rpc] agent_signer = "node_seed"` and a
+        deployed BatchExecutor; `agent_call` maps -32601 to NotAvailable.
+        """
+        value = self.agent_call("agent_signAndSubmitBatch", [request], bearer)
+        if not isinstance(value, dict):
+            raise SdkError("InvalidResponse", "batch response is not an object")
+        return value
+
     def sponsor_tx(self, _request: Dict[str, Any]) -> None:
         """Stage 5 paymaster — honest stub (ADR-0032)."""
         raise SdkError("NotAvailable", "agent_sponsorTx: Stage 5 paymaster (ADR-0032)")

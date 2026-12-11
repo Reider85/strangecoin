@@ -45,6 +45,33 @@ class SdkTests(unittest.TestCase):
             RpcClient(mock_transport).agent_call("agent_getSession")
         self.assertEqual(ctx.exception.kind, "NotAvailable")
 
+    def test_sign_and_submit_batch_typed_helper(self):
+        seen = {}
+
+        def batch_transport(method, params, request_id, bearer=None):
+            seen["method"] = method
+            seen["params"] = params
+            seen["bearer"] = bearer
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"batch_id": "b1", "total_count": 3, "status": "queued"},
+            }
+
+        request = {"batch_id": "b1", "transactions": [1, 2, 3]}
+        response = RpcClient(batch_transport).sign_and_submit_batch(
+            request, "session-token"
+        )
+        self.assertEqual(seen["method"], "agent_signAndSubmitBatch")
+        self.assertEqual(seen["params"], [request])
+        self.assertEqual(seen["bearer"], "session-token")
+        self.assertEqual(response["total_count"], 3)
+
+    def test_sign_and_submit_batch_not_available_is_typed(self):
+        with self.assertRaises(SdkError) as ctx:
+            RpcClient(mock_transport).sign_and_submit_batch({})
+        self.assertEqual(ctx.exception.kind, "NotAvailable")
+
     def test_langchain_wrapper_is_lazy(self):
         try:
             import langchain_core  # noqa: F401

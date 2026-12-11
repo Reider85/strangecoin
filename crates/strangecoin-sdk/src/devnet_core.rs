@@ -164,6 +164,30 @@ impl Devnet {
         )?)
     }
 
+    /// BF-S4-P05: submit one signed `Call` in a crafted block on the
+    /// in-process devnet. The batched-tx cookbook encodes three `BatchEntry`
+    /// values with `strangecoin_core::batch` and forwards them through this
+    /// single outer call — the same authorization shape as the node's
+    /// `agent_signAndSubmitBatch` (one signature, derived per-entry txids).
+    pub fn submit_call(&mut self, to: &str, data: Vec<u8>, value: u64) -> Result<[u8; 32]> {
+        let from = self.signer.address().to_string();
+        let nonce = self.facade.get_nonce(&from);
+        let mut tx = Transaction::call(
+            &from,
+            to,
+            data,
+            value,
+            DEVNET_GAS_LIMIT,
+            nonce,
+            DEVNET_CHAIN_ID,
+        );
+        self.signer
+            .sign_transaction(&mut tx, crate::contract::DEFAULT_DERIVATION_PATH)?;
+        let transaction_id = txid(&tx);
+        craft_block_at(&self.facade, vec![tx], self.next_timestamp());
+        Ok(transaction_id)
+    }
+
     pub fn call(
         &self,
         address: &str,

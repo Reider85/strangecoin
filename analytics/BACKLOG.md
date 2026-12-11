@@ -101,6 +101,7 @@
 | egui accessibility maturity migration | 5+ | If egui adds native screen reader hooks → adopt; else Stage 5+ consider Tauri+Web migration | ADR-0031 amendment or new ADR-0036 |
 | Threshold encryption mempool (MEV mitigation) | 5 | ROADMAP Этап 5 | ADR (Stage 5 track) |
 | State rent (optional) | 3+/SCIP-gated | ARCHITECT.md §16 open question #5 | SCIP (consensus-changing) |
+| Multi-node P2P agent devnet in CLI | 5+ research | AI-P05 КГ "одна команда → N нод + фанды + ACP-bootstrap" выполнен как одна in-process regtest-цепь + N агент-идентичностей (P04-ноды RPC-only, без P2P; кросс-нодный ACP через Noise и конвергенция tip требуют отдельного трека). BF-S4-P05: честная реклассификация, BACKLOG-строка и ADR-0028 Amendment F | ADR-0028 Amendment F (research → design before implementation) |
 
 ---
 

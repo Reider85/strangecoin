@@ -26,5 +26,6 @@ Output is one JSON object per line:
   uses the agent's own Noise connection (Rust) or the AI-P09 relay RPC
   (TypeScript/Python).
 
-Scope note: a multi-node P2P devnet is Stage 5+; N isolated RPC-only P04
+Scope note: a multi-node P2P devnet is Stage 5+ research (BF-S4-P05,
+ADR-0028 Amendment F, `analytics/BACKLOG.md` §5); N isolated RPC-only P04
 nodes cannot share a chain, so this command bootstraps N agents on one chain.

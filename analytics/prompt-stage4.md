@@ -441,7 +441,9 @@ Precondition: тег v3.0.0-stage3 verified
 - [ ] TS и Python SDK: установлены из пакета, примеры (a)/(b) green без Rust toolchain
 - [ ] MCP client в SDK проходит round-trip с `crates/strangecoin-mcp` (и с mcp-cli env-тестом)
 - [ ] Sponsored tx пример честно помечен stub; batched tx работает
-- [ ] agent devnet: одна команда → N нод + фанды + ACP-bootstrap (тест)
+- [x] agent devnet: одна команда → N нод + фанды + ACP-bootstrap (FBP: single-node
+  in-process chain + N agent identities; multi-node P2P перенесено в Stage 5+ —
+  BACKLOG §5, строка "Multi-node P2P agent devnet in CLI", ADR-0028 Amendment F)
 - [ ] Коммит `[AI-P05] sdk: agent SDK (Rust/TS/Python) + agent devnet + 3-agent ACP e2e`
 
 ---

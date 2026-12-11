@@ -70,6 +70,43 @@ async function main(): Promise<void> {
   const mcpTyped = new McpHttpClient(mcpTransport);
   assert.deepEqual(await mcpTyped.toolGetBalance('rsc1x'), { confirmed: '100', pending: '0' });
 
+  // BF-S4-P05: typed batch helper — method, params, bearer and typed -32601.
+  const batchRequest = { batch_id: 'b1', transactions: [1, 2, 3] };
+  let batchCall: { method: string; params: unknown; bearer?: string } | undefined;
+  const batchTransport: Transport = {
+    async post(method, params, id, bearer) {
+      batchCall = { method, params, bearer };
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: { batch_id: 'b1', total_count: 3, status: 'queued' },
+      };
+    },
+  };
+  const batchResult = await new RpcClient(batchTransport).signAndSubmitBatch(
+    batchRequest,
+    'session-token',
+  );
+  assert.deepEqual(batchResult, { batch_id: 'b1', total_count: 3, status: 'queued' });
+  assert.equal(batchCall?.method, 'agent_signAndSubmitBatch');
+  assert.deepEqual(batchCall?.params, [batchRequest]);
+  assert.equal(batchCall?.bearer, 'session-token');
+
+  const noAgent: Transport = {
+    async post(method, _params, id) {
+      assert.equal(method, 'agent_signAndSubmitBatch');
+      return { jsonrpc: '2.0', id, error: { code: -32601, message: 'no agent_* server' } };
+    },
+  };
+  await assert.rejects(
+    () => new RpcClient(noAgent).signAndSubmitBatch(batchRequest),
+    (error: unknown) => {
+      assert.ok(error instanceof SdkError);
+      assert.equal(error.kind, 'NotAvailable');
+      return true;
+    },
+  );
+
   console.log('typescript sdk: deterministic smoke OK');
 }
 

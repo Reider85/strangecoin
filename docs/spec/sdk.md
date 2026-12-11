@@ -229,9 +229,11 @@ transfer, and emits JSONL
 
 ### 11.5 Cookbook and e2e
 
-`examples/agent_cookbook/{rust,typescript,python}/` holds the single-agent MCP
-read, batched tx and honest-sponsor examples, plus the three-party ACP code
-path. The root test
+The cookbook lives in `crates/strangecoin-sdk/examples/agent_cookbook.rs` (Rust)
+and `examples/agent_cookbook/{typescript,python}/`; there is no `rust/`
+subdirectory (BF-S4-P05 path correction). It holds the single-agent MCP read,
+the executable batched-tx scenario (b′) and the honest-sponsor stub, plus the
+three-party ACP code path. The root test
 `tests/agents_three_party.rs::three_agent_acp_chain_settle` drives A → B → C
 with two on-chain escrows using SDK-built envelopes and the chain-backed test
 settlement adapter; final balances are read from the real facade.
@@ -244,8 +246,9 @@ settlement adapter; final balances are read from the real facade.
    the e2e keeps its explicitly mock-labelled `ChainEscrowVault` test adapter,
    which really mines release calls. No fake success.
 2. **One chain, N agents**: S4-core-P04 devnet nodes are isolated RPC-only
-   processes; an N-node P2P devnet is Stage 5+. The one-command devnet
-   bootstraps N agent identities on one chain.
+   processes; an N-node P2P devnet is Stage 5+ research, tracked in
+   `analytics/BACKLOG.md` §5 and ADR-0028 Amendment F (BF-S4-P05). The
+   one-command devnet bootstraps N agent identities on one chain.
 3. TS generated types are committed; TS `npm test` is **not locally verified
    on this Windows host (no Node.js/npm installed)** — CI executes it
    (FBP11 precedent).
@@ -259,7 +262,10 @@ settlement adapter; final balances are read from the real facade.
    `crates/strangecoin-sdk/tests/mcp_catalog_sync.rs`. The codegen example
    runs in CI with a regeneration-diff check (CI result not locally
    verifiable on this host).
-5. Sponsored tx stays a typed stub; the cookbook demonstrates a batched
-   transfer instead.
+5. Sponsored tx stays a typed stub; the cookbook's scenario (b′) demonstrates
+   a real three-entry batch through `core::batch` + the shared `BatchExecutor`
+   WAT on the in-process devnet. The live `agent_signAndSubmitBatch` RPC needs
+   `[rpc] agent_signer = "node_seed"` and a deployed executor; it is covered by
+   `tests/agent_rpc.rs` and the env-gated TS/Python examples.
 6. SLIP-44 `coin_type = 1234` remains an unsubmitted ops draft; no PR link is
    fabricated.

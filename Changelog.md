@@ -1,5 +1,35 @@
 # Changelog
 
+## 4.0.1 — agent devnet scope honesty + batched cookbook example (BF-S4-P05)
+
+**Status**: Unreleased / post-`v4.0.0-stage4` bugfix, stage tag stays immutable
+**Date**: 2026-12-11
+**Prompt**: `analytics/BUGFIXES-prompt4.md` BF-S4-P05
+
+### Что сделано
+
+- **Agent devnet**: КГ AI-P05 «одна команда → N нод» закрыта честной
+  реклассификацией — одна in-process regtest-цепь + N агент-идентичностей;
+  multi-node P2P перенесён в `analytics/BACKLOG.md` §5 и ADR-0028 Amendment F.
+  Никаких новых нод/портов/keystore в CLI не добавлено.
+- **Batched-tx cookbook (b′)**: исполняемый сценарий из трёх записей через
+  общий `BatchExecutor` WAT и `core::batch::encode_execute` на in-process
+  devnet'е; пир-зависимость WAT-источника — `crates/strangecoin-vm-wasm/examples/
+  batch_executor.rs` (один источник на example и RPC-путь). Sponsored tx
+  остаётся типизированным stub'ом Stage 5.
+- **SDK**: типизированные хелперы `signAndSubmitBatch` (TypeScript) и
+  `sign_and_submit_batch` (Python) поверх `agent_signAndSubmitBatch`; примеры
+  env-gated (нужны живой узел и токен сессии), детерминированные mock-тесты
+  хелперов гоняются в CI.
+- **Доки**: `docs/spec/{devnet,sdk}.md`, `docs/agents/cookbook.md`,
+  `tools/devnet/agent/README.md`, `analytics/prompt-stage4.md` КГ.
+
+**FBP**: live RPC-путь batch'а требует `[rpc] agent_signer = "node_seed"` и
+задеплоенного `BatchExecutor`; Rust-пример проверяет codec+WAT in-process, не
+сетевой метод. TypeScript/npm-тесты — CI-only (нет Node.js на хосте).
+
+---
+
 ## 4.0.0 — Dev-experience + AI agents (JSON-RPC, SDK, devnet, indexer, explorer, faucet, MCP hardening, ACP settlement, web UI)
 
 **Status**: Released — annotated tag `v4.0.0-stage4` (S4-VER-P02). Release asset

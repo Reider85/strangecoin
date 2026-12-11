@@ -95,6 +95,27 @@ signature_payload = AcpClient.signing_bytes(
 `[acp] lifecycle_sweep_every_blocks`. Sponsored tx — честный stub Stage 5
 (ADR-0032): используйте batched transfer вместо него.
 
+## (b′) Batched transfer вместо sponsor (BF-S4-P05)
+
+Sponsored tx остаётся типизированным stub'ом Stage 5 (ADR-0032); вместо него
+используется один внешний `Call` с тремя записями — одна подпись, три
+деривированных txid. Исполняемый Rust-сценарий:
+
+```bash
+cargo run -p strangecoin-sdk --example agent_cookbook
+```
+
+Он деплоит общий `BatchExecutor` WAT
+(`crates/strangecoin-vm-wasm/examples/batch_executor.rs`, единый источник для
+RPC-пути), кодирует три `BatchEntry` через `strangecoin_core::batch::
+encode_execute`, отправляет один `Call` на in-process devnet и проверяет
+балансы трёх получателей. Живой RPC-путь — `agent_signAndSubmitBatch` в
+`tests/agent_rpc.rs`; для TypeScript/Python добавлены типизированные хелперы
+`signAndSubmitBatch` / `sign_and_submit_batch` и env-gated примеры
+(`examples/agent_cookbook/{typescript,python}/batched_transfer.*`, нужны живой
+узел с `[rpc] agent_signer = "node_seed"`, задеплоенный `BatchExecutor` и токен
+сессии). Без них хелперы fail-closed с `NotAvailable`.
+
 ## (e) Security notes
 
 - **Session keys rotating**: `AgentWallet::rotate_session()` — счётчик, не
@@ -117,3 +138,6 @@ signature_payload = AcpClient.signing_bytes(
   (на хосте разработчика нет Node.js; FBP в `docs/spec/sdk.md` §11.6).
 - Rust parity: `cargo test --test agent_acp_relay` — direct-vs-relay через
   `:9002` и `:8545`.
+- Batch (b′): `cargo run -p strangecoin-sdk --example agent_cookbook` —
+  детерминированный in-process codec+WAT smoke; env-gated живые примеры
+  TypeScript/Python в CI не запускаются (нужны узел и токен сессии).

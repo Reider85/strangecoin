@@ -5,16 +5,21 @@ key, no wall clock.
 
 | Example | What it shows | How to run |
 |---------|---------------|------------|
-| `crates/strangecoin-sdk/examples/agent_cookbook.rs` | agent HD identity, rotating session key, direct funding, SDK-built ACP envelope | `cargo run -p strangecoin-sdk --example agent_cookbook` |
+| `crates/strangecoin-sdk/examples/agent_cookbook.rs` | agent HD identity, rotating session key, direct funding, batched 3-entry transfer (b′), SDK-built ACP envelope | `cargo run -p strangecoin-sdk --example agent_cookbook` |
 | `typescript/src/rpc.ts` + `typescript/tests/run.ts` | TypeScript JSON-RPC reads, canonical JSON, typed relay failure | `cd sdk/typescript && npm install && npm test` (Node.js only) |
-| `python/tests/test_sdk.py` | pure-Python JSON-RPC, MCP/ACP typed stubs, lazy framework wrappers | `cd sdk/python && python -m unittest discover -s tests` |
+| `python/tests/test_sdk.py` | pure-Python JSON-RPC, MCP/ACP typed stubs, lazy framework wrappers, typed batch helper | `cd sdk/python && python -m unittest discover -s tests` |
+| `typescript/batched_transfer.ts`, `python/batched_transfer.py` | (b′) single-signer 3-entry batch through `agent_signAndSubmitBatch` | env-gated: `STRANGECOIN_AGENT_RPC_URL`, `STRANGECOIN_AGENT_SESSION_TOKEN`, 3 × `STRANGECOIN_BATCH_RECIPIENTS` (live node, not CI) |
 | `tests/agents_three_party.rs` | A → B → C ACP chain, two on-chain escrows, verifier balance checks | `cargo test --test agents_three_party` |
 
 ## Honest scope
 
 - **Sponsored tx**: Stage 5 paymaster (ADR-0032). The SDK returns
   `NotAvailable("agent_sponsorTx: Stage 5 paymaster")`; the examples use a
-  direct transfer / batched transfer instead. No fake sponsorship.
+  direct transfer or the executable batched 3-entry transfer (b′) instead.
+  No fake sponsorship. The Rust example runs the `core::batch` codec and the
+  shared `BatchExecutor` WAT in-process; the env-gated TS/Python examples call
+  the live `agent_signAndSubmitBatch` RPC (node_seed signer + deployed executor
+  + session token required).
 - **ACP relay from TS/Python (AI-P09)**: signed wire frames go through
   `agent_acpSend` on the agent's own trusted node (`:9002` and `:8545`);
   without an injected RPC/session token the clients still fail closed.
