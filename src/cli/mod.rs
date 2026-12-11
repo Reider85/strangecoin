@@ -67,7 +67,8 @@ pub fn print_help() {
     let _ = writeln!(
         out,
         "  devnet start|mine|fork Local regtest devnet (instant mining, DEV keys only); \
-         `devnet mine N` mines N blocks over RPC"
+         `devnet mine N` mines N blocks over RPC; `devnet start --explorer-port <port>` \
+         adds the read-only explorer listener (needs --features explorer)"
     );
     let _ = writeln!(
         out,

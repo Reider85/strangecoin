@@ -31,6 +31,9 @@ pub struct DevnetArgs {
     pub blocks: u64,
     /// AI-P08: deploy the real EscrowVault in a crafted block on start.
     pub deploy_escrow: bool,
+    /// BF-S4-P06 (ADR-0036 Amendment C): opt-in read-only explorer listener
+    /// on the same facade as the RPC server. `None` keeps legacy behavior.
+    pub explorer_port: Option<u16>,
 }
 
 fn flag(args: &[String], name: &str) -> Result<Option<String>, String> {
@@ -88,6 +91,7 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
                     | "fork-from-snapshot"
                     | "blocks"
                     | "deploy-escrow"
+                    | "explorer-port"
             ) {
                 return Err(format!("unknown devnet flag `--{name}`"));
             }
@@ -143,6 +147,18 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
     if deploy_escrow == 1 && action != DevnetAction::Start {
         return Err("--deploy-escrow is only valid with `devnet start`".into());
     }
+    let explorer_port = flag(&rest, "--explorer-port")?
+        .as_deref()
+        .map(|raw| parse_port(Some(raw), 0))
+        .transpose()?;
+    if let Some(port) = explorer_port {
+        if port == rpc_port || port == ws_port {
+            return Err("--explorer-port must differ from --rpc-port and --ws-port".into());
+        }
+        if action != DevnetAction::Start {
+            return Err("--explorer-port is only valid with `devnet start`".into());
+        }
+    }
 
     Ok(DevnetArgs {
         action,
@@ -152,6 +168,7 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         snapshot,
         blocks,
         deploy_escrow: deploy_escrow == 1,
+        explorer_port,
     })
 }
 
@@ -260,6 +277,13 @@ async fn command_start(args: &DevnetArgs) -> Result<(), String> {
     use strangecoin_storage::StorageEngine;
     use tracing::{error, info};
 
+    if args.explorer_port.is_some() && !cfg!(feature = "explorer") {
+        return Err(
+            "--explorer-port requires the `explorer` feature (rebuild with --features explorer)"
+                .into(),
+        );
+    }
+
     if let Some(snapshot) = &args.snapshot {
         crate::devnet_core::fork_from_snapshot(snapshot, &args.data_dir)
             .map_err(|err| err.to_string())?;
@@ -319,7 +343,7 @@ async fn command_start(args: &DevnetArgs) -> Result<(), String> {
         ..Default::default()
     };
     let backend: Arc<crate::BlockchainFacade> = Arc::new(facade);
-    let server = JsonRpcServer::new(config, backend as Arc<dyn ChainBackend>);
+    let server = JsonRpcServer::new(config, Arc::clone(&backend) as Arc<dyn ChainBackend>);
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
     let task = tokio::spawn(async move {
@@ -327,11 +351,43 @@ async fn command_start(args: &DevnetArgs) -> Result<(), String> {
             error!(target: "devnet", %err, "devnet RPC server exited");
         }
     });
+
+    // BF-S4-P06: read-only explorer on the same facade. Without an indexer the
+    // events endpoint stays honest (`source: "tip-only"`) through UnavailableEventIndex.
+    #[cfg(feature = "explorer")]
+    if let Some(port) = args.explorer_port {
+        use std::net::SocketAddr;
+
+        use strangecoin_api::explorer::ExplorerServer;
+
+        let explorer_config = strangecoin_api::explorer::ExplorerConfig {
+            listen_addr: SocketAddr::from(([127, 0, 0, 1], port)),
+            ..Default::default()
+        };
+        explorer_config
+            .validate()
+            .map_err(|err| format!("invalid explorer listener config: {err}"))?;
+        let explorer = ExplorerServer::new_with_events(
+            explorer_config,
+            Arc::clone(&backend) as Arc<dyn ChainBackend>,
+            Arc::new(strangecoin_api::UnavailableEventIndex)
+                as Arc<dyn strangecoin_api::EventLogIndex>,
+        );
+        let explorer_shutdown = Arc::clone(&shutdown);
+        tokio::spawn(async move {
+            if let Err(err) = explorer.serve(explorer_shutdown).await {
+                error!(target: "devnet", %err, "devnet explorer server exited");
+            }
+        });
+    }
     println!(
-        "devnet ready (DEVNET ONLY, chain_id {}): http=127.0.0.1:{} ws=127.0.0.1:{} data={}",
+        "devnet ready (DEVNET ONLY, chain_id {}): http=127.0.0.1:{} ws=127.0.0.1:{}{} data={}",
         DEVNET_CHAIN_ID,
         args.rpc_port,
         args.ws_port,
+        args.explorer_port
+            .map(|port| format!(" explorer=127.0.0.1:{port}"))
+            .unwrap_or_default(),
         args.data_dir.display()
     );
 
@@ -360,8 +416,11 @@ mod tests {
         assert_eq!(parsed.data_dir, PathBuf::from("./devnet"));
         assert_eq!(parsed.blocks, 1);
         assert!(!parsed.deploy_escrow);
+        assert_eq!(parsed.explorer_port, None);
         let with_vault = parse_args(&args(&["start", "--deploy-escrow"])).unwrap();
         assert!(with_vault.deploy_escrow);
+        let with_explorer = parse_args(&args(&["start", "--explorer-port", "18547"])).unwrap();
+        assert_eq!(with_explorer.explorer_port, Some(18547));
     }
 
     #[test]
@@ -386,5 +445,8 @@ mod tests {
                 .unwrap(),
             "--rpc-port and --ws-port must differ"
         );
+        assert!(parse_args(&args(&["start", "--explorer-port", "0"])).is_err());
+        assert!(parse_args(&args(&["start", "--rpc-port", "1", "--explorer-port", "1"])).is_err());
+        assert!(parse_args(&args(&["mine", "1", "--explorer-port", "2"])).is_err());
     }
 }

@@ -1,6 +1,6 @@
 {
-  "graphqlUrl": "http://127.0.0.1:8550/graphql",
-  "agentRpcUrl": "http://127.0.0.1:9002/rpc",
-  "explorerApiBaseUrl": "http://127.0.0.1:8547",
+  "graphqlUrl": null,
+  "agentRpcUrl": null,
+  "explorerApiBaseUrl": null,
   "mcpHttpUrl": null
 }

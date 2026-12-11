@@ -27,9 +27,11 @@ http_port = 8547
 allowed_origins = ["http://127.0.0.1:5173"]
 ```
 
-`sc devnet start` exposes only JSON-RPC on `:8545`/`:8546`; it does not start
-the explorer listener. Use the six-page HTTP smoke below for deterministic
-verification, or put both listeners behind one reverse proxy for live work.
+`sc devnet start` exposes only JSON-RPC on `:8545`/`:8546` by default. With a
+binary built `--features explorer`, `sc devnet start --explorer-port <port>`
+also serves the explorer listener from the same facade (ADR-0036 Amendment C).
+Use the six-page HTTP smoke below for deterministic verification, or put both
+listeners behind one reverse proxy for live work.
 
 ## Verification
 
@@ -39,6 +41,35 @@ npm test           # 21 tests: client, i18n parity, golden search, 6-page smoke,
 npm run axe        # axe-core 4.9.1, six pages, 0 critical violations
 npm audit --audit-level=high
 ```
+
+### Opt-in browser e2e (Playwright)
+
+The harness is **off unless `STRANGECOIN_WEB_E2E=1`**; without it
+`npm run test:e2e` prints a skip line and exits 0. With it, two modes:
+
+- `STRANGECOIN_WEB_E2E_MODE=recorded` (default): three Chromium smoke
+  scenarios (overview, search, transaction) against the built SPA with
+  responses fulfilled from `tests/fixtures.ts`. No node process, CORS or
+  RocksDB; this is a *browser smoke*, not backend e2e (backend coverage lives
+  in `tests/explorer_rest.rs` and `tests/faucet_explorer_e2e.rs`).
+- `STRANGECOIN_WEB_E2E_MODE=devnet`: requires `STRANGECOIN_BIN` pointing at a
+  binary built with `cargo build --features explorer --bin strangecoin`; the
+  harness starts `devnet start --explorer-port <dynamic>` plus `vite preview`,
+  and the same three scenarios hit the real explorer API through the preview
+  proxy. It is exercised by the opt-in `web-e2e` CI job (`vars.WEB_E2E=1`).
+
+```bash
+npx playwright install chromium      # or: npx playwright install --with-deps chromium
+npm run build
+STRANGECOIN_WEB_E2E=1 npm run test:e2e
+```
+
+`STRANGECOIN_WEB_PORT` / `STRANGECOIN_EXPLORER_PORT` can pin ports; otherwise
+free loopback ports are allocated. Both modes were verified locally with the
+portable Node toolchain, pinned Chromium and a `--features explorer` devnet
+binary (3/3 scenarios each); the `web-e2e` CI job outcome is still CI-only.
+Browser binaries are never committed. On Windows the devnet binary needs the
+msys64 `bin` directory in `PATH` (same preamble as cargo).
 
 ## Configuration (no hardcoded origin)
 

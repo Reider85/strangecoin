@@ -45,6 +45,8 @@ const ACTIVITIES_QUERY: &str =
     "{ agentActivity(limit: 100) { id height seq kind agentId counterparty txid escrowTxid details } }";
 const LIFECYCLES_QUERY: &str =
     "{ escrowLifecycle(limit: 100) { agentA agentB taskHash state escrowTxid idBytes deadlineBlock createdHeight updatedHeight } }";
+/// BF-S4-P06: batch rows are derived from mined Call calldata, not ACP frames.
+const BATCH_EXECUTOR: &str = "sc1batch";
 
 fn agents() -> (
     (String, secp256k1::SecretKey),
@@ -101,6 +103,7 @@ struct Env {
     addr_b: String,
     secret_b: secp256k1::SecretKey,
     handler: Arc<AcpHandler>,
+    bus: Arc<strangecoin::events::EventBus>,
     schema: IndexerSchema,
 }
 
@@ -166,7 +169,7 @@ impl Env {
             Arc::new(facade.clone()),
             events,
             strangecoin_indexer::IndexerOptions {
-                batch_executor: String::new(),
+                batch_executor: BATCH_EXECUTOR.into(),
                 faucet_addresses: Vec::new(),
                 max_page: 100,
                 subgraph_mappings: Vec::new(),
@@ -191,6 +194,7 @@ impl Env {
             addr_b,
             secret_b,
             handler,
+            bus: Arc::clone(&bus),
             schema,
         }
     }
@@ -226,6 +230,42 @@ impl Env {
         match self.facade.get_tx(deposit).expect("deposit mined") {
             Transaction::Call(call) => escrow::escrow_id_bytes(&call.data),
             other => panic!("deposit must be a Call: {other:?}"),
+        }
+    }
+
+    /// Two real one-signature batch calls mined after the ACP flows: the
+    /// indexer decodes their calldata into `kind=batch` activity rows.
+    fn mine_batches(&self) {
+        for data in [vec![1u8, 2], vec![3u8, 4]] {
+            let batch_data =
+                strangecoin_core::batch::encode_execute(&[strangecoin_core::batch::BatchEntry {
+                    to: "sc1target".into(),
+                    value: 0,
+                    data,
+                }])
+                .unwrap();
+            // These blocks are above the grant-block height, so the call must
+            // carry a real signature and the current account nonce.
+            let nonce = self.facade.get_nonce(&self.addr_a) + 1;
+            let mut call = Transaction::call(
+                &self.addr_a,
+                BATCH_EXECUTOR,
+                batch_data,
+                0,
+                100_000,
+                nonce,
+                CHAIN_ID_REGTEST,
+            );
+            sign_transaction(&mut call, &self.secret_a);
+            craft_block_at(&self.facade, vec![call], 10_000 + nonce);
+            // craft_block_at commits directly to the facade; publish the same
+            // BlockApplied edge the node uses so the live indexer sees it.
+            let tip = self.facade.chain_info().expect("crafted chain tip");
+            self.bus
+                .publish(strangecoin::events::NodeEvent::BlockApplied {
+                    height: tip.tip_height,
+                    hash: tip.tip_hash,
+                });
         }
     }
 }
@@ -412,14 +452,27 @@ async fn two_agents_activity_and_timeout_are_real_console_rows() {
         .sweep_timeouts_at(10, 10)
         .expect("timeout sweep");
 
-    // Nine accepted messages → nine real activity rows with verified payloads.
-    let activity_data = await_rows(&env.schema, ACTIVITIES_QUERY, 9).await;
+    // BF-S4-P06: two real batch calls are mined after the ACP flows so the
+    // console feed contains batch rows alongside the nine verified ACP rows.
+    env.mine_batches();
+
+    // Nine accepted messages → nine ACP rows; plus two batch rows.
+    let activity_data = await_rows(&env.schema, ACTIVITIES_QUERY, 11).await;
     let activities = activity_data
         .get("agentActivity")
         .and_then(Value::as_array)
         .expect("activity rows");
-    assert_eq!(activities.len(), 9);
-    assert!(activities.iter().all(|row| {
+    assert_eq!(activities.len(), 11);
+    let acp_rows: Vec<&Value> = activities
+        .iter()
+        .filter(|row| {
+            row.get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind.starts_with("acp_"))
+        })
+        .collect();
+    assert_eq!(acp_rows.len(), 9);
+    assert!(acp_rows.iter().all(|row| {
         let details = row.get("details").expect("details");
         let kind = details
             .get("message")
@@ -450,6 +503,14 @@ async fn two_agents_activity_and_timeout_are_real_console_rows() {
             .collect(),
         "the inspector must see all four ACP kinds"
     );
+    let batch_rows: Vec<&Value> = activities
+        .iter()
+        .filter(|row| row.get("kind").and_then(Value::as_str) == Some("batch"))
+        .collect();
+    assert_eq!(batch_rows.len(), 2, "both mined batches must be projected");
+    assert!(batch_rows
+        .iter()
+        .all(|row| row.get("details").and_then(|d| d.get("entry_count")) == Some(&json!(1))));
 
     // The lifecycle projection includes both terminal states; TIMEOUT is
     // produced by the height sweep, which emits no ACP activity frame.

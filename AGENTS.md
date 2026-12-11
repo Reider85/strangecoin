@@ -168,6 +168,7 @@ Strangecoin — Rust cryptocurrency (**v4.0.0**, edition 2021): PoW blockchain �
 | `vite` / `vite-plugin-solid` / `vitest` / `typescript` / `@types/node` | **`=8.4.1` / `=2.11.17` / `=5.1.2` / `=5.9.2` / `=22.15.3`** (резолв S4-ui-P01) | ADR-0036 | S4-ui-P01 | сборка и тесты SPA; `npm ci`, `npm audit --audit-level=high` в CI |
 | `axe-core` (web) | **`=4.9.1`** (та же версия/ SHA-256, что vendored в `crates/strangecoin-ui/vendor/axe.min.js`) | ADR-0036 | S4-ui-P01 | WCAG AA gate в jsdom (color-contrast отключён — нет layout; контраст проверяется `gen_tokens.py --check`) |
 | `@noble/curves` / `@noble/hashes` (console) | **`=2.4.0` / `=2.4.0`** (резолв S4-ui-P02, `package-lock.json`) | ADR-0036 (Amendment A) | S4-ui-P02 | RFC 6979 secp256k1 challenge-подпись + blake3 bearer-токен в playground; апгрейд — только через ADR-аменду |
+| `@playwright/test` (explorer, dev-only) | **`=1.66.0`** (резолв `npm view` 2026-12-11, `engines >=20`; `package-lock.json`) | ADR-0036 (Amendment C) | BF-S4-P06 | opt-in браузерный e2e-харнесс `STRANGECOIN_WEB_E2E=1` (`MODE=recorded|devnet`); браузерные бинарники не коммитятся, CI-джоба `web-e2e` gated `vars.WEB_E2E`; апгрейд — только через ADR-аменду |
 
 **S4-ui-P03**: новых npm-пинов нет — `tools/faucet/web/` наследует точные версии S4-ui-P01 (Node 22.23.5, solid-js 1.9.20, router 0.15.4, Vite 8.4.1, Vitest 5.1.2, axe 4.9.1) с собственным закоммиченным `package-lock.json`; docs-site использует stdlib Python + уже закреплённый в `pages.yml` mdBook `0.4.52`.
 

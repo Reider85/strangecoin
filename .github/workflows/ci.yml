@@ -371,6 +371,68 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  # BF-S4-P06 / ADR-0036 Amendment C: opt-in live-browser smoke. Disabled by
+  # default (no browser binaries, no feature binary in the normal gate).
+  web-e2e:
+    name: Web explorer browser e2e (opt-in)
+    runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON('["ubuntu-latest"]') }}
+    if: ${{ vars.WEB_E2E == '1' && (!vars.RUNS_ON || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ vars.RUNS_ON && 'stable-x86_64-pc-windows-gnu' || 'stable' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-ubuntu-stable-nodebug
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+          cache: npm
+          cache-dependency-path: tools/explorer/web/package-lock.json
+
+      - name: Build devnet binary with explorer listener
+        run: cargo build --features explorer --bin strangecoin
+
+      - name: npm ci (locked dependencies, Playwright pin)
+        working-directory: tools/explorer/web
+        run: npm ci
+
+      - name: Install Chromium (Linux system deps)
+        if: runner.os == 'Linux'
+        working-directory: tools/explorer/web
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Chromium (non-Linux)
+        if: runner.os != 'Linux'
+        working-directory: tools/explorer/web
+        run: npx playwright install chromium
+
+      - name: Build SPA
+        working-directory: tools/explorer/web
+        run: npm run build
+
+      - name: Three-scenario browser e2e against live devnet explorer
+        working-directory: tools/explorer/web
+        env:
+          STRANGECOIN_WEB_E2E: '1'
+          STRANGECOIN_WEB_E2E_MODE: devnet
+          STRANGECOIN_BIN: ${{ github.workspace }}/target/debug/strangecoin${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: npm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: strangecoin-web-e2e-report
+          path: tools/explorer/web/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
   agent-console-web:
     name: Agent console SPA (S4-ui-P02)
     runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || fromJSON('["ubuntu-latest"]') }}
@@ -574,6 +636,21 @@ jobs:
             exit 1
           fi
           echo "OK: 0 direct balances mutations outside state_cache/block_executor/chain_selector"
+
+      # BF-S4-P06: mirror tools/agent-console/tests/no_loopback.test.ts so a
+      # production loopback literal fails fast without an npm build.
+      - name: "Gate: no loopback literals in web console prod path (BF-S4-P06)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          hits=$(rg -n '127\.0\.0\.1|localhost' tools/agent-console/src tools/agent-console/public \
+            --glob '*.ts' --glob '*.tsx' --glob '*.json' --glob '*.css' --glob '*.html' || true)
+          if [ -n "$hits" ]; then
+            echo "Loopback literal in the console production path (use the runtime sidecar):"
+            printf '%s\n' "$hits"
+            exit 1
+          fi
+          echo "OK: 0 loopback literals in tools/agent-console/{src,public}"
 
       # BUG-S1-012 / P21: #[allow(dead_code)] and #[allow(clippy::await_holding_lock)]
       # are permitted only with a // justification comment on the preceding line.

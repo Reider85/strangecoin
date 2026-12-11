@@ -13,6 +13,7 @@
     "test": "vitest run",
     "i18n:check": "vitest run tests/i18n.test.ts",
     "axe": "vitest run tests/a11y.test.tsx",
+    "test:e2e": "node tests/e2e/run.mjs",
     "check": "npm run build && npm test && npm run axe"
   },
   "dependencies": {
@@ -20,6 +21,7 @@
     "solid-js": "1.9.20"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@solidjs/testing-library": "0.8.10",
     "@types/node": "22.15.3",
     "axe-core": "4.9.1",

@@ -24,13 +24,15 @@ No P2P, sync, PoW loop, GUI, or `EventBus` consumer other than WS subscriptions.
 
 | Command | Behavior |
 |---------|----------|
-| `start [--data-dir D] [--rpc-port P] [--ws-port W] [--deploy-escrow]` | fresh devnet: genesis + prefund block at height 1, optional real `EscrowVault` deploy in a crafted block (AI-P08), RPC ready line, Ctrl-C to stop |
+| `start [--data-dir D] [--rpc-port P] [--ws-port W] [--deploy-escrow] [--explorer-port E]` | fresh devnet: genesis + prefund block at height 1, optional real `EscrowVault` deploy in a crafted block (AI-P08), RPC ready line, Ctrl-C to stop; `--explorer-port` optionally serves the read-only explorer on the same facade (BF-S4-P06, needs `--features explorer`) |
 | `start --fork-from-snapshot F` | commitment-verified snapshot import (network_id 3 only), no prefund |
 | `mine N [--rpc-port P]` | posts `sc_devnetMine(["0xN"])`; preflights `eth_chainId == 3` |
 | `fork F` | alias for `start --fork-from-snapshot F` |
 
-Defaults: `D = ./devnet`, HTTP `8545`, WS `8546`. Unknown flags, port 0, equal
-ports, `N = 0`, `N > 10000` and conflicting flags fail closed.
+Defaults: `D = ./devnet`, HTTP `8545`, WS `8546`; no explorer listener unless
+`--explorer-port` is passed. Unknown flags, port 0, equal ports, `N = 0`,
+`N > 10000` and conflicting flags fail closed. Without the `explorer` feature
+the new flag fails closed instead of silently starting nothing.
 
 ## 3. Pre-funded accounts
 

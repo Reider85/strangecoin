@@ -27,9 +27,9 @@ shared `tools/web-kit/ts/config.ts` loader (build-time `VITE_*` fallbacks):
 
 ```json
 {
-  "graphqlUrl": "http://127.0.0.1:8550/graphql",
-  "agentRpcUrl": "http://127.0.0.1:9002/rpc",
-  "explorerApiBaseUrl": "http://127.0.0.1:8547",
+  "graphqlUrl": null,
+  "agentRpcUrl": null,
+  "explorerApiBaseUrl": null,
   "mcpHttpUrl": null
 }
 ```
@@ -80,7 +80,11 @@ typed unavailable marker.
 - `escrowLifecycleUpdates` subscription reflects the height-driven timeout
   sweep immediately; `Timeout` needs no wall clock and no `acp_revoke` row.
 - Summary volumes are derived from the displayed records (deterministic,
-  sorted by taskHash). Lifecycle records are not reorg-reverted (node semantics)
+  sorted by `taskHash`): `totalVolume` sums negotiated `quote.amount_sc` from
+  activity rows keyed by `(agentA, agentB, nonce)`, `byState` counts lifecycle
+  states; zero tasks → `0`, tasks without quotes → typed `Unavailable`, partial
+  coverage marked `data-partial="true"` (BF-S4-P06). Lifecycle records are not
+  reorg-reverted (node semantics)
   — a visible notice states that; the UI does not claim canonical-chain truth.
 
 ### 3.4 `agent_*` playground (`#/playground`)
@@ -107,10 +111,12 @@ typed unavailable marker.
   mcp_server.md` §11.2). A parity test compares the imported copy with the
   generated file.
 - Each entry renders name/description/inputSchema plus a connection snippet:
-  stdio `strangecoin --mcp-stdio --mcp-data-dir …`, HTTP+SSE
-  `http://127.0.0.1:9001/mcp` with Noise-XX handshake, and the `mcp-cli`
-  config recipe from `docs/agents/cookbook.md`. `submit_tx` is marked as a
-  write tool requiring `session_token` on every transport.
+  stdio `strangecoin --mcp-stdio --mcp-data-dir …`, HTTP+SSE with Noise-XX
+  handshake, and the `mcp-cli` config recipe from `docs/agents/cookbook.md`.
+  The SSE origin is read from `mcpHttpUrl` in the runtime sidecar; when
+  unconfigured the snippet renders a typed `Unavailable` marker, never a
+  hardcoded loopback literal (BF-S4-P06). `submit_tx` is marked as a write
+  tool requiring `session_token` on every transport.
 
 ## 4. Shared kit, determinism, a11y, i18n
 

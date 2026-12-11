@@ -39,12 +39,16 @@ export interface ConsoleApi {
     onError?: (code: string, message: string) => void,
   ): () => void;
   explorerTxUrl(txid: string): string | null;
+  /** Runtime-configured MCP HTTP+SSE origin, or null (typed unavailable). */
+  mcpHttpUrl(): string | null;
 }
 
 export class ConsoleClient implements ConsoleApi {
   constructor(
     private readonly config: ConsoleConfig,
-    private readonly fetchImpl: typeof fetch = fetch,
+    // `fetch` must be bound: an unbound reference called as this.fetchImpl()
+    // throws "Illegal invocation" in a real browser (BF-S4-P06 e2e).
+    private readonly fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
     private readonly wsImpl?: typeof WebSocket,
   ) {}
 
@@ -160,5 +164,9 @@ export class ConsoleClient implements ConsoleApi {
     if (!this.config.explorerApiBaseUrl) return null;
     const base = this.config.explorerApiBaseUrl.replace(/\/$/, '');
     return `${base}/api/v1/txs/${encodeURIComponent(txid)}`;
+  }
+
+  mcpHttpUrl(): string | null {
+    return this.config.mcpHttpUrl;
   }
 }

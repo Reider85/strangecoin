@@ -1,4 +1,5 @@
 import { For, Show } from 'solid-js';
+import { useApi } from '../api/context';
 import { catalog } from '../catalog';
 import { Mono, Section, Unavailable } from '../components/ui';
 import { t } from '../i18n';
@@ -12,16 +13,22 @@ const STDIO_SNIPPET = `{
   }
 }`;
 
-const SSE_SNIPPET = `{
+/** SSE snippet comes from runtime config; never a hardcoded loopback origin. */
+export function sseSnippet(url: string | null): string {
+  if (!url) return '';
+  return `{
   "mcpServers": {
     "strangecoin": {
-      "url": "http://127.0.0.1:9001/mcp",
+      "url": ${JSON.stringify(url)},
       "transport": "sse"
     }
   }
 }`;
+}
 
 export function McpCatalog() {
+  const api = useApi();
+  const snippet = () => sseSnippet(api.mcpHttpUrl());
   return (
     <div data-testid="mcp-page">
       <Section title={t('mcp.title')}>
@@ -33,7 +40,9 @@ export function McpCatalog() {
           </Show>
         </p>
         <pre data-testid="mcp-stdio-snippet">{STDIO_SNIPPET}</pre>
-        <pre data-testid="mcp-sse-snippet">{SSE_SNIPPET}</pre>
+        <Show when={snippet()} fallback={<Unavailable hint={t('state.unavailableHint')} />}>
+          {(value) => <pre data-testid="mcp-sse-snippet">{value()}</pre>}
+        </Show>
         <p>{t('mcp.writeWarning')}</p>
 
         <h3>{t('mcp.tools')}</h3>

@@ -108,10 +108,14 @@ generated docs site at `/`, the console at `/console/` and the faucet at
 
 Dev server: `npm run dev` at `http://127.0.0.1:5173` with the `/api` proxy. A
 live node needs `--features explorer` and `[explorer] enabled = true`.
-`sc devnet start` runs only JSON-RPC (`:8545`/`:8546`) and does **not** start
-the explorer listener — the six-page smoke uses recorded S4-core-P05 responses
-over real HTTP; live-browser Playwright e2e is opt-in
-(`STRANGECOIN_WEB_E2E=1`, not a default gate). See `tools/explorer/web/README.md`.
+`sc devnet start` runs only JSON-RPC (`:8545`/`:8546`) by default — the
+six-page smoke uses recorded S4-core-P05 responses over real HTTP. With a
+`--features explorer` binary, `sc devnet start --explorer-port <port>` also
+serves the explorer listener from the same facade. The opt-in browser harness
+(`STRANGECOIN_WEB_E2E=1`; `MODE=recorded|devnet`) runs three Chromium smoke
+scenarios against the built SPA; it is not a default gate. Full setup and the
+honest scope of each mode: `tools/explorer/web/README.md` (ADR-0036
+Amendment C).
 
 ## 8. Verification evidence (2026-12-06, local host)
 
@@ -124,14 +128,21 @@ over real HTTP; live-browser Playwright e2e is opt-in
 | `npm ci --dry-run` / `npm audit --audit-level=high` | lockfile consistent, 0 vulnerabilities |
 | `cargo test -p strangecoin-api --features explorer --test explorer_rest --test explorer_openapi_sync` | 6/6 backend regression green; `cargo fmt --all -- --check` + `git diff --check` clean |
 | CI job `web-ui` | CI-only; run outcome not visible from the dev host |
+| `npm run test:e2e` without `STRANGECOIN_WEB_E2E` | skip line, exit 0 (opt-in gate) |
+| `npm run build && STRANGECOIN_WEB_E2E=1 npm run test:e2e` (`MODE=recorded`) | 3/3 Chromium scenarios green locally (portable Node 22.23.5 + pinned Chromium; dev-dep `@playwright/test =1.66.0`) |
+| Same with `MODE=devnet` + `STRANGECOIN_BIN` (`--features explorer`) | 3/3 green locally against a real devnet explorer listener; CI job `web-e2e` outcome remains CI-only |
 
 ## 9. FBP / deviations
 
-1. No single-process devnet + explorer; smoke against recorded responses, not a live devnet.
+1. Devnet starts the explorer listener only with the explicit opt-in `--explorer-port` flag on an `--features explorer` binary; the default six-page smoke uses recorded responses, not a live devnet. The browser harness's `recorded` mode is a browser smoke, never backend e2e.
 2. `0x` block-hash prefix stripped in the SPA (backend/facade mismatch out of scope).
 3. Hash routing (`#/…`) for static hosting without rewrites.
 4. Dual token source (`tokens.rs` + `assets/design/tokens.toml`) until S4-ui-P04 — closed: `tokens.rs` now consumes generated data from the single TOML source; web JSON catalogs likewise generate from `assets/design/i18n/*.ftl`.
 5. Artifact-only publication here; Pages deployment in S4-ui-P03.
+6. The browser harness exposed a real bug invisible to jsdom: `ExplorerClient`
+   defaulted `fetchImpl` to an unbound `fetch`, which throws "Illegal
+   invocation" in Chromium. It is now bound to `globalThis` (BF-S4-P06); the
+   same fix was applied to the agent console client.
 6. Block summary resolved via `/search` + `/blocks?cursor=<height>`: there is no
    single-block summary endpoint in S4-core-P05.
 7. `color-contrast` axe rule disabled in jsdom (no layout); contrast gate is pure

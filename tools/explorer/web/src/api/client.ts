@@ -65,7 +65,9 @@ export function isBlockHash(selector: string): boolean {
 export class ExplorerClient implements ExplorerApi {
   constructor(
     private readonly config: AppConfig,
-    private readonly fetchImpl: typeof fetch = fetch,
+    // `fetch` must be bound: an unbound reference called as this.fetchImpl()
+    // throws "Illegal invocation" in a real browser (BF-S4-P06 e2e).
+    private readonly fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
   ) {}
 
   rpcAvailable(): boolean {

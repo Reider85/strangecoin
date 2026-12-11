@@ -32,14 +32,18 @@ impl Drop for DevnetGuard {
     }
 }
 
-fn wait_for_rpc(port: u16) {
+fn wait_for_port(port: u16, label: &str) {
     for _ in 0..200 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
             return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("devnet RPC listener on {port} never became ready");
+    panic!("devnet {label} listener on {port} never became ready");
+}
+
+fn wait_for_rpc(port: u16) {
+    wait_for_port(port, "RPC");
 }
 
 fn spawn_devnet(args: &[String], http_port: u16, ws_port: u16) -> (DevnetGuard, RpcClient) {
@@ -100,6 +104,41 @@ async fn devnet_start_prefunds_ten_accounts_over_rpc() {
         );
     }
     assert_eq!(client.block_number().await.unwrap(), 1);
+}
+
+/// BF-S4-P06 / ADR-0036 Amendment C: the opt-in explorer listener is served
+/// from the same facade as RPC, so the browser harness has a live backend.
+#[cfg(feature = "explorer")]
+#[tokio::test]
+async fn devnet_explorer_listener_serves_health_from_same_facade() {
+    use std::io::{Read, Write};
+
+    let dir = common::TestDir::new("devnet_explorer");
+    let (http, ws) = ports();
+    let mut explorer = common::random_port();
+    while explorer == http || explorer == ws {
+        explorer = common::random_port();
+    }
+    let extra = vec!["--explorer-port".to_string(), explorer.to_string()];
+    let (_guard, _client) = spawn_devnet(
+        &start_args(&dir.path().join("chain"), http, ws, &extra),
+        http,
+        ws,
+    );
+    wait_for_port(explorer, "explorer");
+
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", explorer)).unwrap();
+    write!(
+        stream,
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("\"status\":\"healthy\""), "{response}");
+    assert!(response.contains("\"chain_id\":3"), "{response}");
+    assert!(response.contains("\"tip\":1"), "{response}");
 }
 
 #[tokio::test]

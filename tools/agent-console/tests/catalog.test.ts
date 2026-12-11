@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { catalog } from '../src/catalog';
+import { sseSnippet } from '../src/pages/McpCatalog';
 
 describe('generated MCP catalogue (sdk/catalog/catalog.json)', () => {
   it('matches the authoritative 7 tools / 4 resources registry', () => {
@@ -20,5 +21,12 @@ describe('generated MCP catalogue (sdk/catalog/catalog.json)', () => {
   it('marks submit_tx as a session-bound write tool', () => {
     const submit = catalog.tools.find((tool) => tool.name === 'submit_tx')!;
     expect(JSON.stringify(submit.inputSchema)).toContain('session_token');
+  });
+
+  it('builds the SSE snippet only from runtime config', () => {
+    expect(sseSnippet(null)).toBe('');
+    const snippet = sseSnippet('http://mcp.example/mcp');
+    expect(snippet).toContain('"url": "http://mcp.example/mcp"');
+    expect(snippet).not.toContain('127.0.0.1');
   });
 });

@@ -2,8 +2,9 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { useApi } from '../api/context';
 import { ApiFailure } from '../api/client';
 import { Empty, ErrorBox, Loading, Mono, Notice, Section, StatusBadge, Unavailable } from '../components/ui';
+import { escrowSummary } from '../escrow_volume';
 import { t } from '../i18n';
-import type { LifecycleRow } from '../types';
+import type { ActivityRow, LifecycleRow } from '../types';
 
 const LIVE_QUERY = 'subscription { escrowLifecycleUpdates { taskHash state updatedHeight escrowTxid deadlineBlock } }';
 
@@ -22,6 +23,7 @@ function stateLabel(state: string): string {
 export function Escrow() {
   const api = useApi();
   const [rows, setRows] = createSignal<LifecycleRow[]>([]);
+  const [activities, setActivities] = createSignal<ActivityRow[]>([]);
   const [stateFilter, setStateFilter] = createSignal('');
   const [txFilter, setTxFilter] = createSignal('');
   const [loading, setLoading] = createSignal(true);
@@ -31,11 +33,15 @@ export function Escrow() {
     setLoading(true);
     setError(null);
     try {
-      const fresh = await api.lifecycles({
-        state: stateFilter() || undefined,
-        escrowTxid: txFilter() || undefined,
-      });
+      const [fresh, quotes] = await Promise.all([
+        api.lifecycles({
+          state: stateFilter() || undefined,
+          escrowTxid: txFilter() || undefined,
+        }),
+        api.activities({ kind: 'acp_negotiate', limit: 100 }),
+      ]);
       setRows(fresh);
+      setActivities(quotes);
     } catch (err) {
       setError(err instanceof ApiFailure ? `${err.code}: ${err.message}` : String(err));
     } finally {
@@ -56,11 +62,7 @@ export function Escrow() {
     onCleanup(stop);
   });
 
-  const states = () => {
-    const counts = new Map<string, number>();
-    for (const row of rows()) counts.set(row.state, (counts.get(row.state) ?? 0) + 1);
-    return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
-  };
+  const summary = () => escrowSummary(rows(), activities());
 
   return (
     <div data-testid="escrow-page">
@@ -83,8 +85,20 @@ export function Escrow() {
           <button type="button" onClick={() => void refresh()}>{t('action.refresh')}</button>
         </div>
         <p data-testid="escrow-summary">
-          {t('escrow.taskCount')}: {rows().length} · {t('escrow.totalVolume')}:{' '}
-          <Unavailable hint={t('state.unavailableHint')} />
+          {t('escrow.taskCount')}: {summary().taskCount} · {t('escrow.totalVolume')}:{' '}
+          <Show
+            when={summary().taskCount > 0 && summary().quotedTasks === 0}
+            fallback={
+              <span
+                data-testid="escrow-volume"
+                data-partial={summary().quotedTasks < summary().taskCount ? 'true' : 'false'}
+              >
+                {summary().totalVolume}
+              </span>
+            }
+          >
+            <Unavailable hint={t('state.unavailableHint')} />
+          </Show>
         </p>
         <Show when={error()}>{(message) => <ErrorBox message={message()} />}</Show>
         <Show when={loading()} fallback={
@@ -117,9 +131,9 @@ export function Escrow() {
                 </For>
               </tbody>
             </table>
-            <ul class="timeline">
-              <For each={states()}>
-                {([state, count]) => <li data-state-count={state}>{stateLabel(state)}: {count}</li>}
+            <ul class="timeline" data-testid="escrow-by-state">
+              <For each={summary().byState}>
+                {(entry) => <li data-state-count={entry.state}>{stateLabel(entry.state)}: {entry.count}</li>}
               </For>
             </ul>
           </Show>
