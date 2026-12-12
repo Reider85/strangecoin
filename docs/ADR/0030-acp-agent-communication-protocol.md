@@ -8,7 +8,9 @@ Acceptance gate: land of ACP wire messages (`ACP_NEGOTIATE` / `ACP_TASK` / `ACP_
 end-to-end suite — done in the `[S4-AI-P03]` commit (see *Implementation
 amendments* below for the deviations recorded at landing).
 
-**Amendment A (2026-12-05, [AI-P08]) — real EscrowVault settlement and persistent ACP lifecycle.** This amendment supersedes implementation amendment #2 ("production wires `NoopEscrowVault`") and completes the promise of ADR-0030 §Settlement flow:
+**Amendment A (2026-12-05, [AI-P08]) — real EscrowVault settlement and persistent ACP lifecycle.** This amendment supersedes implementation amendment #2 ("production wires `NoopEscrowVault`") and completes the promise of ADR-0030 §Settlement flow.
+
+**Process note (BF-S4-P09):** this amendment landed in the same atomic commit as the settlement code (`79e1168`); the semantics were agreed before implementation, but the formal «ADR before code» gate was not satisfied as a separate commit (see `analytics/retro-stage4.md`).
 
 - **States and transitions.** `NEGOTIATED` (ACP_NEGOTIATE with a matching `task_spec`) → `TASKED` (ACP_TASK referencing a verified deposit) → `SETTLED` (ACP_SETTLE, mutual signatures) | `REVOKED` (ACP_REVOKE, mutual or unilateral after deadline) | `TIMEOUT` (height sweep without an ACP_REVOKE). A negative transition, an absent `TASKED` record for the referenced `escrow_txid`, or a settle/revoke for a different `task_hash` is rejected with a typed, *unscored* lifecycle error: the local state machine cannot be used to penalise a peer that may simply have a different view of which messages arrived. Escrow-tx failures (`MissingEscrowTx`, etc.) keep their existing scored classes.
 - **Identity.** `ACP_TASK` carries no explicit `task_hash` field; the canonical task identity is `blake3(canonical_json(task_spec))` (the same canonical JSON function as the envelope signature). Records are keyed by `(agent_id_a, agent_id_b, task_hash)`; a secondary `(escrow_txid → key)` index makes the Settle/Revoke lookup point-wise. Both are written in one atomic `meta` CF batch.

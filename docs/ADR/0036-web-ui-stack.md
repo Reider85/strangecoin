@@ -10,6 +10,8 @@ land before this decision. Number 0036 has planning claims in
 either, so the number is used here per `prompt-stage4.md:105-110` with the
 renumbering precedent available if a competing ADR lands first.
 
+**Process note (BF-S4-P09):** the base ADR was accepted in the same atomic commit as the explorer SPA code (`0b882de`) — the decisions were settled before implementation, but the formal «ADR before code» gate was not satisfied as a separate commit (see `analytics/retro-stage4.md`). Amendment C (`eac2cc8`) is the compliant counterexample: it precedes the BF-S4-P06 code (`e15814c`).
+
 **Amendment A (2026-12-07, `[S4-ui-P02]`)** — the stack is reused by a second
 SPA, `tools/agent-console/`, and the shared primitives move to
 `tools/web-kit/ts/` (see ADR-0031 Amendment F). One exact-pinned npm dependency
@@ -26,7 +28,7 @@ memory; no browser storage, config file or logged value contains it.
 
 **Amendment B (2026-12-07, `[S4-ui-P03]`)** — the same pinned stack is reused by
 a third SPA, `tools/faucet/web/` (no new npm pins; exact pins of Amendment A and
-the base ADR are inherited). Three decisions fixed before code:
+the base ADR are inherited). Three decisions fixed before implementation, but recorded in the same atomic commit as the faucet/docs-site code (`2752056`) — BF-S4-P09 process correction, see `analytics/retro-stage4.md`:
 
 1. **Documentation generator = mdBook 0.4.52** (already pinned in
    `.github/workflows/pages.yml` via `cargo install`). Zola was considered and

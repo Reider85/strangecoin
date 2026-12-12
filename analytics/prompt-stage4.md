@@ -737,11 +737,11 @@ Precondition: тег v3.0.0-stage3 verified
 - ADR-0024 Amendment C, core witness v2, differential tests, Changelog 4.0.0 breaking-заметка
 
 **КГ:**
-- [ ] Differential-тест: full vs stateless вердикт совпадает на 100% контракт-корпуса
-- [ ] v1-пиры не ломаются (negotiation-тест), v2 fail-closed на битых proofs
-- [ ] Verify-путь газ-bounded (exhaustion-тест)
-- [ ] Breaking change зафиксирован в Changelog 4.0.0 (pre-mainnet, SCIP-note для post-mainnet)
-- [ ] Коммит `[S4-res-P03] core: witness v2 stateless VM verification (storage-sibling proofs)`
+- [x] Differential-тест: full vs stateless вердикт совпадает на перечисленном контракт-корпусе (`tests/stateless_vm_differential.rs`; FBP — 4 кейса вместо всего VM-корпуса Stage 1.5, исключения wall-clock/wasmtime-only задокументированы в BACKLOG §4, строка S4-res-P03)
+- [x] v1-пиры не ломаются (negotiation-тест), v2 fail-closed на битых proofs
+- [x] Verify-путь газ-bounded (exhaustion-тест)
+- [x] Breaking change зафиксирован в Changelog 4.0.0 (pre-mainnet, SCIP-note для post-mainnet)
+- [x] Коммит `[S4-res-P03] core: witness v2 stateless VM verification (storage-sibling proofs)` — `592d886`; ADR-0024 Amendment E закоммичен в том же атомарном коммите (FBP BF-S4-P09, `analytics/retro-stage4.md`)
 
 ---
 
@@ -763,12 +763,12 @@ Precondition: тег v3.0.0-stage3 verified
 - `crates/strangecoin-wallet/`, Docker/compose, systemd unit, `docs/ops/`, Changelog-заметки
 
 **КГ:**
-- [ ] Wallet-крейт: `cargo tree -i strangecoin-wallet` чистый, монолит — только shim-free оркестрация
-- [ ] `cargo tree --edges no-dev -i rusty-leveldb` пуст И dev-dep удалён (grep-гейт)
-- [ ] `.leveldb` на диске → fail-closed понятная ошибка (тест)
-- [ ] `docker compose up` поднимает экосистему (smoke: RPC+explorer+faucet отвечают)
-- [ ] systemd unit валиден (`systemd-analyze verify`)
-- [ ] Коммит `[S4-res-P04] ops: wallet crate extraction + leveldb tooling removal + docker/systemd packaging`
+- [x] Wallet-крейт: `cargo tree -i strangecoin-wallet` чистый, монолит — только shim-free оркестрация
+- [x] `cargo tree --edges no-dev -i rusty-leveldb` пуст И dev-dep удалён (grep-гейт)
+- [x] `.leveldb` на диске → fail-closed понятная ошибка (тест)
+- [x] `docker compose up` поднимает экосистему (smoke: RPC+explorer+faucet отвечают) — CI/ops-only: на хосте нет Docker daemon; проверка конфигурации `docker compose config --quiet` в CI, live-smoke не верифицирован локально (FBP в `docs/stage4/STAGE4_SUMMARY.md` §5 #2, BACKLOG §4 S4-res-P04)
+- [x] systemd unit валиден (`systemd-analyze verify`) — CI-only (нет systemd на хосте; stub ExecStart в CI)
+- [x] Коммит `[S4-res-P04] ops: wallet crate extraction + leveldb tooling removal + docker/systemd packaging` — `af876d9` + `8a8eaeb` (CI); ADR-0028 Amendment E / ADR-0008 note в том же коммите (FBP BF-S4-P09, `analytics/retro-stage4.md`)
 
 ---
 
@@ -830,7 +830,7 @@ Precondition: тег v3.0.0-stage3 verified
 | # | Гейт | Нарушение = отказ в ревью |
 |---|------|---------------------------|
 | 1 | Тег `v3.0.0-stage3` (origin peel `23f4641`) подтверждён до S4-core-P01/любого промпта | прецедент precondition Stage 3 |
-| 2 | ADR-0036 до S4-ui-P01; аменда ADR-0030 до AI-P08; аменды ADR-0026/0024 до S4-res-P01/P02/P03 | «ADR до кода» |
+| 2 | ADR-0036 до S4-ui-P01; аменда ADR-0030 до AI-P08; аменды ADR-0026/0024 до S4-res-P01/P02/P03 | «ADR до кода»; фактически в Stage 4 — same-commit ADR+code, FBP в `docs/stage4/STAGE4_SUMMARY.md` §5 #9 и `analytics/retro-stage4.md` §3 (BF-S4-P09) |
 | 3 | S4-core-P01 → AI-P06/S4-core-P03/S4-core-P05; S4-core-P07 → AI-P06/S4-ui-P02; S4-core-P02 → S4-core-P04 → S4-core-P06/AI-P05 | карта §1 |
 | 4 | AI-P08 → AI-P05 (SDK ACP-хелперы требуют settlement; иначе honesty-нарушение) | honesty rule |
 | 5 | S4-VER-P01 после всех; S4-VER-P02 после S4-VER-P01 | прецедент S3-P14→S3-P15 |

@@ -77,7 +77,10 @@ fabricating history. Node and indexer databases remain physically separate
 Stage 3 left the canonical state-witness codec and `verify_incoming_block_with_witness`
 as node-API only; the residual risk was that a block arriving on the wire with a
 missing/forged witness was never exercised because witnesses did not travel on
-the wire at all. This amendment fixes the wire semantics before code lands:
+the wire at all. This amendment fixes the wire semantics: the decisions below
+were settled before implementation, but the amendment text landed in the same
+atomic commit as the wire code (`fa44be7`) — BF-S4-P09 process correction, see
+`analytics/retro-stage4.md`:
 
 - **Two new tagged messages** behind the `witness` net feature (enabled by the
   root `net` feature): `GET_WITNESS = 0x15` (`network_id` BE + 32-byte block hash)

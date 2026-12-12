@@ -23,7 +23,11 @@ balance byte and still fails step (c).
 **Amendment B (2026-12-07, [S4-res-P01]) — P2P wire transport
 (GET_SNAPSHOT / SNAPSHOT_HEADER / SNAPSHOT_CHUNK).** This closes the
 §Transport residual without changing the `.scsnap` v2 byte format: the wire
-carries slices of the exact same file bytes. Decisions:
+carries slices of the exact same file bytes. **Process note (BF-S4-P09):**
+this amendment landed in the same atomic commit as the wire code (`9f09c24`);
+the former claim that it preceded code is not supported by git history. The
+decisions were agreed before implementation (see `analytics/retro-stage4.md`).
+Decisions:
 
 - Tags `0x12` (`GET_SNAPSHOT`), `0x13` (`SNAPSHOT_HEADER`), `0x14`
   (`SNAPSHOT_CHUNK`) on the existing Noise_XX encrypted transport; all are

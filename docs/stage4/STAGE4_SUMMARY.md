@@ -78,7 +78,7 @@
 | S4-VER-P01 | `431fb98` | 2026-12-08 | 30/30 invariants, threat model v4.0, Stage 5+ residuals |
 | S4-VER-P02 | (this commit) | 2026-12-09 | DoD 20/20, honesty audit, Changelog 4.0.0, versions, tag `v4.0.0-stage4` |
 
-**Parallelism/gates**: ADR → code (`prompt-stage4.md` §3 #2); core П01/П02 ∥ residual ∥ AI-extension; web-трек — после соответствующих core-бэкендов; verification — строго последним (#5); тег — только после 100% DoD (#6). Все гейты соблюдены (единственная оговорка — гейт AI-P08 → AI-P05: production-settlement был закрыт до AI-P05 по операторскому решению, FBP в `docs/ADR/0028-*.md` B/A).
+**Parallelism/gates**: ADR → code (`prompt-stage4.md` §3 #2); core П01/П02 ∥ residual ∥ AI-extension; web-трек — после соответствующих core-бэкендов; verification — строго последним (#5); тег — только после 100% DoD (#6). Гейт #2 («ADR до кода») исполнен в режиме **same-commit ADR+code** в пяти случаях: ADR-0036 — `0b882de`, ADR-0026 Amendment B — `9f09c24`, ADR-0024 Amendment D — `fa44be7`, Amendment E — `592d886`, ADR-0030 Amendment A — `79e1168`; семантическая полнота аменд подтверждена ретро-ревью (`analytics/retro-stage4.md`), но буквальный отдельный коммит аменды ДО кода отсутствует (FBP §5 #9). ADR-0036 Amendment C (`eac2cc8`) — корректный отдельный коммит до кода BF-S4-P06 (`e15814c`). Оговорка гейта #4: production-settlement AI-P08 был закрыт до AI-P05 по операторскому решению, FBP в `docs/ADR/0028-*.md` B/A. Урок для Stage 5: аменда — отдельным коммитом до первого кодового (`git log --follow docs/ADR/<file>.md`).
 
 ---
 
@@ -129,6 +129,7 @@
 6. **Свежий `cargo test --workspace` не завершён локально** — Windows GNU link-бюджет (~45 test-exe, >1.5 ч на линковку, см. §3.2); код не менялся с S4-VER-P01, где тот же прогон зелёный (160 suites / 1453 passed). `cargo check --workspace` в этом коммите зелёный; CI остаётся authoritative. Прецедент — S4-ui-P04 / S3-P08 (FBP).
 7. **Версия indexer `0.2.0`** — операторское решение «полный бамп существующих крейтов» (вместо буквального «первые релизы 0.1.0 для strangecoin-indexer» из `analytics/prompt-stage4.md:810`). Consensus/data-layout не затрагивает (отдельная БД индекса, `INDEXER_FORMAT_VERSION=2` не меняется); зафиксировано здесь как FBP.
 8. **Операторские отклонения предыдущих промптов** (отдельный listener `:9002`, `agent_acpSend` на обоих listener'ах, lifecycle-проекции не ревертируются на reorg, witness v1 в `sc_getWitness`, etc.) — все зафиксированы в spec §FBP и ADR-амендах, сюда не дублируются.
+9. **ADR-before-code executed as same-commit (BF-S4-P09)** — гейт §3 #2 для ADR-0036 / ADR-0026 Am.B / ADR-0024 Am.D+E / ADR-0030 Am.A исполнен в том же атомарном коммите, что и код (`0b882de`, `9f09c24`, `fa44be7`, `592d886`, `79e1168`); BACKLOG и тексты аменд при этом заявляли «перед кодом». Дефект процессный (содержание аменд полно и соответствует реализации), не функциональный — консенсус, wire-семантика и тесты не пересмотрены. Доки приведены к факту в BF-S4-P09; урок и проверка `git log --follow` перенесены в `analytics/retro-stage4.md` и чек-лист верификации Stage 5 (`analytics/BACKLOG.md` §5). ADR-0036 Am.C (`eac2cc8`) — корректный прецедент отдельного коммита.
 
 ---
 
