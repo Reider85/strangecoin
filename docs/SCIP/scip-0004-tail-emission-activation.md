@@ -65,3 +65,26 @@ retroactive block or supply rewrite.
 
 `crates/strangecoin-core/src/economics/emission.rs` (pure gate),
 `genesis.json` fields, `src/blockchain/block_executor.rs`, `S5-core-P02`.
+
+## Implementation notes (S5-core-P02)
+
+Design decisions frozen in `docs/ADR/0038-tail-emission-activation.md`
+(committed before the code, Stage 5 amendment-first gate §3 #2):
+
+- Activation is allocated by the S5-core-P01 registry for SCIP-4
+  (`consensus_version = 3` in `STAGE5_SCIP_VERSIONS`). Before activation the
+  reward is the halving schedule only; after activation it is
+  `max(base, tail_rate × total_supply)`.
+- The pure core gate reads the hash-committed `block.consensus_version`
+  (`>= 3`); the mining path derives the same boolean from
+  `ConsensusManager::expected_version(height)`. Stage 5 versions activate in
+  SCIP order so the max-version predicate equals the per-SCIP predicate.
+- `tail_rate_num / tail_rate_den` are integers with `u128` intermediates
+  (no floats); the `tail_emission_rate: f64` genesis field is removed in favor
+  of `tail_rate_num` / `tail_rate_den`. `tail_emission_activation_height` is
+  `null` for mainnet/testnet until the freeze and small on regtest/devnet.
+- On regtest the old zero reward applies only **before** activation; after it
+  the shared formula is used so the switch is observable in devnet coinbases
+  (FBP in ADR-0038 §4).
+- Observability: `NodeEvent::TailEmissionActivated` (once, at the boundary),
+  `sc_getEmissionInfo`, and WS `tailEmissionActivations`.
