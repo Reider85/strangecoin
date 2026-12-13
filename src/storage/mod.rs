@@ -28,6 +28,7 @@ pub mod acp_nonce;
 #[cfg(feature = "rpc")]
 pub mod agent_session;
 pub mod codec;
+pub mod scip_registry;
 pub mod upgrade;
 
 pub use acp_lifecycle::MetaLifecycleStore;

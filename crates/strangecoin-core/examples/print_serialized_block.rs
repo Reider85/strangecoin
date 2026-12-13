@@ -48,6 +48,7 @@ fn tx3() -> Transaction {
 
 fn block1() -> Block {
     Block {
+        scip_signals: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![],
@@ -65,6 +66,7 @@ fn block1() -> Block {
 
 fn block2() -> Block {
     Block {
+        scip_signals: 0,
         index: 1,
         timestamp: 1234567890,
         transactions: vec![tx1(), tx2()],

@@ -101,6 +101,7 @@ pub fn seal(mut block: Block) -> Block {
 /// signature verification) under the maximal regtest target.
 pub fn genesis_grant(funded: &str, amount: u64) -> Block {
     seal(Block {
+        scip_signals: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![Transaction::coinbase(
@@ -144,6 +145,7 @@ pub fn child_block(parent: &Block, mut transactions: Vec<Transaction>) -> Block 
     transactions.insert(0, coinbase_tx());
     let index = parent.index + 1;
     Block {
+        scip_signals: 0,
         index,
         timestamp: now_secs() + index,
         transactions,
@@ -218,6 +220,7 @@ pub fn core_block(index: u64, transactions: Vec<Transaction>) -> Block {
     let mut all = vec![coinbase_tx()];
     all.extend(transactions);
     Block {
+        scip_signals: 0,
         index,
         timestamp: 1000 + index * 600,
         transactions: all,
@@ -246,6 +249,7 @@ pub fn execution_context(callee: &str, input: Vec<u8>, gas_limit: u64) -> Execut
     accounts.insert(callee.to_string(), AccountState::default());
     ExecutionContext {
         block: BlockHeader {
+            scip_signals: 0,
             index: 1,
             timestamp: 1_700_000_000,
             previous_hash: "0".repeat(64),

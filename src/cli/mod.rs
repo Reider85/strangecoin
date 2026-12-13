@@ -13,6 +13,7 @@
 pub mod devnet;
 #[cfg(feature = "mcp")]
 pub mod mcp_stdio;
+pub mod scip;
 pub mod snapshot;
 pub mod wallet;
 
@@ -74,6 +75,10 @@ pub fn print_help() {
         out,
         "  snapshot export|import File-based snapshot sync (ADR-0026); see \
          `strangecoin snapshot` for flags"
+    );
+    let _ = writeln!(
+        out,
+        "  scip list|status <id> [--data-dir <path>] Read-only SCIP activation registry (ADR-0037)"
     );
     #[cfg(feature = "net")]
     let _ = writeln!(

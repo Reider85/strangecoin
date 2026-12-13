@@ -27,6 +27,7 @@ fn transfer(sender: &str, receiver: &str, amount: u64, nonce: u64) -> Transactio
 
 fn genesis_block(txs: Vec<Transaction>) -> Block {
     Block {
+        scip_signals: 0,
         index: 0,
         timestamp: 0,
         transactions: txs,
@@ -45,6 +46,7 @@ fn transfer_block(index: u64, txs: Vec<Transaction>, state: &State) -> Block {
     let mut all_txs = vec![coinbase("miner", 0)];
     all_txs.extend(txs);
     let mut block = Block {
+        scip_signals: 0,
         index,
         timestamp: index * 600,
         transactions: all_txs,
@@ -616,6 +618,7 @@ fn decoded_real_witness_still_verifies() {
 /// stateless error under test here.
 fn contract_block(index: u64, tx: Transaction) -> Block {
     Block {
+        scip_signals: 0,
         index,
         timestamp: index * 600,
         transactions: vec![coinbase("miner", 0), tx],

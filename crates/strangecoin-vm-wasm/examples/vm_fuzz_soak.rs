@@ -54,6 +54,7 @@ impl Xorshift {
 
 fn block_header() -> BlockHeader {
     BlockHeader {
+        scip_signals: 0,
         index: 1,
         timestamp: 1_700_000_000,
         previous_hash: "0".repeat(64),

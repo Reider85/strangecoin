@@ -712,6 +712,7 @@ mod tests {
         let mut prev_hash = "0".repeat(64);
         for h in recent_from..=height {
             let mut blk = Block {
+                scip_signals: 0,
                 index: h,
                 timestamp: 1_700_000_000 + h,
                 transactions: vec![],

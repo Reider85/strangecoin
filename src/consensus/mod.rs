@@ -53,6 +53,7 @@ pub fn load_genesis(path: &str) -> Result<crate::Block, crate::error::Strangecoi
     target_arr.copy_from_slice(&target_bytes);
 
     let mut block = crate::Block {
+        scip_signals: 0,
         index: 0,
         timestamp: genesis.timestamp,
         transactions: vec![genesis_tx],
@@ -135,6 +136,7 @@ pub fn regtest_genesis_block(consensus_version: u32) -> crate::Block {
     let mut target_arr = [0u8; 32];
     target_arr.copy_from_slice(&target_bytes);
     let mut block = crate::Block {
+        scip_signals: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![genesis_tx],

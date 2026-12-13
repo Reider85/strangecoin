@@ -64,6 +64,7 @@ fn transfer_tx(nonce: u64) -> Transaction {
 
 fn make_block(txs: Vec<Transaction>) -> Block {
     let mut block = Block {
+        scip_signals: 0,
         index: 9,
         timestamp: 1_700_000_009,
         transactions: txs,

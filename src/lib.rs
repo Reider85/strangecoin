@@ -142,6 +142,7 @@ pub struct Node {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum MiningStatus {
     Idle,
     Mining,
@@ -1343,6 +1344,16 @@ pub async fn run_async() {
             }
         }
     }
+    // S5-core-P01: read-only SCIP registry CLI (admin tooling, no node start).
+    if args.len() > 2 && args[1] == "scip" {
+        match crate::cli::scip::run(&args[2..]) {
+            Ok(()) => return,
+            Err(err) => {
+                eprintln!("scip failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
     // S4-core-P04: local devnet — standalone RPC-only process, before the
     // normal node/config path. No P2P, sync, PoW worker or GUI is started.
     #[cfg(feature = "rpc")]
@@ -2295,6 +2306,17 @@ pub mod test_support {
         txs: Vec<crate::Transaction>,
         timestamp: u64,
     ) {
+        craft_block_at_with_signals(blockchain, txs, timestamp, 0);
+    }
+
+    /// S5-core-P01: craft a block carrying explicit SCIP signal bits (ADR-0037)
+    /// with an injected timestamp — deterministic, no wall clock or RNG.
+    pub fn craft_block_at_with_signals(
+        blockchain: &BlockchainFacade,
+        txs: Vec<crate::Transaction>,
+        timestamp: u64,
+        scip_signals: u64,
+    ) {
         blockchain.with_inner_mut(|inner| {
             let previous = inner.chain.last().expect("chain must not be empty").clone();
             let height = previous.index + 1;
@@ -2306,6 +2328,7 @@ pub mod test_support {
             )];
             transactions.extend(txs);
             let mut block = crate::Block {
+                scip_signals,
                 index: height,
                 timestamp: std::cmp::max(timestamp, previous.timestamp + 1),
                 transactions,

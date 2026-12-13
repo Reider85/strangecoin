@@ -78,6 +78,7 @@ fn block_with_foreign_chain_id_tx_rejected() {
     // the chain_id gate before any state transition.
     let coinbase = Transaction::coinbase("coinbase", &addr, 0, CHAIN_ID_REGTEST);
     let mut block = strangecoin::Block {
+        scip_signals: 0,
         index: 1,
         timestamp: genesis.timestamp + 1,
         transactions: vec![coinbase, foreign],
@@ -155,6 +156,7 @@ fn coinbase_above_mainnet_schedule_rejected() {
 
     let coinbase = Transaction::coinbase("coinbase", &addr, overpay, CHAIN_ID_MAINNET);
     let mut block = strangecoin::Block {
+        scip_signals: 0,
         index: 1,
         timestamp: genesis.timestamp + 1,
         transactions: vec![coinbase],

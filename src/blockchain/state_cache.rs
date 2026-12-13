@@ -551,6 +551,17 @@ pub(crate) fn open_blockchain(
         Blockchain::install_fresh_genesis(&mut blockchain);
     }
 
+    // S5-core-P01 (ADR-0037): restore the SCIP activation registry from the
+    // meta CF and re-derive any windows the loaded chain can prove. Persisted
+    // frozen windows are authoritative when pruning removed older blocks.
+    let persisted_registry =
+        crate::storage::scip_registry::load(blockchain.storage.engine().as_ref())
+            .expect("SCIP registry must load");
+    let registry =
+        crate::governance::registry_for_chain(&blockchain.chain, &persisted_registry, chain_id)
+            .expect("SCIP registry must be consistent with the loaded chain");
+    blockchain.rules = ConsensusManager::with_registry(registry);
+
     blockchain.total_work = strangecoin_core::consensus::cumulative_work(&blockchain.chain);
     // Restore the mempool against the *loaded* sender accounts (the old
     // `AccountState::default()` made `Mempool::insert` reject every funded
@@ -1252,6 +1263,11 @@ impl Blockchain {
             key: meta_key(META_DIFFICULTY),
             value: codec::encode_u32(self.difficulty),
         });
+        // S5-core-P01: activations + closed signaling windows join the same
+        // atomic batch as the block/state/meta-tip writes (no torn registry).
+        ops.extend(crate::storage::scip_registry::write_ops(
+            self.rules.registry(),
+        ));
 
         // ---- 2. accounts: upsert changed, delete removed ----
         for (address, account) in self.balances.iter() {

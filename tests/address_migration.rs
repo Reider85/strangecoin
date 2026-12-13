@@ -48,6 +48,7 @@ fn keypair() -> (String, String) {
 /// (BUG-S1-007), so a fixture must be self-consistent for the tip check.
 fn stub_block(index: u64, transactions: Vec<Transaction>) -> Block {
     let mut block = Block {
+        scip_signals: 0,
         index,
         timestamp: index,
         transactions,

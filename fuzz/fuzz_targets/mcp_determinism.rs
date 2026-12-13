@@ -27,6 +27,7 @@ use strangecoin_net::NodeKeypair;
 /// Two deterministic mock blocks (heights 0..=1).
 fn mock_blocks() -> Vec<Block> {
     let make = |index: u64, prev: &str| Block {
+        scip_signals: 0,
         index,
         timestamp: 1_700_000_000 + index,
         transactions: (0..3u64)

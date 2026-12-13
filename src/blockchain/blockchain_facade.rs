@@ -258,6 +258,15 @@ impl BlockchainFacade {
         if bc.chain.is_empty() {
             bc.create_genesis_block();
         }
+        // S5-core-P01 (ADR-0037): same registry restore as the production
+        // open path — persisted frozen windows stay authoritative, newer
+        // complete windows are re-derived from this chain.
+        let persisted = crate::storage::scip_registry::load(bc.storage.engine().as_ref())
+            .expect("SCIP registry must load");
+        let registry = crate::governance::registry_for_chain(&bc.chain, &persisted, chain_id)
+            .expect("SCIP registry must be consistent with the loaded chain");
+        bc.rules = ConsensusManager::with_registry(registry);
+
         bc.total_work = strangecoin_core::consensus::cumulative_work(&bc.chain);
         for tx in loaded.mempool_txs {
             let account = bc.balances.get(tx.sender()).unwrap_or_default();
@@ -947,6 +956,45 @@ impl BlockchainFacade {
 
     pub fn rules(&self) -> ConsensusManager {
         self.inner.read().expect(BLOCKCHAIN_LOCK).rules.clone()
+    }
+
+    /// S5-core-P01: snapshot of the SCIP activation registry for RPC/CLI.
+    pub fn scip_registry(&self) -> strangecoin_core::governance::ActivationRegistry {
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .rules
+            .registry()
+            .clone()
+    }
+
+    /// Devnet-only direct activation override (regtest gate enforced here,
+    /// never delegated to config or RPC). Returns `false` on any non-regtest
+    /// chain — the caller reports a typed error, no record is written.
+    pub fn force_scip_activation(
+        &self,
+        scip_id: strangecoin_core::governance::ScipId,
+        activation_height: u64,
+    ) -> Result<(), String> {
+        let mut guard = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        if !strangecoin_core::consensus::is_regtest(guard.chain_id) || !guard.devnet_enabled {
+            return Err("SCIP override is only available in a regtest devnet".into());
+        }
+        let version = crate::governance::STAGE5_SCIP_VERSIONS
+            .iter()
+            .find(|(id, _)| *id == scip_id)
+            .map(|(_, v)| *v)
+            .ok_or_else(|| format!("SCIP-{scip_id} is not tracked by this build"))?;
+        guard
+            .rules
+            .force_activation(strangecoin_core::governance::ActivationRecord {
+                scip_id,
+                consensus_version: version,
+                activation_height,
+            })
+            .map_err(|e| e.to_string())?;
+        guard.save_state();
+        Ok(())
     }
 
     // ------------------------------------------------------------------- wire

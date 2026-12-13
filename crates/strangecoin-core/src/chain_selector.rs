@@ -59,6 +59,7 @@ mod tests {
 
     fn make_block(index: u64, target_hex: &str, timestamp: u64, hash: &str) -> Block {
         Block {
+            scip_signals: 0,
             index,
             timestamp,
             transactions: vec![],

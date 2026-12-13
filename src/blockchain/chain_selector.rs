@@ -187,6 +187,16 @@ pub(crate) fn try_adopt_candidate(
         return Ok(false);
     }
 
+    // S5-core-P01 (ADR-0037): derive the candidate's own activation registry
+    // from its header prefix before rebuilding. A fork that rewrites a
+    // closed signaling window conflicts with the frozen tally and is
+    // rejected here — closed windows never move across a reorg.
+    let mut candidate_rules = current.rules.clone();
+    if let Err(e) = candidate_rules.advance_scip(&candidate_chain, current.chain_id) {
+        warn!(error = %e, "Candidate chain rejected: closed SCIP window conflict");
+        return Ok(false);
+    }
+
     // Recorded rebuild (S3-P07): besides the cache/receipts, adoption
     // collects per-height pre-apply account snapshots — `state_history`
     // material for every height this adoption persists.
@@ -195,7 +205,7 @@ pub(crate) fn try_adopt_candidate(
         block_executor::now_secs(),
         current.allow_grant_blocks,
         current.allow_zero_state_root,
-        &current.rules,
+        &candidate_rules,
         current.chain_id,
     ) {
         Ok(outcome) => outcome,
@@ -248,6 +258,7 @@ pub(crate) fn try_adopt_candidate(
     }
 
     current.chain = candidate_chain;
+    current.rules = candidate_rules;
     current.balances = rebuilt;
     current.difficulty = candidate_difficulty;
     current.total_work = strangecoin_core::consensus::cumulative_work(&current.chain);
@@ -270,6 +281,7 @@ mod tests {
     fn headers_and_blocks_helpers() {
         let h64 = |s: char| s.to_string().repeat(64);
         let mk = |i: u64, hash: &str| Block {
+            scip_signals: 0,
             index: i,
             timestamp: i,
             transactions: vec![],

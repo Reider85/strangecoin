@@ -179,6 +179,7 @@ proptest! {
         let last_index = RETARGET_INTERVAL as usize - 1;
         let chain: Vec<Block> = (0..RETARGET_INTERVAL as usize)
             .map(|i| Block {
+                scip_signals: 0,
                 index: i as u64,
                 timestamp: if i == last_index { timespan } else { 0 },
                 transactions: Vec::new(),
@@ -216,6 +217,7 @@ proptest! {
         let chain_id = transfer.chain_id();
         let coinbase = Transaction::coinbase("coinbase", "miner", 0, chain_id);
         let block = Block {
+            scip_signals: 0,
             index: 1,
             timestamp: 1600,
             transactions: vec![coinbase, transfer.clone()],

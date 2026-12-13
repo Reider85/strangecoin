@@ -7,12 +7,14 @@ use hex;
 
 /// Wire format version. v7 (S1.5-FBP07, ADR-0016): the canonical header
 /// encoding gains `receipts_root` (32-byte SMT commitment over the block's
-/// receipts, appended after `state_root`; `HEADER_WIRE_LEN` 189 → 221). The
-/// shared version byte moves with every domain that embeds it (transactions,
-/// receipts, headers) — this also locks the receipts-domain encoding deferred
-/// in [`serialize_receipt`] (S1.5-FBP05) — so header/genesis hashes are
-/// recomputed on the bump (BUG-S1-007).
-pub const FORMAT_VERSION: u8 = 7;
+/// receipts, appended after `state_root`; `HEADER_WIRE_LEN` 189 → 221).
+/// v8 (S5-core-P01, ADR-0037): the header gains the `scip_signals` bitmask
+/// (8 BE bytes appended after `receipts_root`; `HEADER_WIRE_LEN` 221 → 229)
+/// for on-chain SCIP signaling. The shared version byte moves with every
+/// domain that embeds it (transactions, receipts, headers) — this also locks
+/// the receipts-domain encoding deferred in [`serialize_receipt`] (S1.5-FBP05)
+/// — so header/genesis hashes are recomputed on the bump (BUG-S1-007).
+pub const FORMAT_VERSION: u8 = 8;
 
 pub const TX_TAG_TRANSFER: u8 = 0;
 pub const TX_TAG_CREATE: u8 = 1;
@@ -152,11 +154,12 @@ pub fn serialize_header(header: &BlockHeader) -> Vec<u8> {
     out.extend_from_slice(&header.consensus_version.to_be_bytes());
     out.extend_from_slice(&header.state_root);
     out.extend_from_slice(&header.receipts_root);
+    out.extend_from_slice(&header.scip_signals.to_be_bytes());
     out
 }
 
 /// Byte length of [`serialize_header`] output.
-pub const HEADER_WIRE_LEN: usize = 1 + 8 + 8 + 32 + 32 + 32 + 8 + 4 + 32 + 32;
+pub const HEADER_WIRE_LEN: usize = 1 + 8 + 8 + 32 + 32 + 32 + 8 + 4 + 32 + 32 + 8;
 
 /// PoW hash of a header: `blake3(serialize_header(header))`.
 pub fn header_hash(header: &BlockHeader) -> [u8; 32] {
@@ -195,6 +198,7 @@ pub fn deserialize_header(bytes: &[u8]) -> Result<BlockHeader, &'static str> {
     let mut receipts_root = [0u8; 32];
     receipts_root.copy_from_slice(&bytes[offset..offset + 32]);
     offset += 32;
+    let scip_signals = read_u64_be(bytes, &mut offset)?;
     debug_assert_eq!(offset, HEADER_WIRE_LEN);
 
     let mut header = BlockHeader {
@@ -208,6 +212,7 @@ pub fn deserialize_header(bytes: &[u8]) -> Result<BlockHeader, &'static str> {
         state_root,
         tx_root,
         receipts_root,
+        scip_signals,
     };
     header.hash = hex::encode(header_hash(&header));
     Ok(header)
@@ -662,6 +667,7 @@ mod tests {
     #[test]
     fn test_serialize_block_header_deterministic() {
         let block = Block {
+            scip_signals: 0,
             index: 1,
             timestamp: 1234567890,
             transactions: vec![],
@@ -683,6 +689,7 @@ mod tests {
     #[test]
     fn test_block_hash_deterministic() {
         let block = Block {
+            scip_signals: 0,
             index: 1,
             timestamp: 1234567890,
             transactions: vec![],

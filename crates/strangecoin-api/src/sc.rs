@@ -10,6 +10,7 @@ use crate::backend::ChainBackend;
 use crate::error::{RpcError, RpcResult};
 use crate::eth::{data, decode_quantity, params_array, quantity, transaction_json};
 
+use strangecoin_core::consensus::u256_to_bytes;
 use strangecoin_core::state::witness::serialize_state_witness;
 
 /// Dispatch one `sc_*` method.
@@ -65,6 +66,59 @@ pub fn dispatch(
                 "witness": data(&serialize_state_witness(&witness)),
             }))
         }
+        "sc_getScipStatus" => {
+            // S5-core-P01 (ADR-0037): every field is chain/registry-derived;
+            // keys are inserted into a BTreeMap-backed object so repeated
+            // calls serialize byte-identically (determinism #23).
+            let raw = args
+                .first()
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::InvalidParams("missing scip_id".into()))?;
+            let id = decode_quantity("scip_id", raw)?;
+            if id > u32::MAX as u64 {
+                return Err(RpcError::InvalidParams("scip_id exceeds u32".into()));
+            }
+            let status = backend
+                .scip_status(id as u32)
+                .ok_or_else(|| RpcError::NotFound(format!("SCIP-{id} is not tracked")))?;
+            let mut object = serde_json::Map::new();
+            object.insert("activated".into(), json!(status.activated));
+            object.insert(
+                "activationHeight".into(),
+                status
+                    .activation_height
+                    .map(|h| Value::String(quantity(h)))
+                    .unwrap_or(Value::Null),
+            );
+            object.insert("consensusVersion".into(), json!(status.consensus_version));
+            object.insert(
+                "endHeight".into(),
+                Value::String(quantity(status.end_height)),
+            );
+            object.insert(
+                "scipId".into(),
+                Value::String(quantity(status.scip_id as u64)),
+            );
+            object.insert(
+                "startHeight".into(),
+                Value::String(quantity(status.start_height)),
+            );
+            object.insert("supportBps".into(), json!(status.support_bps));
+            object.insert(
+                "supportWork".into(),
+                Value::String(data(&u256_to_bytes(status.support_work))),
+            );
+            object.insert("thresholdBps".into(), json!(status.threshold_bps));
+            object.insert(
+                "totalWork".into(),
+                Value::String(data(&u256_to_bytes(status.total_work))),
+            );
+            object.insert(
+                "windowIndex".into(),
+                Value::String(quantity(status.window_index)),
+            );
+            Ok(Value::Object(object))
+        }
         "sc_devnetMine" => {
             // S4-core-P04: devnet-only state mutation. Kept in the `sc_*`
             // dispatch because it is a local-tooling escape hatch, never a
@@ -113,6 +167,30 @@ mod tests {
         let result = dispatch("sc_getValidatorSet", None, &backend).unwrap();
         assert_eq!(result["active"], false);
         assert_eq!(result["validators"], json!([]));
+    }
+
+    #[test]
+    fn scip_status_is_honestly_unavailable_on_a_mock_backend() {
+        let backend = MockChainBackend::default();
+        let error = dispatch("sc_getScipStatus", Some(&json!(["0x3"])), &backend).unwrap_err();
+        assert_eq!(error.code(), -32043);
+    }
+
+    #[test]
+    fn scip_status_rejects_missing_and_oversized_ids() {
+        let backend = MockChainBackend::default();
+        assert_eq!(
+            dispatch("sc_getScipStatus", None, &backend)
+                .unwrap_err()
+                .code(),
+            -32602
+        );
+        assert_eq!(
+            dispatch("sc_getScipStatus", Some(&json!(["0x100000000"])), &backend)
+                .unwrap_err()
+                .code(),
+            -32602
+        );
     }
 
     #[test]

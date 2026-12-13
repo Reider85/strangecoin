@@ -20,6 +20,7 @@ use strangecoin_net::NodeKeypair;
 
 fn mock_block(index: u64) -> Block {
     Block {
+        scip_signals: 0,
         index,
         timestamp: 1_700_000_000 + index,
         transactions: (0..3u64)

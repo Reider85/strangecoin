@@ -19,6 +19,8 @@ pub enum DevnetAction {
     Start,
     Mine,
     Fork,
+    /// S5-core-P01: regtest-only direct SCIP activation override.
+    ScipActivate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +36,9 @@ pub struct DevnetArgs {
     /// BF-S4-P06 (ADR-0036 Amendment C): opt-in read-only explorer listener
     /// on the same facade as the RPC server. `None` keeps legacy behavior.
     pub explorer_port: Option<u16>,
+    /// `devnet scip activate <id> --at <height>` (S5-core-P01).
+    pub scip_id: u32,
+    pub activation_height: u64,
 }
 
 fn flag(args: &[String], name: &str) -> Result<Option<String>, String> {
@@ -62,12 +67,20 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         Some("start") => DevnetAction::Start,
         Some("mine") => DevnetAction::Mine,
         Some("fork") => DevnetAction::Fork,
+        Some("scip") => {
+            if args.get(1).map(String::as_str) != Some("activate") {
+                return Err("usage: devnet scip activate <id> --at <height>".into());
+            }
+            DevnetAction::ScipActivate
+        }
         Some(other) => return Err(format!("unknown devnet action `{other}`")),
-        None => return Err("missing devnet action (start|mine|fork)".into()),
+        None => return Err("missing devnet action (start|mine|fork|scip activate)".into()),
     };
 
     let mut rest = Vec::new();
-    if action == DevnetAction::Mine || action == DevnetAction::Fork {
+    if action == DevnetAction::ScipActivate {
+        rest.extend_from_slice(&args[3..]);
+    } else if action == DevnetAction::Mine || action == DevnetAction::Fork {
         let positional = args
             .get(1)
             .filter(|value| !value.starts_with("--"))
@@ -92,6 +105,7 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
                     | "blocks"
                     | "deploy-escrow"
                     | "explorer-port"
+                    | "at"
             ) {
                 return Err(format!("unknown devnet flag `--{name}`"));
             }
@@ -137,6 +151,29 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
     if action == DevnetAction::Mine && snapshot.is_some() {
         return Err("--fork-from-snapshot is only valid with `devnet start`".into());
     }
+    let (scip_id, activation_height) = if action == DevnetAction::ScipActivate {
+        let raw_id = args
+            .get(2)
+            .ok_or_else(|| "devnet scip activate needs an id".to_string())?;
+        let id = raw_id
+            .parse::<u32>()
+            .map_err(|_| format!("invalid SCIP id `{raw_id}`"))?;
+        if id == 0 || id > strangecoin_core::governance::SCIP_MAX_ID {
+            return Err(format!(
+                "SCIP id must be in 1..={}",
+                strangecoin_core::governance::SCIP_MAX_ID
+            ));
+        }
+        let raw_height = flag(&rest, "--at")?
+            .ok_or_else(|| "devnet scip activate needs --at <height>".to_string())?;
+        let height = raw_height
+            .parse::<u64>()
+            .map_err(|_| format!("invalid activation height `{raw_height}`"))?;
+        (id, height)
+    } else {
+        (0, 0)
+    };
+
     let deploy_escrow = rest
         .iter()
         .filter(|arg| arg.as_str() == "--deploy-escrow")
@@ -169,6 +206,8 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         blocks,
         deploy_escrow: deploy_escrow == 1,
         explorer_port,
+        scip_id,
+        activation_height,
     })
 }
 
@@ -262,12 +301,55 @@ pub async fn run(args: &[String]) -> Result<(), String> {
     match parsed.action {
         DevnetAction::Mine => command_mine(&parsed),
         DevnetAction::Start | DevnetAction::Fork => command_start(&parsed).await,
+        DevnetAction::ScipActivate => command_scip_activate(&parsed),
     }
 }
 
 #[cfg(not(feature = "rpc"))]
 pub async fn run(_args: &[String]) -> Result<(), String> {
     Err("devnet requires the `rpc` feature (rebuild without --no-default-features)".into())
+}
+
+#[cfg(feature = "rpc")]
+fn command_scip_activate(args: &DevnetArgs) -> Result<(), String> {
+    use crate::storage::{
+        codec, meta_key, scip_registry, Cf, RocksDbEngine, StorageEngine, META_CHAIN_ID,
+    };
+    use strangecoin_core::governance::ActivationRecord;
+
+    let engine = RocksDbEngine::open(&args.data_dir).map_err(|e| e.to_string())?;
+    let chain_id = engine
+        .get(Cf::Meta, &meta_key(META_CHAIN_ID))
+        .map_err(|e| e.to_string())?
+        .map(|raw| codec::decode_u32(&raw))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    // Fail-closed: mainnet/testnet (and databases without a chain id) never
+    // accept a forced activation — only a regtest devnet database does.
+    if chain_id != Some(DEVNET_CHAIN_ID) {
+        return Err(
+            "SCIP override is only available on a regtest devnet (chain_id 3); refusing".into(),
+        );
+    }
+    let version = crate::governance::STAGE5_SCIP_VERSIONS
+        .iter()
+        .find(|(id, _)| *id == args.scip_id)
+        .map(|(_, v)| *v)
+        .ok_or_else(|| format!("SCIP-{} is not tracked by this build", args.scip_id))?;
+    let mut registry = scip_registry::load(&engine).map_err(|e| e.to_string())?;
+    registry
+        .register(ActivationRecord {
+            scip_id: args.scip_id,
+            consensus_version: version,
+            activation_height: args.activation_height,
+        })
+        .map_err(|e| e.to_string())?;
+    scip_registry::put(&engine, &registry).map_err(|e| e.to_string())?;
+    println!(
+        "SCIP-{} activation forced at height {} (regtest devnet only)",
+        args.scip_id, args.activation_height
+    );
+    Ok(())
 }
 
 #[cfg(feature = "rpc")]

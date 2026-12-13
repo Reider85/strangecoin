@@ -5,7 +5,12 @@
 //! shared read-only VM path and EventBus-derived subscription events. No
 //! consensus rule is touched here.
 
-use strangecoin_api::backend::{BackendError, ChainBackend, ChainEvent, ConfirmedTx};
+use strangecoin_api::backend::{BackendError, ChainBackend, ChainEvent, ConfirmedTx, ScipStatus};
+use strangecoin_core::consensus::{u256_div, u256_from_u64, u256_mul_sat};
+use strangecoin_core::governance::{
+    evaluate_window, window_bounds, window_index_for, SCIP_MAX_ID, SCIP_SUPPORT_DEN,
+    SCIP_SUPPORT_NUM, SCIP_WINDOW_BLOCKS,
+};
 use strangecoin_core::serialize::{deserialize_transaction_signed, txid};
 use strangecoin_core::state::witness::StateWitness;
 use strangecoin_core::types::{AccountState, Block, Transaction};
@@ -147,6 +152,12 @@ impl ChainBackend for BlockchainFacade {
         let (tx, rx) = mpsc::channel(64);
         let mut source = self.event_bus().subscribe_async(64);
         let facade = self.clone();
+        let mut seen_activations: std::collections::BTreeSet<(u32, u64)> = facade
+            .scip_registry()
+            .activations
+            .iter()
+            .map(|r| (r.scip_id, r.activation_height))
+            .collect();
         tokio::spawn(async move {
             while let Some(event) = source.recv().await {
                 let converted = match event {
@@ -161,6 +172,21 @@ impl ChainBackend for BlockchainFacade {
                 if let Some(event) = converted {
                     if tx.send(event.clone()).await.is_err() {
                         return;
+                    }
+                    // S5-core-P01: activation notifications are derived from
+                    // the registry after each applied block. `seen` is
+                    // height/id-keyed and monotone — no clock, no duplicates.
+                    for record in facade.scip_registry().activations {
+                        let key = (record.scip_id, record.activation_height);
+                        if seen_activations.insert(key) {
+                            let activation = ChainEvent::ScipActivated {
+                                scip_id: record.scip_id,
+                                activation_height: record.activation_height,
+                            };
+                            if tx.send(activation).await.is_err() {
+                                return;
+                            }
+                        }
                     }
                     // Logs are derived only while the block is still the tip
                     // (ADR-0024 has no receipts CF).
@@ -191,6 +217,45 @@ impl ChainBackend for BlockchainFacade {
     fn gas_price(&self) -> u64 {
         // Fixed until Stage 5 fee market (EIP-1559 analogue); invariant #20.
         0
+    }
+
+    fn scip_status(&self, scip_id: u32) -> Option<ScipStatus> {
+        if scip_id == 0 || scip_id > SCIP_MAX_ID {
+            return None;
+        }
+        let tip = self.tip_height().unwrap_or(0);
+        let index = window_index_for(tip);
+        let (start_height, end_height) = window_bounds(index);
+        let headers = self.headers_from_height(start_height, SCIP_WINDOW_BLOCKS as usize);
+        let tally = evaluate_window(&headers, scip_id);
+        let support_bps =
+            if tally.total_work == [0; 4] || headers.len() as u64 != SCIP_WINDOW_BLOCKS {
+                0
+            } else {
+                u256_div(
+                    u256_mul_sat(tally.support_work, u256_from_u64(10_000)),
+                    tally.total_work,
+                )[0]
+                .min(10_000)
+            };
+        let record = self
+            .scip_registry()
+            .activations
+            .into_iter()
+            .find(|r| r.scip_id == scip_id);
+        Some(ScipStatus {
+            scip_id,
+            window_index: index,
+            start_height,
+            end_height,
+            support_work: tally.support_work,
+            total_work: tally.total_work,
+            support_bps,
+            threshold_bps: (SCIP_SUPPORT_NUM as u64 * 10_000) / SCIP_SUPPORT_DEN as u64,
+            activated: record.is_some(),
+            activation_height: record.map(|r| r.activation_height),
+            consensus_version: record.map(|r| r.consensus_version),
+        })
     }
 
     fn devnet_mine(&self, blocks: u64) -> Result<Vec<Block>, BackendError> {

@@ -427,6 +427,7 @@ mod tests {
 
     fn candidate(tip: &str, from: Option<SocketAddr>) -> Incoming {
         let block = Block {
+            scip_signals: 0,
             index: 1,
             timestamp: 0,
             transactions: Vec::new(),

@@ -78,6 +78,7 @@ fn with_receipts_commitment(parent_state: &State, block: Block) -> Block {
 
 fn genesis_with(target: &str, funded: &str) -> Block {
     seal(Block {
+        scip_signals: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![coinbase(funded, 1000)],
@@ -94,6 +95,7 @@ fn genesis_with(target: &str, funded: &str) -> Block {
 
 fn child_of(parent: &Block, transactions: Vec<Transaction>, timestamp: u64) -> Block {
     seal(Block {
+        scip_signals: 0,
         index: parent.index + 1,
         timestamp,
         transactions,
@@ -490,6 +492,7 @@ fn accepts_zero_state_root_with_opt_in_flag() {
 #[test]
 fn grant_block_needs_the_opt_in_flag() {
     let genesis = seal(Block {
+        scip_signals: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![coinbase("initial_wallet_address", 10_000)],

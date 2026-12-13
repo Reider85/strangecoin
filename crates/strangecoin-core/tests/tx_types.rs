@@ -355,6 +355,7 @@ fn regtest_block(index: u64, transactions: Vec<Transaction>) -> Block {
         transactions
     };
     Block {
+        scip_signals: 0,
         index,
         timestamp: 1000 + index * 600,
         transactions: txs,

@@ -264,6 +264,30 @@ pub enum ChainEvent {
     },
     /// A transaction entered the mempool (`NodeEvent::TxAccepted`).
     PendingTransaction { txid: [u8; 32] },
+    /// An on-chain SCIP activation was finalized (S5-core-P01, ADR-0037).
+    /// Height-derived, never wall-clock.
+    ScipActivated {
+        scip_id: u32,
+        activation_height: u64,
+    },
+}
+
+/// Deterministic `sc_getScipStatus` snapshot (S5-core-P01). Work values are
+/// canonical U256 limbs; `support_bps` is floor(support × 10000 / total),
+/// clamped to 10000 — no floats anywhere in the RPC path.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScipStatus {
+    pub scip_id: u32,
+    pub window_index: u64,
+    pub start_height: u64,
+    pub end_height: u64,
+    pub support_work: [u64; 4],
+    pub total_work: [u64; 4],
+    pub support_bps: u64,
+    pub threshold_bps: u64,
+    pub activated: bool,
+    pub activation_height: Option<u64>,
+    pub consensus_version: Option<u32>,
 }
 
 /// Data plane for the `eth_*`/`sc_*` JSON-RPC surface.
@@ -315,6 +339,12 @@ pub trait ChainBackend: Send + Sync {
     fn subscribe_events(&self) -> mpsc::Receiver<ChainEvent>;
     /// Fixed gas price (Stage 5 fee market is not active).
     fn gas_price(&self) -> u64;
+
+    /// On-chain SCIP signaling status. Default = honest "not available"
+    /// for backends that do not track governance (tests/mocks).
+    fn scip_status(&self, _scip_id: u32) -> Option<ScipStatus> {
+        None
+    }
 
     /// S4-core-P04 (devnet only): instantly craft `blocks` empty blocks.
     ///

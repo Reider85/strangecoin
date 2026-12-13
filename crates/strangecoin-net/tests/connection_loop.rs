@@ -52,6 +52,7 @@ impl TestView {
         let mut blocks: Vec<Block> = Vec::new();
         for index in 0..len as u64 {
             let mut header = BlockHeader {
+                scip_signals: 0,
                 index,
                 timestamp: 1_700_000_000 + index,
                 previous_hash: if index == 0 {
@@ -531,6 +532,7 @@ async fn compact_block_reconstructs_via_the_loop() {
         is_coinbase: true,
     });
     let mut block = Block {
+        scip_signals: 0,
         index: 1,
         timestamp: 1_700_000_001,
         transactions: vec![coinbase, tx1.clone(), tx2.clone()],

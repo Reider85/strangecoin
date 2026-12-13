@@ -29,6 +29,7 @@ const SEL: [u8; 4] = [0x7a, 0x3c, 0x11, 0x22];
 
 fn block_header() -> BlockHeader {
     BlockHeader {
+        scip_signals: 0,
         index: 1,
         timestamp: 1_700_000_000,
         previous_hash: "0".repeat(64),

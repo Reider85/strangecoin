@@ -22,6 +22,11 @@ pub struct Block {
     /// `state::receipts_root(receipts)`. `[0u8; 32]` in genesis blocks only.
     #[serde(default)]
     pub receipts_root: [u8; 32],
+    /// On-chain SCIP support bits (S5-core-P01, ADR-0037). Bit `n` signals
+    /// support for SCIP-`n`; bit 0 is reserved. Part of the canonical header
+    /// encoding since `FORMAT_VERSION = 8`.
+    #[serde(default)]
+    pub scip_signals: u64,
 }
 
 /// The header half of a [`Block`]: everything the canonical header encoding
@@ -43,6 +48,9 @@ pub struct BlockHeader {
     /// SMT commitment over the block's receipts (S1.5-FBP07, ADR-0016).
     /// `[0u8; 32]` tolerated for `index == 0` only (genesis).
     pub receipts_root: [u8; 32],
+    /// On-chain SCIP support bitmask (S5-core-P01, ADR-0037). Bit `n` =
+    /// support for SCIP-`n` (1..=63); bit 0 unused.
+    pub scip_signals: u64,
 }
 
 impl Block {
@@ -59,6 +67,7 @@ impl Block {
             state_root: self.state_root,
             tx_root: self.tx_root,
             receipts_root: self.receipts_root,
+            scip_signals: self.scip_signals,
         }
     }
 
@@ -76,6 +85,7 @@ impl Block {
             state_root: header.state_root,
             tx_root: header.tx_root,
             receipts_root: header.receipts_root,
+            scip_signals: header.scip_signals,
         }
     }
 }

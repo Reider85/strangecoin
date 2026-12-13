@@ -66,6 +66,7 @@ fn padded_create_tx(nonce: u64, code_len: usize) -> Transaction {
 
 fn make_block(txs: Vec<Transaction>) -> Block {
     let mut block = Block {
+        scip_signals: 0,
         index: 9,
         timestamp: 1_700_000_009,
         transactions: txs,

@@ -465,6 +465,7 @@ impl Blockchain {
         let genesis_transaction =
             Transaction::coinbase("genesis", "initial_wallet_address", 10000, self.chain_id);
         let mut genesis_block = Block {
+            scip_signals: 0,
             index: 0,
             timestamp: 0,
             transactions: vec![genesis_transaction],
@@ -529,6 +530,7 @@ impl Blockchain {
             self.chain_id,
         );
         let mut block = Block {
+            scip_signals: 0,
             index: height,
             timestamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -693,6 +695,7 @@ impl Blockchain {
             ));
         }
         let mut block = Block {
+            scip_signals: 0,
             index: height,
             timestamp,
             transactions,
@@ -750,6 +753,18 @@ impl Blockchain {
         }
         self.chain.push(block.clone());
         self.total_work = strangecoin_core::consensus::cumulative_work(&self.chain);
+        // S5-core-P01 (ADR-0037): a closed signaling window can finalize an
+        // activation. Any frozen-window conflict (deep reorg across a
+        // boundary) is fail-closed — the block stays committed but no
+        // activation is derived from an inconsistent window.
+        if let Err(e) = self.rules.advance_scip(&self.chain, self.chain_id) {
+            tracing::warn!(
+                target = "governance::scip",
+                error = %e,
+                height = block.index,
+                "SCIP registry did not advance; closed window conflict"
+            );
+        }
         Ok(())
     }
 
@@ -839,6 +854,7 @@ impl Blockchain {
 
         let height = previous_block.index + 1;
         let mut block = Block {
+            scip_signals: 0,
             index: height,
             timestamp: now.max(mtp + 1),
             transactions,

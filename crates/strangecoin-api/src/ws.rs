@@ -24,6 +24,7 @@ enum SubscriptionKind {
     NewHeads,
     Logs,
     PendingTransactions,
+    ScipActivations,
 }
 
 impl SubscriptionKind {
@@ -32,6 +33,7 @@ impl SubscriptionKind {
             "newHeads" => Some(SubscriptionKind::NewHeads),
             "logs" => Some(SubscriptionKind::Logs),
             "pendingTransactions" => Some(SubscriptionKind::PendingTransactions),
+            "scipActivations" => Some(SubscriptionKind::ScipActivations),
             _ => None,
         }
     }
@@ -210,6 +212,16 @@ fn notification(kind: &SubscriptionKind, event: &ChainEvent) -> Option<Value> {
         (SubscriptionKind::PendingTransactions, ChainEvent::PendingTransaction { txid }) => {
             Some(Value::String(data(txid)))
         }
+        (
+            SubscriptionKind::ScipActivations,
+            ChainEvent::ScipActivated {
+                scip_id,
+                activation_height,
+            },
+        ) => Some(json!({
+            "scipId": *scip_id,
+            "activationHeight": quantity(*activation_height),
+        })),
         _ => None,
     }
 }

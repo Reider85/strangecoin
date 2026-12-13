@@ -98,6 +98,7 @@ transaction format (same bytes the MCP `submit_tx` tool accepts).
 | `sc_getMempool` | transactions sorted by `(sender, nonce, txid)`; merges persisted CF and in-memory pool (write-behind) |
 | `sc_getWitness` | `[height \| "latest"]` → `{height, formatVersion:1, witness:"0x…"}` via `build_witness_for_block` |
 | `sc_devnetMine` | S4-core-P04, devnet only: `[hex count]` (default 1, 1..=10000) → `{from, to, count, hashes:[…]}` via injected-timestamp `craft_block_at`; `-32044` on any ordinary node |
+| `sc_getScipStatus` | S5-core-P01, ADR-0037: `[hex scip_id]` → `{scipId, windowIndex, startHeight, endHeight, supportWork, totalWork, supportBps, thresholdBps, activated, activationHeight, consensusVersion}`. Current 2016-block window tally is work-weighted; `activated`/height come from the persisted registry. `-32043` when the id is not tracked, `-32602` for missing/oversized ids. Byte-identical on repeated calls (BTreeMap-ordered object). |
 
 ### 3.3.1 `agent_acpSend` (AI-P09, both listeners)
 
@@ -111,7 +112,9 @@ session the method fails closed (`-32049`/`-32048`).
 ### 3.4 `eth_subscribe` / `eth_unsubscribe` (WS)
 
 Subscriptions: `newHeads` (`BlockApplied`), `logs` (tip receipts),
-`pendingTransactions` (`TxAccepted`). Event source is the node `EventBus` via
+`pendingTransactions` (`TxAccepted`), `scipActivations` (S5-core-P01:
+`{scipId, activationHeight}` emitted once per newly finalized activation,
+height-keyed and deduplicated). Event source is the node `EventBus` via
 `subscribe_async(64)` — **no polling and no blocking of consensus**.
 Subscription ids are a per-connection counter (`0x1`, `0x2`, …), deterministic.
 Notifications use `eth_subscription` params `{subscription, result}`.

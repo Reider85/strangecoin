@@ -678,6 +678,7 @@ mod tests {
 
     fn sample_block(txs: Vec<Transaction>) -> Block {
         let mut block = Block {
+            scip_signals: 0,
             index: 7,
             timestamp: 1_700_000_007,
             transactions: txs,

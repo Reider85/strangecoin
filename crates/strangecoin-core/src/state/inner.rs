@@ -1000,6 +1000,7 @@ mod tests {
             transactions
         };
         Block {
+            scip_signals: 0,
             index,
             timestamp: 1000 + index * 600,
             transactions: txs,
@@ -1065,6 +1066,7 @@ mod tests {
     fn apply_block_coinbase_no_sender_check() {
         let state = State::new();
         let block = Block {
+            scip_signals: 0,
             index: 1,
             timestamp: 1600,
             transactions: vec![coinbase_tx("miner", 0)],

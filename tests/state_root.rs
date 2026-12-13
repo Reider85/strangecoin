@@ -135,6 +135,7 @@ fn zero_root_chain(tag: &str) -> Vec<strangecoin::Block> {
     let mut prefix = bc_a.chain_snapshot();
     let parent = prefix.last().expect("genesis exists").clone();
     let mut child = strangecoin::Block {
+        scip_signals: 0,
         index: parent.index + 1,
         timestamp: std::cmp::max(
             strangecoin::blockchain::block_executor::now_secs(),

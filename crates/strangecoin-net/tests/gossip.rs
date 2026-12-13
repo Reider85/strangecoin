@@ -43,6 +43,7 @@ fn sample_tx(nonce: u64) -> Transaction {
 
 fn sample_block(tx: Transaction) -> Block {
     let mut block = Block {
+        scip_signals: 0,
         index: 5,
         timestamp: 1_700_000_005,
         transactions: vec![tx],

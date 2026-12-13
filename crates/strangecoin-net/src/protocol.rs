@@ -578,6 +578,7 @@ mod tests {
 
     fn sample_block() -> Block {
         let mut block = Block {
+            scip_signals: 0,
             index: 7,
             timestamp: 1_700_000_000,
             transactions: vec![Transaction::Transfer(strangecoin_core::types::TransferTx {

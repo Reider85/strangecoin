@@ -50,6 +50,7 @@ fn test_block(index: u64, txs: Vec<Transaction>) -> Block {
     };
     all_txs.extend(txs);
     Block {
+        scip_signals: 0,
         index,
         timestamp: index * 600,
         transactions: all_txs,

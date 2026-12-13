@@ -150,6 +150,7 @@ mod tests {
 
     fn sample_block() -> Block {
         let mut block = Block {
+            scip_signals: 0,
             index: 3,
             timestamp: 1_700_000_001,
             transactions: vec![sample_tx()],

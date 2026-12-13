@@ -9,8 +9,10 @@
 //! PoW/PoS phase dimension and keeps a single default instance for the
 //! current chain.
 
+use crate::governance::{advance_registry, ActivationRecord, ActivationRegistry, GovernanceError};
 use strangecoin_core::consensus::CURRENT_CONSENSUS_VERSION;
 use strangecoin_core::governance::{current_consensus_rules, ConsensusRules, Height};
+use strangecoin_core::types::Block;
 
 /// Which consensus family is active at a height.
 ///
@@ -27,6 +29,9 @@ pub enum ConsensusPhase {
 #[derive(Debug, Clone)]
 pub struct ConsensusManager {
     rules: ConsensusRules,
+    /// On-chain SCIP activations and frozen signaling windows (S5-core-P01).
+    /// The height-keyed `rules` view is always derived from this registry.
+    scip_registry: ActivationRegistry,
     pos_activation_height: Option<Height>,
 }
 
@@ -45,6 +50,7 @@ impl ConsensusManager {
                 consensus_version: CURRENT_CONSENSUS_VERSION,
                 activations: std::collections::BTreeMap::new(),
             },
+            scip_registry: ActivationRegistry::default(),
             pos_activation_height: None,
         }
     }
@@ -52,6 +58,17 @@ impl ConsensusManager {
     pub fn with_rules(rules: ConsensusRules) -> Self {
         Self {
             rules,
+            scip_registry: ActivationRegistry::default(),
+            pos_activation_height: None,
+        }
+    }
+
+    /// Source the per-height rules from an on-chain activation registry.
+    /// Used on restart (meta CF) and on candidate-chain adoption.
+    pub fn with_registry(registry: ActivationRegistry) -> Self {
+        Self {
+            rules: registry.consensus_rules(),
+            scip_registry: registry,
             pos_activation_height: None,
         }
     }
@@ -78,6 +95,35 @@ impl ConsensusManager {
 
     pub fn rules(&self) -> &ConsensusRules {
         &self.rules
+    }
+
+    pub fn registry(&self) -> &ActivationRegistry {
+        &self.scip_registry
+    }
+
+    /// Install a directly forced activation (devnet override only). The
+    /// caller enforces the regtest gate; the core still rejects duplicates,
+    /// revocations and non-monotonic heights.
+    pub fn force_activation(&mut self, record: ActivationRecord) -> Result<(), GovernanceError> {
+        self.scip_registry.register(record)?;
+        self.rules = self.scip_registry.consensus_rules();
+        Ok(())
+    }
+
+    /// Advance windows from the canonical chain, returning newly finalized
+    /// activations for EventBus/RPC notification. A conflict with a frozen
+    /// window (deep reorg across a boundary) is rejected and leaves the
+    /// manager unchanged.
+    pub fn advance_scip(
+        &mut self,
+        chain: &[Block],
+        chain_id: u32,
+    ) -> Result<Vec<ActivationRecord>, GovernanceError> {
+        let mut registry = self.scip_registry.clone();
+        let new = advance_registry(&mut registry, chain, chain_id)?;
+        self.scip_registry = registry;
+        self.rules = self.scip_registry.consensus_rules();
+        Ok(new)
     }
 
     pub fn pos_activation_height(&self) -> Option<Height> {

@@ -27,6 +27,7 @@ const TARGET_2_198: &str = "0000000000000040000000000000000000000000000000000000
 fn chain_with_spacing(count: usize, spacing: u64, target: &str) -> Vec<Block> {
     (0..count)
         .map(|i| Block {
+            scip_signals: 0,
             index: i as u64,
             timestamp: (i as u64 + 1) * spacing,
             transactions: Vec::new(),
