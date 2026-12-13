@@ -37,4 +37,9 @@ created: <date>
 
 - `scip-0000-process.md` — This document (process skeleton)
 - `scip-0001-genesis-key-replacement.md` — Genesis key burned; offline key mandatory before mainnet freeze (BUG-S0-015 / S1.5-P01)
+- `scip-0002-state-root-enforcement.md` — Mandatory state_root commitment (S1.5-P03)
+- `scip-0003-eip1559-activation.md` — EIP-1559 dynamic base fee activation (Draft, S5-core-P03)
+- `scip-0004-tail-emission-activation.md` — Tail emission activation (Draft, S5-core-P02)
+- `scip-0005-threshold-mempool.md` — Threshold encryption mempool activation (Draft, S5-core-P04)
+- `scip-0006-aa-activation.md` — Account Abstraction activation (Draft, S5-core-P05/P06; slot 0002 taken — ADR-0037 FBP)
 - Future SCIPs: `scip-NNNN-<slug>.md`

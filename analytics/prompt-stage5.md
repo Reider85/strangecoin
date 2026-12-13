@@ -17,7 +17,7 @@ Stage 5 добирает **экономический слой** (ROADMAP Эта
 | Обязанность (BACKLOG §5 / ROADMAP Этап 5) | Закрывающий промпт |
 |---|---|
 | EIP-1559 fee market (SCIP-0003 reserved) | S5-core-P03 |
-| Account Abstraction protocol-level (SCIP-0002 reserved) | S5-core-P05 |
+| Account Abstraction protocol-level (SCIP-0006 reserved) | S5-core-P05 |
 | Paymaster full impl (`agent_sponsorTx` real, ADR-0032 reserved) | S5-core-P06 |
 | Tail emission activation (ROADMAP Этап 5, SCIP) | S5-core-P02 |
 | Threshold encryption mempool (MEV mitigation, ROADMAP Этап 5) | S5-core-P04 |
@@ -31,7 +31,7 @@ Stage 5 добирает **экономический слой** (ROADMAP Эта
 
 **Нумерация промптов:** core-трек `S5-core-P01..P07`, MCP-трек `S5-mcp-P01..P02`, A2A/ACP-трек `S5-acp-P01..P02`, UI-трек `S5-ui-P01..P03`, верификация `S5-VER-P01..P02`. Тег `v5.0.0-stage5` НЕ ставится до закрытия всех треков (FBP10-прецедент).
 
-**Нумерация ADR/SCIP (renumbering-прецедент Stage 2/3):** плановые ADR-0027..0032 из ROADMAP «Этап 5» коллизируют с занятыми номерами (0028..0031 — AI/UI, 0036 — web stack). Stage 5 использует: зарезервированные BACKLOG §5 слоты — **ADR-0032** (paymaster), **ADR-0033** (mobile UI), **ADR-0034** (relayed ACP); новые — **ADR-0037..0042** (SCIP signaling, tail activation, EIP-1559, threshold mempool, AA, staking skeleton). SCIP: существует SCIP-0001 (genesis key); новые — **SCIP-0002** (AA activation), **SCIP-0003** (EIP-1559 activation), **SCIP-0004** (tail emission activation), **SCIP-0005** (threshold mempool).
+**Нумерация ADR/SCIP (renumbering-прецедент Stage 2/3):** плановые ADR-0027..0032 из ROADMAP «Этап 5» коллизируют с занятыми номерами (0028..0031 — AI/UI, 0036 — web stack). Stage 5 использует: зарезервированные BACKLOG §5 слоты — **ADR-0032** (paymaster), **ADR-0033** (mobile UI), **ADR-0034** (relayed ACP); новые — **ADR-0037..0042** (SCIP signaling, tail activation, EIP-1559, threshold mempool, AA, staking skeleton). SCIP: существует SCIP-0001 (genesis key) и занятый слот SCIP-0002 (state_root enforcement); новые — **SCIP-0003** (EIP-1559 activation), **SCIP-0004** (tail emission activation), **SCIP-0005** (threshold mempool), **SCIP-0006** (AA activation — перенос из 0002 зафиксирован как FBP в ADR-0037).
 
 **Терминология:** A2A (agent-to-agent) = ACP (Agent Communication Protocol, ADR-0030) — в промптах используется проектное имя ACP.
 
@@ -223,7 +223,7 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Задачи:**
 
 1. ADR-0037 «SCIP on-chain signaling + activation registry» (отдельный коммит ДО кода): семантика сигналинга — сигнальные биты SCIP-id в расширенном поле заголовка (pre-mainnet breaking, `format_version` bump, Changelog 5.0.0); окно 2016 блоков; порог ≥75% по **cumulative work** окном (не по числу блоков — mitigation selfish-спама сигналингом малыми блоками); подсчёт reorg-безопасный (окно закрывается по height, закрытое окно неизменно); активация — на фикс. высоте после порога; SCIP финален после активации (не отменяется, ARCHITECT §8.1).
-2. SCIP-документы (Draft): `docs/SCIP/scip-0002-aa-activation.md`, `scip-0003-eip1559-activation.md`, `scip-0004-tail-emission-activation.md`, `scip-0005-threshold-mempool.md` — format по ARCHITECT §8.1 (yaml front-matter).
+2. SCIP-документы (Draft): `docs/SCIP/scip-0003-eip1559-activation.md`, `scip-0004-tail-emission-activation.md`, `scip-0005-threshold-mempool.md`, `scip-0006-aa-activation.md` (слот 0002 занят state_root SCIP — FBP в ADR-0037) — format по ARCHITECT §8.1 (yaml front-matter).
 3. `core::governance`: чистые функции — подсчёт сигналинга по цепочке заголовков (property-based: окна, границы, пустые окна), `ActivationRecord { scip_id, consensus_version, activation_height }`, registry-структура; активации монотонны (кандидат-инвариант #35).
 4. `consensus_manager`: источник правил — registry (existing `current_consensus_rules(height)` расширяется); повторная активация SCIP / отмена → reject.
 5. Хранение: registry в RocksDB `meta` CF (node-слой, core остаётся 0 I/O); восстановление после рестарта из цепочки.
@@ -231,7 +231,7 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 7. Devnet-режим: `sc devnet scip activate <id> --at <height>` — прямой override ТОЛЬКО chain_id=regtest/devnet (mainnet/testnet — только честный сигналинг; fail-closed тест).
 8. Тесты: `tests/scip_signaling.rs` — сигналинг достигает порога → активация на H+delta; ниже порога → нет; reorg через границу окна не меняет закрытое окно; property-тесты подсчёта; двойная активация → reject; override только regtest.
 
-**Артефакты:** ADR-0037, SCIP-0002..0005 (Draft), core::governance ext, consensus_manager ext, RPC/CLI, `tests/scip_signaling.rs`
+**Артефакты:** ADR-0037, SCIP-0003..0006 (Draft), core::governance ext, consensus_manager ext, RPC/CLI, `tests/scip_signaling.rs`
 
 **КГ:**
 - [ ] Окно 2016 + порог ≥75% cumulative work + активация на фикс. высоте (property-тест)
@@ -324,31 +324,31 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 
 ---
 
-### S5-core-P05. Account Abstraction: UserOperation mempool + EntryPoint + Bundler (SCIP-0002)
+### S5-core-P05. Account Abstraction: UserOperation mempool + EntryPoint + Bundler (SCIP-0006)
 
 **Цель:** ERC-4337-analog (ARCHITECT §7.6) протокольным слоем: `UserOperation` mempool (отдельный от tx), `EntryPoint`-препкомпиляция, `Bundler`-роль, session keys, social recovery, gas в любом токене (через paymaster — P06). Закрывает BACKLOG-строку «AA protocol-level».
 
-**Контекст:** Stage 4 дал только batched tx через WASM-контракт. EntryPoint как precompile 0x08 — расширение списка ADR-0015 = consensus change → SCIP-0002 + activation height (механизм P01). secp256k1-EOA остаются; account-контракт валидирует собственной логикой (agent identity = wallet identity, ADR-0028).
+**Контекст:** Stage 4 дал только batched tx через WASM-контракт. EntryPoint как precompile 0x08 — расширение списка ADR-0015 = consensus change → SCIP-0006 + activation height (механизм P01). secp256k1-EOA остаются; account-контракт валидирует собственной логикой (agent identity = wallet identity, ADR-0028).
 
 **Задачи:**
 
-1. ADR-0041 + SCIP-0002 (до кода): `UserOperation` формат (sender, nonce, initCode/create, callData, gasLimits {validation, execution}, maxFeePerGas, maxPriorityFeePerGas (согласовано с P03), paymasterAndData, signature) — canonical serialization, `format_version`; EntryPoint: precompile 0x08 vs system-contract (выбрать в ADR по критериям gas-детерминизма и audit-поверхности); правила репутации bundler/paymaster.
+1. ADR-0041 + SCIP-0006 (до кода): `UserOperation` формат (sender, nonce, initCode/create, callData, gasLimits {validation, execution}, maxFeePerGas, maxPriorityFeePerGas (согласовано с P03), paymasterAndData, signature) — canonical serialization, `format_version`; EntryPoint: precompile 0x08 vs system-contract (выбрать в ADR по критериям gas-детерминизма и audit-поверхности); правила репутации bundler/paymaster.
 2. `core`: UserOp типы + кодек + golden vectors; EntryPoint validation rules (pure): делегированная sig-валидация через account-контракт (staticcall), bounded gas на validateUserOp (anti-DoS), precompile dispatch в VmExecutor.
 3. `UserOperationMempool`: отдельный пул (impl `MempoolTrait`), правила приёма — размер, fee ≥ base fee floor (P03), paymaster deposit ≥ gas limit (solvency pre-check, кандидат-инвариант #33), `MAX_PENDING_USEROPS`, RBF-аналог по fee; изоляция от tx mempool (кандидат #32).
 4. Bundler: нодовая роль opt-in (`[aa] bundler_enabled`, default off): сборка UserOps → bundle через EntryPoint в одну tx, честный gas-учёт.
 5. Примеры контрактов (`templates/` + `examples/`): session-key validator (scope: target+method, TTL height-based), social recovery multisig (guardians + threshold), токен-paymaster хук (v1 — заготовка для P06); шаблон `cargo strangecoin new --account`.
 6. RPC: `eth_sendUserOperation`, `eth_getUserOperationByHash`, `eth_getUserOperationReceipt`, `sc_getUserOpPool`; совместимость `agent_signAndSubmitBatch` с UserOp-путём (выбор в ADR; batch-семантика не ломается).
-7. Тесты: UserOp → bundle → block → receipt e2e; malicious account (validation gas-грабёж) — bounded; paymaster insolvency → reject; session key вне scope → reject; social recovery flow; спам UserOp mempool → лимиты; активация EntryPoint 0x08 через SCIP-0002 на высоте (e2e через P01).
+7. Тесты: UserOp → bundle → block → receipt e2e; malicious account (validation gas-грабёж) — bounded; paymaster insolvency → reject; session key вне scope → reject; social recovery flow; спам UserOp mempool → лимиты; активация EntryPoint 0x08 через SCIP-0006 на высоте (e2e через P01).
 
-**Артефакты:** ADR-0041, SCIP-0002, core types+rules, mempool ext, bundler, примеры контрактов, RPC, тесты
+**Артефакты:** ADR-0041, SCIP-0006, core types+rules, mempool ext, bundler, примеры контрактов, RPC, тесты
 
 **КГ:**
-- [ ] EntryPoint precompile 0x08 активируется через SCIP-0002 activation height (e2e)
+- [ ] EntryPoint precompile 0x08 активируется через SCIP-0006 activation height (e2e)
 - [ ] UserOp mempool изолирован от tx mempool (кандидат #32, тест)
 - [ ] Paymaster solvency pre-check enforced (insufficient deposit → reject)
 - [ ] Validation gas bounded (malicious account тест); session keys + social recovery e2e на devnet
 - [ ] Bundler opt-in (default off, конфиг-гейт); batch-семантика не сломана (регресс `agent_signAndSubmitBatch`)
-- [ ] Коммит `[S5-core-P05] aa: UserOperation mempool + EntryPoint + bundler (SCIP-0002)`
+- [ ] Коммит `[S5-core-P05] aa: UserOperation mempool + EntryPoint + bundler (SCIP-0006)`
 
 ---
 
@@ -386,7 +386,7 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 
 **Задачи:**
 
-1. ADR-0042 (до кода): `ValidatorSet` trait (core), `ValidatorDeposit` tx type (новый тип = consensus change; включить в SCIP-0002-пакет активаций или выделить SCIP-0006 — выбрать по нумерации, зафиксировать), genesis-константы min/max stake.
+1. ADR-0042 (до кода): `ValidatorSet` trait (core), `ValidatorDeposit` tx type (новый тип = consensus change; включить в SCIP-0006-пакет активаций или выделить SCIP-0007 — выбрать по нумерации, зафиксировать), genesis-константы min/max stake.
 2. `core::economics::staking`: типы (Deposit, WithdrawalIntent, SlashingCondition enum — неактивны), чистые функции учёта депозитов в state (staking ledger в state root — инвариант #19), v1-семантика: вывод свободный (стейкинг не активен — честно; блокировка вводится Stage 7-активацией).
 3. RPC: `sc_getValidatorSet` — реальные депозиты + `pos_active: false` (замена заглушки, honesty); `sc_getDeposit {addr}`.
 4. Тесты: депозит recorded в state root (e2e + дифференциальный root), вывод, conservation property-тест (награды не возникают, балансы сохраняются), сериализация golden, unknown-тип до activation height → reject (гейт activation).
@@ -637,7 +637,7 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 | # | Гейт | Нарушение = отказ в ревью |
 |---|------|---------------------------|
 | 1 | Тег `v4.0.0-stage4` (annotated) подтверждён до первого промпта | прецедент precondition Stage 4 |
-| 2 | **Amendment-first:** ADR-0037..0042, ADR-0032/0033/0034 (reserved slots), ADR-0029 Am.15/16, ADR-0028 Am.F, ADR-0031 Am.H, SCIP-0002..0005 — отдельным коммитом ДО кодового коммита промпта; регрессия — S5-VER-P01 | BACKLOG §5 «Amendment-first gate», урок BF-S4-P09 (`analytics/retro-stage4.md` §5) |
+| 2 | **Amendment-first:** ADR-0037..0042, ADR-0032/0033/0034 (reserved slots), ADR-0029 Am.15/16, ADR-0028 Am.F, ADR-0031 Am.H, SCIP-0003..0006 — отдельным коммитом ДО кодового коммита промпта; регрессия — S5-VER-P01 | BACKLOG §5 «Amendment-first gate», урок BF-S4-P09 (`analytics/retro-stage4.md` §5) |
 | 3 | S5-core-P01 → S5-core-P02..P05 (консенсусные промпты требуют SCIP-механизма) | карта §1 |
 | 4 | S5-core-P03 → S5-mcp-P01/S5-ui-P01/S5-acp-P02; S5-core-P05 → S5-core-P06; P05+P06 → S5-ui-P02; S5-acp-P01+P03+P06 → S5-acp-P02; S5-ui-P01 → S5-ui-P02 → S5-ui-P03 | карта §1 |
 | 5 | S5-VER-P01 после всех; S5-VER-P02 после S5-VER-P01 | прецедент S3-P14→P15, S4-VER-P01→P02 |
@@ -658,7 +658,7 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 | Staking infrastructure skeleton (types defined, not active) | S5-core-P07 |
 | SCIP process работает (on-chain signaling, activation threshold) | S5-core-P01 |
 | Инварианты Stage 0–4 enforced | S5-VER-P01 |
-| ADRs Этапа 5 | ADR-0032/0033/0034 (reserved) + ADR-0037..0042 + аменды ADR-0028/0029/0031; SCIP-0002..0005 |
+| ADRs Этапа 5 | ADR-0032/0033/0034 (reserved) + ADR-0037..0042 + аменды ADR-0028/0029/0031; SCIP-0003..0006 |
 | `Changelog.md` 5.0.0 — economy | S5-VER-P02 |
 | BACKLOG §5: paymaster / AA / EIP-1559 / MCP-spec upgrade / ACP relay / multi-node devnet / mobile+a11y / amendment-first | S5-core-P06 / S5-core-P05 / S5-core-P03 / S5-mcp-P02 / S5-acp-P01 / S5-acp-P02 / S5-ui-P03 / гейт #2 + S5-VER-P01 |
 | Agent-economy расширение (MCP / A2A / UI — требование постановки) | S5-mcp-P01..P02 / S5-acp-P01..P02 / S5-ui-P01..P03 |
@@ -688,7 +688,7 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 - `analytics/ROADMAP.md` Этап 5 — DoD-источник (§4 этого файла); Этап 6/7 — residuals.
 - `analytics/BACKLOG.md` §5/§6 — residual-обязанности; process §7: строки §5 → §4 Done по мере закрытия промптов, «no silent deferral».
 - `docs/ADR/` — ADR-0028 (Am.F), ADR-0029 (Am.15/16), ADR-0031 (Am.H), ADR-0032/0033/0034 (reserved), ADR-0037..0042 (new).
-- `docs/SCIP/` — SCIP-0001 (exists), SCIP-0002..0005 (new).
+- `docs/SCIP/` — SCIP-0001 (exists), SCIP-0003..0006 (new).
 - `docs/stage4/STAGE4_SUMMARY.md`, `analytics/retro-stage4.md` §5 (BF-S4-P09) — процесс-уроки: amendment-first, honesty, FBP10.
 - `analytics/prompt-stage4.md` — формат-прецедент (контекст-блок §0, гейты §3, DoD-маппинг §4).
 
