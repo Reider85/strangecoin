@@ -790,10 +790,16 @@ impl Blockchain {
 
         let total_supply = self.balances.total_supply();
         let height = previous_block.index + 1;
-        let coinbase_amount = crate::economics::emission::block_reward_at_height_for_chain(
+        // S5-core-P02: the authoritative gate is the registry-derived
+        // consensus version; the pure core validator reads the same value
+        // from the hash-committed header (ADR-0038 §2).
+        let tail_active = self.rules.expected_version(height)
+            >= strangecoin_core::economics::emission::TAIL_EMISSION_CONSENSUS_VERSION;
+        let coinbase_amount = crate::economics::emission::block_reward_at_height_with_gate(
             height,
             total_supply,
             self.chain_id,
+            tail_active,
         );
 
         let miner_address = self

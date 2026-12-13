@@ -339,6 +339,8 @@ impl Metrics {
             NodeEvent::MiningFinished => self.handles.mining_finished.inc(),
             NodeEvent::PeerScoreChanged { .. } => {}
             NodeEvent::StatePersisted { .. } => self.handles.state_persisted.inc(),
+            // S5-core-P02: one-shot governance event; no new metric series.
+            NodeEvent::TailEmissionActivated { .. } => {}
             NodeEvent::SyncProgress {
                 local_height,
                 remote_height,

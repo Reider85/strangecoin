@@ -280,6 +280,22 @@ impl BlockchainFacade {
         Arc::clone(&self.event_bus)
     }
 
+    /// S5-core-P02: publish the one-shot tail-emission activation event when
+    /// the committed tip reaches the SCIP-4 activation height. The height
+    /// comes from the registry (no wall clock); consumers dedup by height.
+    fn publish_tail_activation_if_due(&self, height: u64) {
+        let activated = self
+            .scip_registry()
+            .record_for(crate::governance::SCIP_TAIL_EMISSION)
+            .is_some_and(|record| record.activation_height == height);
+        if activated {
+            self.event_bus
+                .publish(crate::events::NodeEvent::TailEmissionActivated {
+                    activation_height: height,
+                });
+        }
+    }
+
     // ------------------------------------------------------------------ chain
 
     pub fn chain_len(&self) -> usize {
@@ -907,10 +923,15 @@ impl BlockchainFacade {
         progress_tx: mpsc::Sender<String>,
         shutdown: &Arc<std::sync::atomic::AtomicBool>,
     ) -> Option<Block> {
-        self.inner
+        let block = self
+            .inner
             .write()
             .expect(BLOCKCHAIN_LOCK)
-            .mine_block(progress_tx, shutdown)
+            .mine_block(progress_tx, shutdown);
+        if let Some(block) = &block {
+            self.publish_tail_activation_if_due(block.index);
+        }
+        block
     }
 
     pub fn validate_chain(&self) -> bool {
@@ -1073,7 +1094,16 @@ impl BlockchainFacade {
 
     pub fn with_inner_mut<R>(&self, f: impl FnOnce(&mut Blockchain) -> R) -> R {
         let mut guard = self.inner.write().expect(BLOCKCHAIN_LOCK);
-        f(&mut guard)
+        let before = guard.chain.last().map(|block| block.index);
+        let result = f(&mut guard);
+        let after = guard.chain.last().map(|block| block.index);
+        drop(guard);
+        if after > before {
+            if let Some(height) = after {
+                self.publish_tail_activation_if_due(height);
+            }
+        }
+        result
     }
 }
 

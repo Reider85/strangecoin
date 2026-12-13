@@ -361,6 +361,8 @@ impl EventDigest {
                 self.last_height = *local_height;
             }
             NodeEvent::MiningStarted | NodeEvent::MiningFinished => {}
+            // S5-core-P02: governance activation is not a dashboard counter.
+            NodeEvent::TailEmissionActivated { .. } => {}
             #[cfg(feature = "indexer")]
             NodeEvent::AcpActivity { .. } => {}
             #[cfg(feature = "indexer")]

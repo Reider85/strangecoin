@@ -65,6 +65,12 @@ pub enum NodeEvent {
     StatePersisted {
         height: u64,
     },
+    /// S5-core-P02 (SCIP-4 / ADR-0038): tail emission switched on at this
+    /// height. Published once from the block-application path; height-derived,
+    /// no wall clock or RNG.
+    TailEmissionActivated {
+        activation_height: u64,
+    },
     /// BF-S4-P04: one completed sync round. `remote_height: None` means no
     /// peer advertised a better branch. All fields are height-derived.
     SyncProgress {

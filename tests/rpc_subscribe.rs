@@ -168,3 +168,55 @@ async fn pending_transactions_subscription_uses_tx_accepted_events() {
     tokio::time::sleep(Duration::from_millis(250)).await;
     task.abort();
 }
+
+#[tokio::test]
+async fn tail_activation_subscription_receives_height_only_notification() {
+    let dir = common::TestDir::new("rpc_subscribe_tail");
+    let chain = common::create_test_blockchain(dir.path());
+    let (http_port, ws_port) = free_pair();
+    let config = RpcServerConfig {
+        http_addr: SocketAddr::from(([127, 0, 0, 1], http_port)),
+        ws_addr: SocketAddr::from(([127, 0, 0, 1], ws_port)),
+        ..Default::default()
+    };
+    let server = JsonRpcServer::new(config, Arc::new(chain.clone()) as Arc<dyn ChainBackend>);
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&shutdown);
+    let task = tokio::spawn(async move { server.serve(stop).await });
+
+    wait_for_ws(ws_port).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{ws_port}/ws"))
+        .await
+        .expect("WS connect");
+    socket
+        .send(Message::Text(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "eth_subscribe",
+                "params": ["tailEmissionActivations"]
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .expect("subscribe sent");
+    assert_eq!(next_json(&mut socket).await["result"], "0x1");
+
+    chain.event_bus().publish(NodeEvent::TailEmissionActivated {
+        activation_height: 2020,
+    });
+    let notification = next_json(&mut socket).await;
+    assert_eq!(notification["method"], "eth_subscription");
+    assert_eq!(notification["params"]["subscription"], "0x1");
+    assert_eq!(
+        notification["params"]["result"]["activationHeight"],
+        "0x7e4"
+    );
+    assert!(notification["params"]["result"].get("scipId").is_none());
+
+    let _ = socket.close(None).await;
+    shutdown.store(true, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    task.abort();
+}

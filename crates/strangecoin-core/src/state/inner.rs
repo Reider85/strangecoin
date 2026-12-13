@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use crate::address::derive_contract_address;
-use crate::economics::emission::block_reward_at_height_for_chain;
+use crate::economics::emission::{
+    block_reward_at_height_with_gate, TAIL_EMISSION_CONSENSUS_VERSION,
+};
 use crate::error::CoreError;
 use crate::serialize::txid;
 use crate::state::contract_storage::{ContractStorageOverlay, SharedContractStorage};
@@ -299,7 +301,12 @@ fn apply_non_genesis<V: VmExecutor>(
     }
 
     let total_supply = state.total_supply();
-    let expected_reward = block_reward_at_height_for_chain(block.index, total_supply, chain_id);
+    // S5-core-P02: `consensus_version` is hash-committed by ADR-0037 and the
+    // node enforces it against the registry before apply, so this pure read
+    // is a reorg-safe activation gate (no registry access in core, 0 I/O).
+    let tail_active = block.consensus_version >= TAIL_EMISSION_CONSENSUS_VERSION;
+    let expected_reward =
+        block_reward_at_height_with_gate(block.index, total_supply, chain_id, tail_active);
 
     let coinbase_index = block
         .transactions

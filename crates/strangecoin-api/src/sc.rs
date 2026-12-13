@@ -150,6 +150,42 @@ pub fn dispatch(
                 "hashes": hashes,
             }))
         }
+        "sc_getEmissionInfo" => {
+            // S5-core-P02 (ADR-0038): all fields come from a pure forecast;
+            // keys are inserted into a BTreeMap-backed object so repeated
+            // calls serialize byte-identically (determinism #23).
+            let raw = args.first().and_then(Value::as_str).unwrap_or("latest");
+            let height = if raw == "latest" {
+                backend
+                    .tip_height()
+                    .ok_or_else(|| RpcError::NotFound("chain has no tip".into()))?
+            } else {
+                decode_quantity("height", raw)?
+            };
+            let info = backend
+                .emission_info(height)
+                .ok_or_else(|| RpcError::NotFound("emission info unavailable".into()))?;
+            let mut object = serde_json::Map::new();
+            object.insert(
+                "activationHeight".into(),
+                info.activation_height
+                    .map(|h| Value::String(quantity(h)))
+                    .unwrap_or(Value::Null),
+            );
+            object.insert(
+                "blockReward".into(),
+                Value::String(quantity(info.block_reward)),
+            );
+            object.insert("height".into(), Value::String(quantity(info.height)));
+            object.insert("phase".into(), Value::String(info.phase.to_string()));
+            object.insert("tailRateDen".into(), json!(info.tail_rate_den));
+            object.insert("tailRateNum".into(), json!(info.tail_rate_num));
+            object.insert(
+                "totalSupply".into(),
+                Value::String(quantity(info.total_supply)),
+            );
+            Ok(Value::Object(object))
+        }
         other => Err(RpcError::MethodNotFound(format!(
             "unknown sc method `{other}`"
         ))),
@@ -208,5 +244,19 @@ mod tests {
             let error = dispatch("sc_devnetMine", Some(&json!([count])), &backend).unwrap_err();
             assert_eq!(error.code(), -32602);
         }
+    }
+
+    #[test]
+    fn emission_info_is_honestly_unavailable_on_a_mock_backend() {
+        let backend = MockChainBackend::default();
+        let error = dispatch("sc_getEmissionInfo", Some(&json!(["0x1"])), &backend).unwrap_err();
+        assert_eq!(error.code(), -32043);
+    }
+
+    #[test]
+    fn emission_info_rejects_malformed_height() {
+        let backend = MockChainBackend::default();
+        let error = dispatch("sc_getEmissionInfo", Some(&json!(["nope"])), &backend).unwrap_err();
+        assert_eq!(error.code(), -32602);
     }
 }

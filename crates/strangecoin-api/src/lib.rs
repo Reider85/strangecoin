@@ -65,8 +65,8 @@ pub use acp_relay::{
 pub use activity::{ActivityIndex, ActivityQuery, ActivityRecord, UnavailableIndex};
 pub use auth::{AgentAuth, SessionToken};
 pub use backend::{
-    AgentBackend, ChainBackend, ChainEvent, ConfirmedTx, MockBackend, MockChainBackend, SimOutcome,
-    TxConfirmation, TxRecord,
+    AgentBackend, ChainBackend, ChainEvent, ConfirmedTx, EmissionInfo, MockBackend,
+    MockChainBackend, SimOutcome, TxConfirmation, TxRecord,
 };
 pub use context::{
     derive_session_subkey, far_future_datetime, subkey_address, ApiContext, BatchRecord,

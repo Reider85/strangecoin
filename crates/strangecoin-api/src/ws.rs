@@ -25,6 +25,8 @@ enum SubscriptionKind {
     Logs,
     PendingTransactions,
     ScipActivations,
+    /// S5-core-P02 (ADR-0038): SCIP-4 tail-emission activation notifications.
+    TailEmissionActivations,
 }
 
 impl SubscriptionKind {
@@ -34,6 +36,7 @@ impl SubscriptionKind {
             "logs" => Some(SubscriptionKind::Logs),
             "pendingTransactions" => Some(SubscriptionKind::PendingTransactions),
             "scipActivations" => Some(SubscriptionKind::ScipActivations),
+            "tailEmissionActivations" => Some(SubscriptionKind::TailEmissionActivations),
             _ => None,
         }
     }
@@ -222,6 +225,12 @@ fn notification(kind: &SubscriptionKind, event: &ChainEvent) -> Option<Value> {
             "scipId": *scip_id,
             "activationHeight": quantity(*activation_height),
         })),
+        (
+            SubscriptionKind::TailEmissionActivations,
+            ChainEvent::TailEmissionActivated { activation_height },
+        ) => Some(json!({
+            "activationHeight": quantity(*activation_height),
+        })),
         _ => None,
     }
 }
@@ -285,5 +294,21 @@ mod tests {
         };
         assert!(notification(&SubscriptionKind::Logs, &log_event).is_some());
         assert!(notification(&SubscriptionKind::NewHeads, &log_event).is_none());
+    }
+
+    #[test]
+    fn tail_activation_notifications_are_kind_specific_and_height_only() {
+        let event = ChainEvent::TailEmissionActivated {
+            activation_height: 2020,
+        };
+        let payload = notification(&SubscriptionKind::TailEmissionActivations, &event)
+            .expect("tail subscription must receive its event");
+        assert_eq!(payload["activationHeight"], quantity(2020));
+        assert!(payload.get("scipId").is_none());
+        assert!(notification(&SubscriptionKind::ScipActivations, &event).is_none());
+        assert_eq!(
+            SubscriptionKind::parse("tailEmissionActivations"),
+            Some(SubscriptionKind::TailEmissionActivations)
+        );
     }
 }

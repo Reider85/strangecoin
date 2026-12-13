@@ -1,5 +1,9 @@
 pub use strangecoin_core::consensus::*;
 
+/// S5-core-P02: integer tail-emission parameters replace the previous unused
+/// `tail_emission_rate: f64` field (no floats on the consensus path). Defaults
+/// keep older genesis files readable; the activation height is `null` until a
+/// public-network SCIP allocates it.
 #[derive(serde::Deserialize)]
 pub struct GenesisConfig {
     pub format_version: u8,
@@ -9,11 +13,24 @@ pub struct GenesisConfig {
     pub initial_holder_pubkey: String,
     pub initial_amount: u64,
     pub block_reward: u64,
-    pub tail_emission_rate: f64,
+    #[serde(default = "default_tail_rate_num")]
+    pub tail_rate_num: u64,
+    #[serde(default = "default_tail_rate_den")]
+    pub tail_rate_den: u64,
+    #[serde(default)]
+    pub tail_emission_activation_height: Option<u64>,
     pub max_supply_pre_tail: u64,
     pub target_block_time: u64,
     pub retarget_interval: u64,
     pub genesis_hash: String,
+}
+
+fn default_tail_rate_num() -> u64 {
+    strangecoin_core::economics::emission::TAIL_RATE_NUMERATOR
+}
+
+fn default_tail_rate_den() -> u64 {
+    strangecoin_core::economics::emission::TAIL_RATE_DENOMINATOR
 }
 
 // BUG-S0-015 / SCIP-0001: no genesis private key in code.
@@ -30,6 +47,13 @@ pub fn load_genesis(path: &str) -> Result<crate::Block, crate::error::Strangecoi
             network_id: genesis.network_id,
             chain_id: genesis.chain_id,
         });
+    }
+    // S5-core-P02: a zero denominator would make the activation forecast
+    // undefined — fail closed on the genesis file, never divide by zero.
+    if genesis.tail_rate_den == 0 {
+        return Err(crate::error::StrangecoinError::ConfigError(
+            "genesis tail_rate_den must not be zero".into(),
+        ));
     }
 
     let pk_hex = genesis

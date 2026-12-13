@@ -105,7 +105,13 @@ impl ConsensusManager {
     /// caller enforces the regtest gate; the core still rejects duplicates,
     /// revocations and non-monotonic heights.
     pub fn force_activation(&mut self, record: ActivationRecord) -> Result<(), GovernanceError> {
-        self.scip_registry.register(record)?;
+        let mut candidate = self.scip_registry.clone();
+        candidate.register(record)?;
+        // ADR-0038 §2: the devnet override must preserve the version ordering
+        // that makes the pure `>= 3` tail gate sound. Validate the candidate
+        // before installing it so a rejected override mutates nothing.
+        crate::governance::validate_version_order(&candidate)?;
+        self.scip_registry = candidate;
         self.rules = self.scip_registry.consensus_rules();
         Ok(())
     }

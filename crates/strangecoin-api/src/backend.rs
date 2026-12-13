@@ -270,6 +270,9 @@ pub enum ChainEvent {
         scip_id: u32,
         activation_height: u64,
     },
+    /// SCIP-4 activated tail emission (S5-core-P02 / ADR-0038). Published
+    /// once at the activation height, height-derived only.
+    TailEmissionActivated { activation_height: u64 },
 }
 
 /// Deterministic `sc_getScipStatus` snapshot (S5-core-P01). Work values are
@@ -288,6 +291,20 @@ pub struct ScipStatus {
     pub activated: bool,
     pub activation_height: Option<u64>,
     pub consensus_version: Option<u32>,
+}
+
+/// Deterministic `sc_getEmissionInfo` snapshot (S5-core-P02 / ADR-0038).
+/// Every field is a pure function of height, supply and the SCIP registry;
+/// the reward uses the same pure core function as block validation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct EmissionInfo {
+    pub height: u64,
+    pub phase: &'static str,
+    pub activation_height: Option<u64>,
+    pub block_reward: u64,
+    pub tail_rate_num: u64,
+    pub tail_rate_den: u64,
+    pub total_supply: u64,
 }
 
 /// Data plane for the `eth_*`/`sc_*` JSON-RPC surface.
@@ -343,6 +360,12 @@ pub trait ChainBackend: Send + Sync {
     /// On-chain SCIP signaling status. Default = honest "not available"
     /// for backends that do not track governance (tests/mocks).
     fn scip_status(&self, _scip_id: u32) -> Option<ScipStatus> {
+        None
+    }
+
+    /// Tail-emission phase and deterministic reward forecast. Default =
+    /// honest "not available" for backends without chain state (mocks).
+    fn emission_info(&self, _height: u64) -> Option<EmissionInfo> {
         None
     }
 

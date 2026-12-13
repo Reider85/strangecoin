@@ -5,8 +5,13 @@
 //! shared read-only VM path and EventBus-derived subscription events. No
 //! consensus rule is touched here.
 
-use strangecoin_api::backend::{BackendError, ChainBackend, ChainEvent, ConfirmedTx, ScipStatus};
+use strangecoin_api::backend::{
+    BackendError, ChainBackend, ChainEvent, ConfirmedTx, EmissionInfo, ScipStatus,
+};
 use strangecoin_core::consensus::{u256_div, u256_from_u64, u256_mul_sat};
+use strangecoin_core::economics::emission::{
+    block_reward_at_height_with_gate, TAIL_RATE_DENOMINATOR, TAIL_RATE_NUMERATOR,
+};
 use strangecoin_core::governance::{
     evaluate_window, window_bounds, window_index_for, SCIP_MAX_ID, SCIP_SUPPORT_DEN,
     SCIP_SUPPORT_NUM, SCIP_WINDOW_BLOCKS,
@@ -167,6 +172,11 @@ impl ChainBackend for BlockchainFacade {
                     NodeEvent::TxAccepted { txid: id } => {
                         decode_txid(&id).map(|id| ChainEvent::PendingTransaction { txid: id })
                     }
+                    // S5-core-P02: the EventBus event is height-only; the
+                    // stream consumer dedups by activation height.
+                    NodeEvent::TailEmissionActivated { activation_height } => {
+                        Some(ChainEvent::TailEmissionActivated { activation_height })
+                    }
                     _ => None,
                 };
                 if let Some(event) = converted {
@@ -255,6 +265,32 @@ impl ChainBackend for BlockchainFacade {
             activated: record.is_some(),
             activation_height: record.map(|r| r.activation_height),
             consensus_version: record.map(|r| r.consensus_version),
+        })
+    }
+
+    fn emission_info(&self, height: u64) -> Option<EmissionInfo> {
+        // S5-core-P02 (ADR-0038): the registry is authoritative for the
+        // activation height; reward is the same pure function used by the
+        // validator, so the forecast cannot diverge from consensus.
+        let registry = self.scip_registry();
+        let activation_height = registry
+            .record_for(crate::governance::SCIP_TAIL_EMISSION)
+            .map(|record| record.activation_height);
+        let tail_active = activation_height.is_some_and(|at| height >= at);
+        let total_supply = BlockchainFacade::total_supply(self);
+        Some(EmissionInfo {
+            height,
+            phase: if tail_active { "tail" } else { "initial" },
+            activation_height,
+            block_reward: block_reward_at_height_with_gate(
+                height,
+                total_supply,
+                BlockchainFacade::chain_id(self),
+                tail_active,
+            ),
+            tail_rate_num: TAIL_RATE_NUMERATOR,
+            tail_rate_den: TAIL_RATE_DENOMINATOR,
+            total_supply,
         })
     }
 
