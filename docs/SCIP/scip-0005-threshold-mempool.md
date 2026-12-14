@@ -1,12 +1,13 @@
 ---
 scip: 5
 title: Threshold encryption mempool activation
-status: Draft
-consensus_version: TBD (allocated by SCIP activation registry)
-activation_height: TBD (signaled via S5-core-P01 mechanism)
+status: Draft — v1 semantics fixed by ADR-0040 (2026-12-14)
+consensus_version: 4 (STAGE5_SCIP_VERSIONS, ADR-0037 registry)
+activation_height: TBD (signaled via S5-core-P01; regtest override force_scip_activation(5, H))
 author: strangecoin team
 discussions: https://github.com/Reider85/strangecoin/issues
 created: 2026-12-13
+updated: 2026-12-14 (S5-core-P04 / ADR-0040 design decisions)
 ---
 
 # SCIP-0005: Threshold encryption mempool activation
@@ -27,22 +28,32 @@ semantics; implementation lands in `S5-core-P04`.
 
 ## Specification
 
-1. Envelope: open part `{fee bid, size, chain_id, nonce-commitment}`, sealed
-   payload encrypted with AEAD ChaCha20-Poly1305 (reuse the Stage 2 primitive,
-   no new crypto dependency); `txid = blake3(ciphertext || salt)` extends
-   invariant #12 to the sealed path.
-2. Validation before decryption (unchanged strictness): size caps, dedup /
-   replay by ciphertext-txid, fee floor from SCIP-0003. Signature, nonce and
-   balance are validated after decryption only.
-3. Decryption is height-based: included ciphertext is decrypted after N
-   confirmations; invalid decrypt produces a `SealedInvalid` receipt, never
-   a silent success, and the miner forfeits the bid fee (v1 has no slashing —
-   documented limitation).
-4. `MessageType::AcpRelay`-independent wire tag; separate rate-limit bucket
-   and peer penalty for malformed ciphertext.
+1. Envelope: canonical `format_version=1 | chain_id | max_fee_per_gas |
+   max_priority_fee_per_gas | sealed_len | nonce_commitment | salt |
+   ciphertext`; the open prefix is the AEAD associated data, ChaCha20-Poly1305
+   (`chacha20poly1305 =0.11.0`, reused from the snow dependency graph), nonce
+   = `blake3(salt)[0..12]` (pure, no RNG); `txid = blake3(ciphertext || salt)`
+   extends invariant #12 (candidate #36).
+2. Validation before decryption (unchanged strictness): envelope decode,
+   `MAX_TX_SIZE` cap, chain id, SCIP-0003 fee fields, salt uniqueness and
+   dedup/replay by ciphertext-txid. Signature, nonce and balance are validated
+   after decryption only.
+3. Inclusion adds `Transaction::Sealed` (`TX_TAG_SEALED = 3`,
+   `FORMAT_VERSION` 9 → 10); the payload is not decrypted at inclusion height.
+   Decryption is height-based: at `inclusion + N` confirmations (N from
+   `[mempool] confirmations`, default 8) the inner tx executes with a receipt
+   keyed by the sealed txid. Invalid decrypt → `TxStatus::SealedInvalid`
+   (canonical byte 4, never success), no state change, bid fee forfeited; v1
+   PoW has no slashing — documented limitation.
+4. Independent wire tag `MSG_SEALED_TX = 0x19`, capability `EncryptedMempool`
+   = `0x80`, `MessageType::SealedTx` dedicated rate bucket and peer penalty
+   for malformed ciphertext; no ACP wire/bucket reuse.
 5. `[mempool] encrypted_mode` is opt-in and default off; consensus activation
-   via the `S5-core-P01` registry at `activation_height`.
-6. DKG threshold keys are explicitly Stage 6+ residual.
+   requires `consensus_version >= 4` from the `S5-core-P01` registry
+   (SCIP-5), regtest/devnet-only override via `force_scip_activation(5, H)`.
+6. Trusted key holder v1 = HKDF-style node seed subkey
+   `blake3(node_seed || "encrypted_mempool_v1")` — compromise is V-61.
+   DKG threshold keys and slashing are explicitly Stage 6+ residuals.
 
 ## Rationale
 
