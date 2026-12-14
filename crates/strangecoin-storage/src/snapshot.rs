@@ -713,6 +713,7 @@ mod tests {
         for h in recent_from..=height {
             let mut blk = Block {
                 scip_signals: 0,
+                base_fee_per_gas: 0,
                 index: h,
                 timestamp: 1_700_000_000 + h,
                 transactions: vec![],

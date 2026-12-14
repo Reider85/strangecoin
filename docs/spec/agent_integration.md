@@ -346,13 +346,18 @@ plus AI-P09's `agent_acpSend` = 15 total, all sourced from injected data.
   "gas_units": 125000,
   "fee_sc": "0.00125",
   "acp_escrow_cost_sc": "0.00075",
-  "total_sc": "0.052"
+  "total_sc": "0.052",
+  "base_fee_per_gas": 448,
+  "suggested_tip_per_gas": 12,
+  "fee_market_active": true
 }
 ```
 
 - `gas_units` — estimated gas for the task's on-chain component (transfer
-  or batched call + EscrowVault deposit).
-- `fee_sc` — gas × fixed gas price (Stage 4; Stage 5 EIP-1559).
+  or batched call + EscrowVault deposit), from a discarded VM dry-run.
+- `fee_sc` — gas × real EIP-1559 unit price (`base_fee_per_gas` + median
+  `suggested_tip_per_gas` from the committed tip; S5-core-P03). `0` before
+  SCIP-3 activates; the fixed Stage 4 price constant is removed.
 - `acp_escrow_cost_sc` — gas for EscrowVault deposit + settle (2 txs).
 - `total_sc` — `amount` + `fee_sc` + `acp_escrow_cost_sc`.
 

@@ -427,6 +427,7 @@ mod tests {
                 } else {
                     0
                 },
+                base_fee_per_gas: 0,
             })
             .collect()
     }

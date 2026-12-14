@@ -87,6 +87,7 @@ fn module_wat(name: &str, params: &str, ptrs: &[i32; 4], data: &[u8]) -> String 
 fn block_header() -> BlockHeader {
     BlockHeader {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 1,
         timestamp: 1_700_000_000,
         previous_hash: "0".repeat(64),

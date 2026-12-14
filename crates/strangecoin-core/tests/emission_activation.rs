@@ -65,6 +65,7 @@ fn invariant_six_rejects_coinbase_above_the_gated_reward() {
 
     let block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: height,
         timestamp: height * 600,
         transactions: vec![Transaction::coinbase(

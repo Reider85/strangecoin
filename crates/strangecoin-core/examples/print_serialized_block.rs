@@ -17,7 +17,8 @@ fn tx1() -> Transaction {
         from: "sender1".to_string(),
         to: "receiver1".to_string(),
         amount: 100,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 1,
         chain_id: 1,
         signature: vec![
@@ -38,7 +39,8 @@ fn tx3() -> Transaction {
         from: "alice".to_string(),
         to: "bob".to_string(),
         amount: 999_999,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 42,
         chain_id: 3,
         signature: vec![0xaa; 65],
@@ -49,6 +51,7 @@ fn tx3() -> Transaction {
 fn block1() -> Block {
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![],
@@ -67,6 +70,7 @@ fn block1() -> Block {
 fn block2() -> Block {
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 1,
         timestamp: 1234567890,
         transactions: vec![tx1(), tx2()],
@@ -93,7 +97,8 @@ fn main() {
         data: vec![9],
         value: 7,
         gas_limit: 100_000,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 1,
         chain_id: 1,
         signature: Vec::new(),

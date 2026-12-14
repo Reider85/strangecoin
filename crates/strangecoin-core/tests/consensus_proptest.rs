@@ -63,7 +63,8 @@ fn arbitrary_transaction() -> impl Strategy<Value = Transaction> {
                     from: sender,
                     to: receiver,
                     amount,
-                    fee: 0,
+                    max_fee_per_gas: 0,
+                    max_priority_fee_per_gas: 0,
                     nonce,
                     chain_id,
                     signature: if is_coinbase { Vec::new() } else { sig },
@@ -180,6 +181,7 @@ proptest! {
         let chain: Vec<Block> = (0..RETARGET_INTERVAL as usize)
             .map(|i| Block {
                 scip_signals: 0,
+                base_fee_per_gas: 0,
                 index: i as u64,
                 timestamp: if i == last_index { timespan } else { 0 },
                 transactions: Vec::new(),
@@ -218,6 +220,7 @@ proptest! {
         let coinbase = Transaction::coinbase("coinbase", "miner", 0, chain_id);
         let block = Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 1,
             timestamp: 1600,
             transactions: vec![coinbase, transfer.clone()],

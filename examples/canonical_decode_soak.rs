@@ -33,6 +33,7 @@ fn seed_block() -> Block {
     let tx = Transaction::coinbase("coinbase", "miner", 0, 1);
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 1,
         timestamp: 1_700_000_000,
         transactions: vec![tx],

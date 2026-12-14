@@ -1,4 +1,4 @@
-//! Golden vectors for canonical serialization (FORMAT_VERSION = 8).
+//! Golden vectors for canonical serialization (FORMAT_VERSION = 9).
 //!
 //! BUG-S1-007: any change to `serialize_block`, `serialize_block_header`, or
 //! `block_hash` must fail these tests. To land such a change: bump
@@ -26,8 +26,11 @@
 //! the `scip_signals` bitmask (8 BE bytes after `receipts_root`; ADR-0037,
 //! `HEADER_WIRE_LEN` 221 -> 229). Genesis hashes regenerated in the same
 //! commit.
-//! FBP: transaction bytes change only in the shared version byte; the new
-//! field lives in the header domain exclusively.
+//! S5-core-P03: FORMAT_VERSION 8 -> 9 — the header gains `base_fee_per_gas`
+//! (8 BE bytes after `scip_signals`; ADR-0039 / SCIP-0003,
+//! `HEADER_WIRE_LEN` 229 -> 237) and every transaction replaces `fee` with
+//! `max_fee_per_gas` + `max_priority_fee_per_gas` (both BE u64). Genesis
+//! hashes regenerated in the same commit.
 
 use strangecoin_core::abi::{AbiParam, AbiType};
 use strangecoin_core::serialize::*;
@@ -38,7 +41,8 @@ fn tx1() -> Transaction {
         from: "sender1".to_string(),
         to: "receiver1".to_string(),
         amount: 100,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 1,
         chain_id: 1,
         signature: vec![
@@ -59,7 +63,8 @@ fn tx3() -> Transaction {
         from: "alice".to_string(),
         to: "bob".to_string(),
         amount: 999_999,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 42,
         chain_id: 3,
         signature: vec![0xaa; 65],
@@ -69,13 +74,13 @@ fn tx3() -> Transaction {
 
 #[test]
 fn test_golden_tx1_unsigned() {
-    let expected = hex::decode("08000000000773656e64657231000000097265636569766572310000000000000064000000000000000000000000000000010000000100").unwrap();
+    let expected = hex::decode("09000000000773656e646572310000000972656365697665723100000000000000640000000000000000000000000000000000000000000000010000000100").unwrap();
     assert_eq!(serialize_transaction(&tx1()), expected);
 }
 
 #[test]
 fn test_golden_tx1_signed() {
-    let expected = hex::decode("08000000000773656e64657231000000097265636569766572310000000000000064000000000000000000000000000000010000000100000000410102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041").unwrap();
+    let expected = hex::decode("09000000000773656e646572310000000972656365697665723100000000000000640000000000000000000000000000000000000000000000010000000100000000410102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041").unwrap();
     assert_eq!(serialize_transaction_signed(&tx1()), expected);
 }
 
@@ -90,7 +95,7 @@ fn test_golden_tx1_txid() {
 #[test]
 fn test_golden_tx2_unsigned() {
     let expected =
-        hex::decode("080000000000000000066d696e657231000000012a05f200000000000000000000000000000000000000000101")
+        hex::decode("090000000000000000066d696e657231000000012a05f2000000000000000000000000000000000000000000000000000000000101")
             .unwrap();
     assert_eq!(serialize_transaction(&tx2()), expected);
 }
@@ -98,7 +103,7 @@ fn test_golden_tx2_unsigned() {
 #[test]
 fn test_golden_tx2_signed() {
     let expected = hex::decode(
-        "080000000000000000066d696e657231000000012a05f20000000000000000000000000000000000000000010100000000",
+        "090000000000000000066d696e657231000000012a05f200000000000000000000000000000000000000000000000000000000010100000000",
     )
     .unwrap();
     assert_eq!(serialize_transaction_signed(&tx2()), expected);
@@ -115,14 +120,14 @@ fn test_golden_tx2_txid() {
 #[test]
 fn test_golden_tx3_unsigned() {
     let expected =
-        hex::decode("080000000005616c69636500000003626f6200000000000f423f0000000000000000000000000000002a0000000300")
+        hex::decode("090000000005616c69636500000003626f6200000000000f423f00000000000000000000000000000000000000000000002a0000000300")
             .unwrap();
     assert_eq!(serialize_transaction(&tx3()), expected);
 }
 
 #[test]
 fn test_golden_tx3_signed() {
-    let expected = hex::decode("080000000005616c69636500000003626f6200000000000f423f0000000000000000000000000000002a000000030000000041aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+    let expected = hex::decode("090000000005616c69636500000003626f6200000000000f423f00000000000000000000000000000000000000000000002a000000030000000041aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
     assert_eq!(serialize_transaction_signed(&tx3()), expected);
 }
 
@@ -143,13 +148,14 @@ fn test_golden_create_unsigned() {
         constructor_params: Vec::new(),
         endowment: 50,
         gas_limit: 0,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 1,
         chain_id: 1,
         signature: Vec::new(),
     });
     let expected =
-        hex::decode("08010000000773656e646572310000000301020300000002040500000000000000000000003200000000000000000000000000000000000000000000000100000001")
+        hex::decode("09010000000773656e6465723100000003010203000000020405000000000000000000000032000000000000000000000000000000000000000000000000000000000000000100000001")
             .unwrap();
     assert_eq!(serialize_transaction(&tx), expected);
 }
@@ -163,13 +169,14 @@ fn test_golden_create_signed() {
         constructor_params: Vec::new(),
         endowment: 50,
         gas_limit: 0,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 1,
         chain_id: 1,
         signature: Vec::new(),
     });
     let expected =
-        hex::decode("08010000000773656e64657231000000030102030000000204050000000000000000000000320000000000000000000000000000000000000000000000010000000100000000")
+        hex::decode("09010000000773656e646572310000000301020300000002040500000000000000000000003200000000000000000000000000000000000000000000000000000000000000010000000100000000")
             .unwrap();
     assert_eq!(serialize_transaction_signed(&tx), expected);
 }
@@ -193,7 +200,7 @@ fn test_golden_create_with_params_unsigned() {
         1,
     );
     let expected =
-        hex::decode("08010000000773656e64657231000000030102030000000204050000000f75696e743235362c61646472657373000000000000003200000000000186a00000000000000000000000000000000100000001")
+        hex::decode("09010000000773656e64657231000000030102030000000204050000000f75696e743235362c61646472657373000000000000003200000000000186a000000000000000000000000000000000000000000000000100000001")
             .unwrap();
     assert_eq!(serialize_transaction(&tx), expected);
 
@@ -222,13 +229,14 @@ fn test_golden_call_unsigned() {
         data: vec![9],
         value: 7,
         gas_limit: 100_000,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 1,
         chain_id: 1,
         signature: Vec::new(),
     });
     let expected =
-        hex::decode("08020000000773656e64657231000000097265636569766572310000000109000000000000000700000000000186a00000000000000000000000000000000100000001")
+        hex::decode("09020000000773656e64657231000000097265636569766572310000000109000000000000000700000000000186a000000000000000000000000000000000000000000000000100000001")
             .unwrap();
     assert_eq!(serialize_transaction(&tx), expected);
 }
@@ -241,13 +249,14 @@ fn test_golden_call_signed() {
         data: vec![9],
         value: 7,
         gas_limit: 100_000,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 1,
         chain_id: 1,
         signature: Vec::new(),
     });
     let expected =
-        hex::decode("08020000000773656e64657231000000097265636569766572310000000109000000000000000700000000000186a0000000000000000000000000000000010000000100000000")
+        hex::decode("09020000000773656e64657231000000097265636569766572310000000109000000000000000700000000000186a00000000000000000000000000000000000000000000000010000000100000000")
             .unwrap();
     assert_eq!(serialize_transaction_signed(&tx), expected);
 }
@@ -256,6 +265,7 @@ fn test_golden_call_signed() {
 fn test_golden_block1_hash() {
     let block1 = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![],
@@ -275,7 +285,7 @@ fn test_golden_block1_hash() {
     assert_ne!(h1, [0u8; 32], "genesis block hash must not be zero");
     assert_eq!(
         hex::encode(h1),
-        "feebbc2c996d0d186f19ef5209d0239c7fdfd3978b7e8e7b5ddc26283b66d327",
+        "a52156dbce55936587dc51ca582970c891583efcee0726e03e52d13727e2c170",
         "golden block_hash(block1) changed"
     );
 }
@@ -284,6 +294,7 @@ fn test_golden_block1_hash() {
 fn test_golden_block1() {
     let block1 = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![],
@@ -299,7 +310,7 @@ fn test_golden_block1() {
     };
     let serialized = serialize_block(&block1);
     let actual_hex = hex::encode(&serialized);
-    let expected_hex = "080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff00000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    let expected_hex = "090000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
     assert_eq!(actual_hex, expected_hex);
 }
 
@@ -307,6 +318,7 @@ fn test_golden_block1() {
 fn test_golden_block2_header() {
     let block2 = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 1,
         timestamp: 1234567890,
         transactions: vec![tx1(), tx2()],
@@ -322,7 +334,7 @@ fn test_golden_block2_header() {
     };
     let serialized = serialize_block_header(&block2);
     let actual_hex = hex::encode(&serialized);
-    let expected_hex = "08000000000000000100000000499602d211111111111111111111111111111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff000000000000002a00000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    let expected_hex = "09000000000000000100000000499602d211111111111111111111111111111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff000000000000002a000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
     assert_eq!(actual_hex, expected_hex);
 }
 
@@ -330,6 +342,7 @@ fn test_golden_block2_header() {
 fn test_golden_block2_hash() {
     let block2 = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 1,
         timestamp: 1234567890,
         transactions: vec![tx1(), tx2()],
@@ -349,7 +362,7 @@ fn test_golden_block2_hash() {
     assert_ne!(h1, [0u8; 32], "block hash must not be zero");
     assert_eq!(
         hex::encode(h1),
-        "0262aa89cd04b91fea5c0cf11ac02323ea0e174cf1c0f09c5d80be7eda6d529d",
+        "8551ba574ca3fe23229c80c90482946f9e750bbcba8548ec6405554240165845",
         "golden block_hash(block2) changed"
     );
 }
@@ -358,6 +371,7 @@ fn test_golden_block2_hash() {
 fn test_golden_block2() {
     let block2 = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 1,
         timestamp: 1234567890,
         transactions: vec![tx1(), tx2()],
@@ -373,6 +387,6 @@ fn test_golden_block2() {
     };
     let serialized = serialize_block(&block2);
     let actual_hex = hex::encode(&serialized);
-    let expected_hex = "08000000000000000100000000499602d211111111111111111111111111111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff000000000000002a00000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000007c08000000000773656e64657231000000097265636569766572310000000000000064000000000000000000000000000000010000000100000000410102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404100000031080000000000000000066d696e657231000000012a05f20000000000000000000000000000000000000000010100000000";
+    let expected_hex = "09000000000000000100000000499602d211111111111111111111111111111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff000000000000002a000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000008409000000000773656e646572310000000972656365697665723100000000000000640000000000000000000000000000000000000000000000010000000100000000410102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404100000039090000000000000000066d696e657231000000012a05f200000000000000000000000000000000000000000000000000000000010100000000";
     assert_eq!(actual_hex, expected_hex);
 }

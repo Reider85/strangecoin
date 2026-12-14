@@ -65,6 +65,7 @@ pub fn craft_child(
     let height = parent.index + 1;
     let mut block = strangecoin::Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: height,
         timestamp: std::cmp::max(
             strangecoin::blockchain::block_executor::now_secs(),

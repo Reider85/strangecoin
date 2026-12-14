@@ -41,7 +41,8 @@ fn coinbase_tx() -> Transaction {
         from: "rsc1miner".into(),
         to: "rsc1miner".into(),
         amount: 50,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 0,
         chain_id: 3,
         signature: vec![2u8; 65],
@@ -54,7 +55,8 @@ fn transfer_tx(nonce: u64) -> Transaction {
         from: "rsc1sender".into(),
         to: "rsc1receiver".into(),
         amount: 10,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce,
         chain_id: 3,
         signature: vec![1u8; 65],
@@ -65,6 +67,7 @@ fn transfer_tx(nonce: u64) -> Transaction {
 fn make_block(txs: Vec<Transaction>) -> Block {
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 9,
         timestamp: 1_700_000_009,
         transactions: txs,

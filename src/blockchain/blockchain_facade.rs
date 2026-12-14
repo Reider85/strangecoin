@@ -1,19 +1,19 @@
-//! # Blockchain facade (ARCHITECT3 §3.4, component 4+1)
+//! # Blockchain facade (ARCHITECT3 В§3.4, component 4+1)
 //!
 //! Two layers:
 //!
-//! * [`Blockchain`] — chain data (blocks, state cache, mempool, storage,
+//! * [`Blockchain`] вЂ” chain data (blocks, state cache, mempool, storage,
 //!   consensus rules). Fields are `pub(crate)`: outside this module reach
 //!   state only through [`BlockchainFacade`]. Heavy logic lives in sibling
 //!   components (S1.5-P04): mining/genesis/grant in `block_executor`,
 //!   migrations/storage in `state_cache`, fork-choice adoption in
 //!   `chain_selector`, wire snapshot + serde in `chain_selector`
 //!   ([`BlockchainDeserialize`]).
-//! * [`BlockchainFacade`] — sole public entry point. Wraps
+//! * [`BlockchainFacade`] вЂ” sole public entry point. Wraps
 //!   `Arc<RwLock<Blockchain>>`, takes the lock per call.
 //!
-//! Fork choice: [`BlockchainFacade::adopt_candidate`] →
-//! `chain_selector::try_adopt_candidate` (work → timestamp → hash).
+//! Fork choice: [`BlockchainFacade::adopt_candidate`] в†’
+//! `chain_selector::try_adopt_candidate` (work в†’ timestamp в†’ hash).
 //! Consensus rules: never resolved here; executor gets them via `BlockView`
 //! from [`ConsensusManager`](super::consensus_manager::ConsensusManager).
 
@@ -33,7 +33,7 @@ use crate::AccountState;
 use strangecoin_core::state::compute_state_root;
 use strangecoin_core::types::{Block, BlockHeader, ChainSnapshot, Transaction};
 
-/// Chain data. Not part of the public API — use [`BlockchainFacade`].
+/// Chain data. Not part of the public API вЂ” use [`BlockchainFacade`].
 #[derive(Clone)]
 pub struct Blockchain {
     pub(crate) chain: Vec<Block>,
@@ -44,7 +44,7 @@ pub struct Blockchain {
     pub(crate) allow_grant_blocks: bool,
     pub(crate) allow_zero_state_root: bool,
     /// S4-core-P04 (devnet): enables the regtest-only instant-mining RPC seam.
-    /// Never set by config or by the normal node path — only the devnet CLI
+    /// Never set by config or by the normal node path вЂ” only the devnet CLI
     /// opts in, and it is checked again at every use site.
     pub(crate) devnet_enabled: bool,
     pub(crate) total_work: strangecoin_core::consensus::U256,
@@ -52,22 +52,22 @@ pub struct Blockchain {
     /// Network this node validates (BUG-S1-004): propagated from
     /// `Config.network_id`; drives genesis, rewards and tx chain_id checks.
     pub(crate) chain_id: u32,
-    /// Contract code registry (S1.5-P14): bech32 address → WASM bytecode,
+    /// Contract code registry (S1.5-P14): bech32 address в†’ WASM bytecode,
     /// reconstructed from the chain's `Create` transactions (invariant #1
-    /// style) — never trusted from the wire.
+    /// style) вЂ” never trusted from the wire.
     pub(crate) codes: HashMap<String, Vec<u8>>,
     /// Receipts of the most recently committed block (S1.5-P14, invariant
     /// #18): replaced wholesale on commit/adopt, never mutated in place.
     pub(crate) receipts: Vec<strangecoin_core::vm::Receipt>,
     /// Accounts as they exist in the `state` CF right now (S3-P07): the
-    /// diff base for incremental saves — `save_state` writes only what
+    /// diff base for incremental saves вЂ” `save_state` writes only what
     /// differs from this snapshot and then refreshes it. Initialized from
     /// the loaded state at open, so restarts rewrite nothing.
     pub(crate) persisted_accounts: HashMap<String, AccountState>,
     /// Contract slots as they exist in the `contract_storage` CF (S3-P07
     /// diff base, same contract as [`Self::persisted_accounts`]).
     pub(crate) persisted_contract_storage: strangecoin_core::state::ContractStorageMap,
-    /// `(sender, nonce) → txid` of the mempool entries in the `mempool`
+    /// `(sender, nonce) в†’ txid` of the mempool entries in the `mempool`
     /// CF (S3-P07 diff base): drives put-new / delete-mined deltas.
     pub(crate) persisted_mempool: HashMap<(String, u64), [u8; 32]>,
     /// Pre-apply account snapshots captured at commit/adoption, waiting
@@ -77,7 +77,7 @@ pub struct Blockchain {
     /// Defaults to [`crate::storage::PruningConfig::default`]` at every
     /// construction site; production applies `Config::pruning_config()`
     /// through [`BlockchainFacade::set_pruning`] after open (the
-    /// `set_allow_grant_blocks` precedent — the open-path save may sweep
+    /// `set_allow_grant_blocks` precedent вЂ” the open-path save may sweep
     /// under the default window first, which is harmless: the trigger is
     /// idempotent and re-fires on the next boundary).
     pub(crate) pruning: crate::storage::PruningConfig,
@@ -123,7 +123,7 @@ pub enum WitnessBuildMode {
 }
 
 /// Deterministic counters of the reconstruction work behind one witness
-/// build (BF-S3-P04). Pure diagnostics — no timing, no wall clock.
+/// build (BF-S3-P04). Pure diagnostics вЂ” no timing, no wall clock.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WitnessBuildStats {
@@ -148,7 +148,7 @@ pub struct BlockchainFacade {
 impl BlockchainFacade {
     /// Open the port-based node database per `storage` (S3-P07: the
     /// config-driven `storage.path`; S4-res-P04: a leftover historical
-    /// `<exe_dir>/blockchain_db_{port}` LevelDB directory is refused —
+    /// `<exe_dir>/blockchain_db_{port}` LevelDB directory is refused вЂ”
     /// convert it with v3.0.x tooling before upgrading).
     pub fn new(port: u16, chain_id: u32, storage: crate::config::StorageConfig) -> Self {
         Self {
@@ -179,9 +179,9 @@ impl BlockchainFacade {
     /// Open a standalone chain at `db_path` for `chain_id` (S2-P20
     /// shadow/staging replay, and the test-support constructor). Creates
     /// the directory, opens the RocksDB backend, loads whatever the
-    /// directory already holds (genesis only on an empty database —
+    /// directory already holds (genesis only on an empty database вЂ”
     /// S3-P07: a reused directory resumes instead of silently wiping),
-    /// and wraps the chain — no port-based DB path, no event bus wiring.
+    /// and wraps the chain вЂ” no port-based DB path, no event bus wiring.
     /// Validation is regtest-permissive (`allow_grant_blocks`/
     /// `allow_zero_state_root`) so replay tooling can exercise genesis
     /// and historical blocks; strict mainnet-rule staging configs are a
@@ -193,7 +193,7 @@ impl BlockchainFacade {
     }
 
     /// [`Self::open_local`] over a caller-supplied [`Storage`] (test
-    /// engines — counting mocks inject an in-memory backend, `db_path`
+    /// engines вЂ” counting mocks inject an in-memory backend, `db_path`
     /// is unused there). Shared by `test_support`.
     pub(crate) fn open_local_with(
         db_path: &std::path::Path,
@@ -224,7 +224,7 @@ impl BlockchainFacade {
 
         // Load-if-present (S3-P07): fresh databases take the historical
         // `create_genesis_block` path unchanged; a directory with data
-        // resumes it (no save at open — first mutation persists).
+        // resumes it (no save at open вЂ” first mutation persists).
         let loaded = super::state_cache::load_persisted_state(&bc.storage)
             .expect("Failed to load local DB state");
         bc.persisted_accounts = loaded.balances.clone().unwrap_or_default();
@@ -240,12 +240,12 @@ impl BlockchainFacade {
             })
             .collect();
         // Whole-field `balances` replacement lives in state_cache (balances
-        // gate, BUG-S0-022) — both open paths funnel through the helper.
+        // gate, BUG-S0-022) вЂ” both open paths funnel through the helper.
         super::state_cache::apply_loaded_accounts(&mut bc, &loaded);
         if let Some(chain) = loaded.chain {
             if !chain.is_empty() {
                 // S3-P13: a snapshot-bootstrapped chain starts at height H > 0
-                // — `chain[0]` is the imported tip block, not the network
+                // вЂ” `chain[0]` is the imported tip block, not the network
                 // genesis, so the genesis-hash check applies only to chains
                 // that actually start at 0.
                 if chain[0].index == 0 {
@@ -259,7 +259,7 @@ impl BlockchainFacade {
             bc.create_genesis_block();
         }
         // S5-core-P01 (ADR-0037): same registry restore as the production
-        // open path — persisted frozen windows stay authoritative, newer
+        // open path вЂ” persisted frozen windows stay authoritative, newer
         // complete windows are re-derived from this chain.
         let persisted = crate::storage::scip_registry::load(bc.storage.engine().as_ref())
             .expect("SCIP registry must load");
@@ -338,7 +338,7 @@ impl BlockchainFacade {
     }
 
     /// Receipts of the most recently committed block (S1.5-P14, invariant
-    /// #18). Empty right after a restart until the next commit/adopt —
+    /// #18). Empty right after a restart until the next commit/adopt вЂ”
     /// receipts are derived data, recomputed from the chain.
     pub fn tip_receipts(&self) -> Vec<strangecoin_core::vm::Receipt> {
         self.inner.read().expect(BLOCKCHAIN_LOCK).receipts.clone()
@@ -373,16 +373,16 @@ impl BlockchainFacade {
         Ok(())
     }
 
-    /// Подтверждён ли `tx` в канонической цепочке. S3-P09: O(1) через
-    /// `txid → (height, tx_index)` индекс — прежний linear scan по
-    /// `chain` удалён.
+    /// РџРѕРґС‚РІРµСЂР¶РґС‘РЅ Р»Рё `tx` РІ РєР°РЅРѕРЅРёС‡РµСЃРєРѕР№ С†РµРїРѕС‡РєРµ. S3-P09: O(1) С‡РµСЂРµР·
+    /// `txid в†’ (height, tx_index)` РёРЅРґРµРєСЃ вЂ” РїСЂРµР¶РЅРёР№ linear scan РїРѕ
+    /// `chain` СѓРґР°Р»С‘РЅ.
     pub fn chain_contains_tx(&self, tx: &Transaction) -> bool {
         self.tx_location(&strangecoin_core::serialize::txid(tx))
             .is_some()
     }
 
-    /// S3-P09: O(1) `txid → (height, tx_index)` (point-get в `transactions`
-    /// CF). `None` = tx не подтверждён / не проиндексирован.
+    /// S3-P09: O(1) `txid в†’ (height, tx_index)` (point-get РІ `transactions`
+    /// CF). `None` = tx РЅРµ РїРѕРґС‚РІРµСЂР¶РґС‘РЅ / РЅРµ РїСЂРѕРёРЅРґРµРєСЃРёСЂРѕРІР°РЅ.
     pub fn tx_location(&self, txid: &[u8; 32]) -> Option<(u64, u32)> {
         let guard = self.inner.read().expect(BLOCKCHAIN_LOCK);
         let raw = guard
@@ -394,9 +394,9 @@ impl BlockchainFacade {
         decode_tx_index_value(&raw)
     }
 
-    /// Подтверждённая tx по txid: S3-P09 raw-запись в `transactions` CF
-    /// (Stage 4 ADR-0030 escrow-валидация читает отсюда). Для tx из
-    /// mempool — [`Self::mempool_tx`].
+    /// РџРѕРґС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ tx РїРѕ txid: S3-P09 raw-Р·Р°РїРёСЃСЊ РІ `transactions` CF
+    /// (Stage 4 ADR-0030 escrow-РІР°Р»РёРґР°С†РёСЏ С‡РёС‚Р°РµС‚ РѕС‚СЃСЋРґР°). Р”Р»СЏ tx РёР·
+    /// mempool вЂ” [`Self::mempool_tx`].
     pub fn get_tx(&self, txid: &[u8; 32]) -> Option<Transaction> {
         let guard = self.inner.read().expect(BLOCKCHAIN_LOCK);
         let raw = guard
@@ -408,11 +408,11 @@ impl BlockchainFacade {
         codec::decode_tx(&raw).ok()
     }
 
-    /// S3-P09: O(1) кэш `contract_address → storage_root` (point-get в
-    /// `contract_storage` CF, tagged sub-space). `None` = нет записи
-    /// (не-контракт или контракт без storage-записей). Авторитетный
-    /// источник — `AccountState.storage_root`; кэш инвалидируется при
-    /// каждой записи слотов (см. `save_state_engine`).
+    /// S3-P09: O(1) РєСЌС€ `contract_address в†’ storage_root` (point-get РІ
+    /// `contract_storage` CF, tagged sub-space). `None` = РЅРµС‚ Р·Р°РїРёСЃРё
+    /// (РЅРµ-РєРѕРЅС‚СЂР°РєС‚ РёР»Рё РєРѕРЅС‚СЂР°РєС‚ Р±РµР· storage-Р·Р°РїРёСЃРµР№). РђРІС‚РѕСЂРёС‚РµС‚РЅС‹Р№
+    /// РёСЃС‚РѕС‡РЅРёРє вЂ” `AccountState.storage_root`; РєСЌС€ РёРЅРІР°Р»РёРґРёСЂСѓРµС‚СЃСЏ РїСЂРё
+    /// РєР°Р¶РґРѕР№ Р·Р°РїРёСЃРё СЃР»РѕС‚РѕРІ (СЃРј. `save_state_engine`).
     pub fn contract_storage_root(&self, address: &str) -> Option<[u8; 32]> {
         let guard = self.inner.read().expect(BLOCKCHAIN_LOCK);
         let raw = guard
@@ -441,7 +441,12 @@ impl BlockchainFacade {
         let mut delta = i128::from(self.get_balance(address));
         for tx in self.mempool_transactions() {
             if !tx.is_coinbase() && tx.sender() == address {
-                delta -= i128::from(tx.value().saturating_add(tx.fee()));
+                let reserved = tx
+                    .value()
+                    .saturating_add(tx.max_fee_per_gas().saturating_mul(
+                        strangecoin_core::economics::fee_market::tx_gas_limit(&tx),
+                    ));
+                delta -= i128::from(reserved);
             }
             if tx.receiver() == Some(address) {
                 delta += i128::from(tx.value());
@@ -551,7 +556,7 @@ impl BlockchainFacade {
             .contains(txid)
     }
 
-    /// Тx по txid из mempool (S2-P13 gossip GET_DATA → TX).
+    /// Рўx РїРѕ txid РёР· mempool (S2-P13 gossip GET_DATA в†’ TX).
     pub fn mempool_tx(&self, txid: &[u8; 32]) -> Option<Transaction> {
         self.inner
             .read()
@@ -561,11 +566,11 @@ impl BlockchainFacade {
             .cloned()
     }
 
-    /// Канонический блок по hex-хешу (S2-P13 gossip GET_DATA → BLOCK).
+    /// РљР°РЅРѕРЅРёС‡РµСЃРєРёР№ Р±Р»РѕРє РїРѕ hex-С…РµС€Сѓ (S2-P13 gossip GET_DATA в†’ BLOCK).
     ///
-    /// S3-P09: O(1) — `hash → height` индекс, затем point-get блока;
-    /// прежний scan по `chain` удалён. Stale/битый индекс (прочитанный
-    /// блок не совпадает хешем) → `None`, как и невалидный hex.
+    /// S3-P09: O(1) вЂ” `hash в†’ height` РёРЅРґРµРєСЃ, Р·Р°С‚РµРј point-get Р±Р»РѕРєР°;
+    /// РїСЂРµР¶РЅРёР№ scan РїРѕ `chain` СѓРґР°Р»С‘РЅ. Stale/Р±РёС‚С‹Р№ РёРЅРґРµРєСЃ (РїСЂРѕС‡РёС‚Р°РЅРЅС‹Р№
+    /// Р±Р»РѕРє РЅРµ СЃРѕРІРїР°РґР°РµС‚ С…РµС€РµРј) в†’ `None`, РєР°Рє Рё РЅРµРІР°Р»РёРґРЅС‹Р№ hex.
     pub fn block_by_hash(&self, block_hash: &str) -> Option<Block> {
         let hash: [u8; 32] = hex::decode(block_hash).ok()?.try_into().ok()?;
         let guard = self.inner.read().expect(BLOCKCHAIN_LOCK);
@@ -583,8 +588,8 @@ impl BlockchainFacade {
         (block.hash == block_hash).then_some(block)
     }
 
-    /// S3-P09: O(1) присутствие блока в канонической цепочке — по
-    /// `hash → height` индексу (без чтения тела блока); scan удалён.
+    /// S3-P09: O(1) РїСЂРёСЃСѓС‚СЃС‚РІРёРµ Р±Р»РѕРєР° РІ РєР°РЅРѕРЅРёС‡РµСЃРєРѕР№ С†РµРїРѕС‡РєРµ вЂ” РїРѕ
+    /// `hash в†’ height` РёРЅРґРµРєСЃСѓ (Р±РµР· С‡С‚РµРЅРёСЏ С‚РµР»Р° Р±Р»РѕРєР°); scan СѓРґР°Р»С‘РЅ.
     pub fn chain_contains_block(&self, block_hash: &str) -> bool {
         let Some(hash): Option<[u8; 32]> = hex::decode(block_hash)
             .ok()
@@ -604,17 +609,17 @@ impl BlockchainFacade {
 
     // ------------------------------------------------------------- stateless
 
-    /// State witness для блока на `height` (S3-P11, BF-S3-P04).
+    /// State witness РґР»СЏ Р±Р»РѕРєР° РЅР° `height` (S3-P11, BF-S3-P04).
     ///
-    /// Pre-state реконструируется каскадом: `state_history`-откат для свежего
-    /// блока (один height) и для блока внутри retention-окна, полный replay
-    /// `chain[..height]` — fallback для глубокой истории и при расхождении
-    /// восстановленного root с root'ом родителя. Граница окна строгая:
-    /// `height > tip − retention_blocks` (строки на cutoff уже удалены
-    /// sweep'ом S3-P12); в archival-режиме окно неограничено `chain_base`.
+    /// Pre-state СЂРµРєРѕРЅСЃС‚СЂСѓРёСЂСѓРµС‚СЃСЏ РєР°СЃРєР°РґРѕРј: `state_history`-РѕС‚РєР°С‚ РґР»СЏ СЃРІРµР¶РµРіРѕ
+    /// Р±Р»РѕРєР° (РѕРґРёРЅ height) Рё РґР»СЏ Р±Р»РѕРєР° РІРЅСѓС‚СЂРё retention-РѕРєРЅР°, РїРѕР»РЅС‹Р№ replay
+    /// `chain[..height]` вЂ” fallback РґР»СЏ РіР»СѓР±РѕРєРѕР№ РёСЃС‚РѕСЂРёРё Рё РїСЂРё СЂР°СЃС…РѕР¶РґРµРЅРёРё
+    /// РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРЅРѕРіРѕ root СЃ root'РѕРј СЂРѕРґРёС‚РµР»СЏ. Р“СЂР°РЅРёС†Р° РѕРєРЅР° СЃС‚СЂРѕРіР°СЏ:
+    /// `height > tip в€’ retention_blocks` (СЃС‚СЂРѕРєРё РЅР° cutoff СѓР¶Рµ СѓРґР°Р»РµРЅС‹
+    /// sweep'РѕРј S3-P12); РІ archival-СЂРµР¶РёРјРµ РѕРєРЅРѕ РЅРµРѕРіСЂР°РЅРёС‡РµРЅРѕ `chain_base`.
     ///
-    /// Реконструкция и replay идут вне blockchain-лока (снимки клонируются
-    /// под read-lock), чтобы не блокировать writers.
+    /// Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ Рё replay РёРґСѓС‚ РІРЅРµ blockchain-Р»РѕРєР° (СЃРЅРёРјРєРё РєР»РѕРЅРёСЂСѓСЋС‚СЃСЏ
+    /// РїРѕРґ read-lock), С‡С‚РѕР±С‹ РЅРµ Р±Р»РѕРєРёСЂРѕРІР°С‚СЊ writers.
     pub fn build_witness_for_block(
         &self,
         height: u64,
@@ -658,7 +663,7 @@ impl BlockchainFacade {
             chain_id,
         ) = {
             let guard = self.inner.read().expect(BLOCKCHAIN_LOCK);
-            // S3-P13: map real height → vector position (snapshot chains
+            // S3-P13: map real height в†’ vector position (snapshot chains
             // start at `chain[0].index > 0`).
             let chain_base = guard.chain.first().map(|b| b.index).unwrap_or(0);
             let Some(idx) = height
@@ -768,21 +773,21 @@ impl BlockchainFacade {
         )?)
     }
 
-    /// Проверка входящего блока с stateless-свидетелем против parent'а
-    /// этой цепочки (S3-P11): parent ищется по `block.previous_hash`
-    /// (in-memory `chain`), его `state_root` — pre-state root для
+    /// РџСЂРѕРІРµСЂРєР° РІС…РѕРґСЏС‰РµРіРѕ Р±Р»РѕРєР° СЃ stateless-СЃРІРёРґРµС‚РµР»РµРј РїСЂРѕС‚РёРІ parent'Р°
+    /// СЌС‚РѕР№ С†РµРїРѕС‡РєРё (S3-P11): parent РёС‰РµС‚СЃСЏ РїРѕ `block.previous_hash`
+    /// (in-memory `chain`), РµРіРѕ `state_root` вЂ” pre-state root РґР»СЏ
     /// [`verify_block_stateless`](strangecoin_core::verify_block_stateless).
     ///
-    /// Назначение — будущие stateless relay-пути; **wire-интеграция
-    /// (strangecoin-net message enum) — Stage 4+ residual**, здесь только
-    /// API + тесты. Genesis (`index == 0`) не поддерживается: incoming
-    /// genesis не имеет parent'а в цепочке → `InvalidBlock`.
+    /// РќР°Р·РЅР°С‡РµРЅРёРµ вЂ” Р±СѓРґСѓС‰РёРµ stateless relay-РїСѓС‚Рё; **wire-РёРЅС‚РµРіСЂР°С†РёСЏ
+    /// (strangecoin-net message enum) вЂ” Stage 4+ residual**, Р·РґРµСЃСЊ С‚РѕР»СЊРєРѕ
+    /// API + С‚РµСЃС‚С‹. Genesis (`index == 0`) РЅРµ РїРѕРґРґРµСЂР¶РёРІР°РµС‚СЃСЏ: incoming
+    /// genesis РЅРµ РёРјРµРµС‚ parent'Р° РІ С†РµРїРѕС‡РєРµ в†’ `InvalidBlock`.
     ///
-    /// BF-S3-P03 (variant B, v1 only): блоки с Create/Call транзакциями
-    /// stateless не верифицируются — core возвращает типизированную ошибку
-    /// `CoreError::ContractBlockUnsupported` (маппится в `InvalidBlock` с
-    /// подсказкой «full-node replay»), ещё до проверки witness. Для v2
-    /// используйте [`Self::verify_incoming_block_with_witness_v2`].
+    /// BF-S3-P03 (variant B, v1 only): Р±Р»РѕРєРё СЃ Create/Call С‚СЂР°РЅР·Р°РєС†РёСЏРјРё
+    /// stateless РЅРµ РІРµСЂРёС„РёС†РёСЂСѓСЋС‚СЃСЏ вЂ” core РІРѕР·РІСЂР°С‰Р°РµС‚ С‚РёРїРёР·РёСЂРѕРІР°РЅРЅСѓСЋ РѕС€РёР±РєСѓ
+    /// `CoreError::ContractBlockUnsupported` (РјР°РїРїРёС‚СЃСЏ РІ `InvalidBlock` СЃ
+    /// РїРѕРґСЃРєР°Р·РєРѕР№ В«full-node replayВ»), РµС‰С‘ РґРѕ РїСЂРѕРІРµСЂРєРё witness. Р”Р»СЏ v2
+    /// РёСЃРїРѕР»СЊР·СѓР№С‚Рµ [`Self::verify_incoming_block_with_witness_v2`].
     pub fn verify_incoming_block_with_witness(
         &self,
         block: &Block,
@@ -814,7 +819,7 @@ impl BlockchainFacade {
     }
 
     /// S4-res-P03 variant A: stateless verification of contract blocks from a
-    /// v2 witness. The VM runtime is injected through the core trait — a
+    /// v2 witness. The VM runtime is injected through the core trait вЂ” a
     /// caller without a VM cannot silently accept a contract block.
     pub fn verify_incoming_block_with_witness_v2<V: strangecoin_core::VmExecutor>(
         &self,
@@ -881,7 +886,7 @@ impl BlockchainFacade {
             .allow_zero_state_root = allow;
     }
 
-    /// Effective pruning config (S3-P12, ADR-0025) — mostly for tests
+    /// Effective pruning config (S3-P12, ADR-0025) вЂ” mostly for tests
     /// and diagnostics; production writes it once via
     /// [`Self::set_pruning`].
     pub fn pruning(&self) -> crate::storage::PruningConfig {
@@ -904,7 +909,7 @@ impl BlockchainFacade {
 
     /// S4-core-P04: opt in to the devnet-only instant-mining seam. Refuses
     /// any chain other than regtest (the DEV mnemonic is isolated to
-    /// `chain_id == 3` by the S4-core-P04 KГ).
+    /// `chain_id == 3` by the S4-core-P04 KР“).
     pub fn set_devnet_enabled(&self, enabled: bool) -> Result<(), StrangecoinError> {
         let mut guard = self.inner.write().expect(BLOCKCHAIN_LOCK);
         if enabled && guard.chain_id != crate::consensus::CHAIN_ID_REGTEST {
@@ -954,7 +959,7 @@ impl BlockchainFacade {
 
     /// S4-core-P04: split the regtest genesis balance across the deterministic
     /// DEV accounts in one synthetic grant block (height 1) with an injected
-    /// timestamp. No wall clock, no signatures, no consensus rule change —
+    /// timestamp. No wall clock, no signatures, no consensus rule change вЂ”
     /// the existing `allow_grant_blocks` height-1 escape hatch is reused.
     pub fn devnet_prefund(
         &self,
@@ -991,7 +996,7 @@ impl BlockchainFacade {
 
     /// Devnet-only direct activation override (regtest gate enforced here,
     /// never delegated to config or RPC). Returns `false` on any non-regtest
-    /// chain — the caller reports a typed error, no record is written.
+    /// chain вЂ” the caller reports a typed error, no record is written.
     pub fn force_scip_activation(
         &self,
         scip_id: strangecoin_core::governance::ScipId,
@@ -1111,7 +1116,7 @@ const BLOCKCHAIN_LOCK: &str = "blockchain lock poisoned";
 
 // ------------------------------------------- network view (S2-P06)
 //
-// Cycle break (ARCHITECT3 §17): `strangecoin-net` must not depend on the
+// Cycle break (ARCHITECT3 В§17): `strangecoin-net` must not depend on the
 // monolith, so the SyncEngine talks to `strangecoin_net::BlockchainView`
 // instead of this concrete facade
 // (crates/strangecoin-net/src/blockchain_view.rs). Inherent methods win
@@ -1194,7 +1199,7 @@ impl strangecoin_net::BlockchainView for BlockchainFacade {
 
     /// AI-P03 / invariant #24: O(1) `transactions` CF point-get for ACP
     /// escrow verification (delegates to the S3-P09 inherent `get_tx`;
-    /// inherent resolution wins over the trait method — the pattern above).
+    /// inherent resolution wins over the trait method вЂ” the pattern above).
     fn get_tx(&self, txid: &[u8; 32]) -> Option<Transaction> {
         BlockchainFacade::get_tx(self, txid)
     }

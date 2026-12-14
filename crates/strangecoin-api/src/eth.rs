@@ -11,6 +11,10 @@ use serde_json::{json, Value};
 use crate::backend::{ChainBackend, ConfirmedTx};
 use crate::error::{RpcError, RpcResult};
 
+use strangecoin_core::economics::fee_market::{
+    effective_gas_price, nearest_rank_percentile, tx_gas_limit, FEE_HISTORY_BLOCKS,
+    FEE_MARKET_CONSENSUS_VERSION,
+};
 use strangecoin_core::serialize::{deserialize_transaction_signed, txid};
 use strangecoin_core::types::{Block, Transaction};
 use strangecoin_core::vm::{TxStatus, BLOCK_GAS_LIMIT};
@@ -76,6 +80,103 @@ fn resolve_height(tag: &str, backend: &dyn ChainBackend) -> RpcResult<Option<u64
         "earliest" => Ok(Some(0)),
         other => Ok(Some(decode_quantity("blockNumber", other)?)),
     }
+}
+
+/// Deterministic fee inputs from the committed tip block: base fee from the
+/// header, priority tips from that block's transactions. No clock, no RNG,
+/// no oracle. Before SCIP-3 activation the quote is honestly zero.
+fn fee_inputs(backend: &dyn ChainBackend) -> (u64, Vec<u64>, bool) {
+    let tip = match backend.tip_height() {
+        Some(height) => height,
+        None => return (0, Vec::new(), false),
+    };
+    let block = match backend.block_by_height(tip) {
+        Some(block) => block,
+        None => return (0, Vec::new(), false),
+    };
+    let active = block.consensus_version >= FEE_MARKET_CONSENSUS_VERSION;
+    let base_fee = block.base_fee_per_gas;
+    let tips: Vec<u64> = block
+        .transactions
+        .iter()
+        .filter(|tx| !tx.is_coinbase())
+        .map(|tx| effective_gas_price(tx, base_fee).saturating_sub(base_fee))
+        .collect();
+    (base_fee, tips, active)
+}
+
+/// `eth_gasPrice` / `eth_maxPriorityFeePerGas` input: median tip of the tip
+/// block (fixed nearest-rank percentile over a sorted integer sample).
+pub fn suggested_tip(backend: &dyn ChainBackend) -> u64 {
+    let (_base, mut tips, active) = fee_inputs(backend);
+    if !active {
+        return 0;
+    }
+    tips.sort_unstable();
+    nearest_rank_percentile(&tips, 50)
+}
+
+pub fn gas_price(backend: &dyn ChainBackend) -> u64 {
+    let (base, _, active) = fee_inputs(backend);
+    if active {
+        base.saturating_add(suggested_tip(backend))
+    } else {
+        0
+    }
+}
+
+/// `eth_feeHistory` over at most [`FEE_HISTORY_BLOCKS`] recent blocks.
+///
+/// FBP (ADR-0039): historical receipts are not persisted (ADR-0024 tip-only),
+/// so `gasUsedRatio` is derived from the deterministic per-transaction gas
+/// reservations in each block body. The base-fee adjustment itself still uses
+/// actual receipt gas during validation. All outputs are integer-derived and
+/// byte-identical across runs.
+pub fn fee_history(backend: &dyn ChainBackend, count: u64, percentiles: &[u64]) -> Value {
+    let newest = backend.tip_height().unwrap_or(0);
+    let span = count
+        .min(FEE_HISTORY_BLOCKS as u64)
+        .min(newest.saturating_add(1));
+    let first = newest.saturating_add(1).saturating_sub(span);
+    let mut base_fees = Vec::new();
+    let mut ratios = Vec::new();
+    let mut rewards: Vec<Vec<Value>> = Vec::new();
+    for height in first..=newest {
+        let block = match backend.block_by_height(height) {
+            Some(block) => block,
+            None => continue,
+        };
+        let base_fee = block.base_fee_per_gas;
+        base_fees.push(Value::String(quantity(base_fee)));
+        let gas: u64 = block
+            .transactions
+            .iter()
+            .filter(|tx| !tx.is_coinbase())
+            .map(tx_gas_limit)
+            .sum();
+        let bps = (gas.saturating_mul(10_000) / BLOCK_GAS_LIMIT.max(1)).min(10_000);
+        ratios.push(Value::String(format!("0.{bps:04}")));
+        let mut tips: Vec<u64> = block
+            .transactions
+            .iter()
+            .filter(|tx| !tx.is_coinbase())
+            .map(|tx| effective_gas_price(tx, base_fee).saturating_sub(base_fee))
+            .collect();
+        tips.sort_unstable();
+        rewards.push(
+            percentiles
+                .iter()
+                .map(|pct| Value::String(quantity(nearest_rank_percentile(&tips, *pct))))
+                .collect(),
+        );
+    }
+    let oldest = first.min(newest);
+    json!({
+        "oldestBlock": quantity(oldest),
+        "baseFeePerGas": base_fees,
+        "gasUsedRatio": ratios,
+        "reward": rewards,
+    })
 }
 
 fn status_hex(status: TxStatus) -> &'static str {
@@ -185,6 +286,7 @@ pub fn receipt_json(
     receipt: &strangecoin_core::vm::Receipt,
     block_hash: Option<&str>,
     cumulative_gas_before: u64,
+    effective_gas_price: u64,
 ) -> Value {
     let logs = receipt
         .logs
@@ -217,7 +319,7 @@ pub fn receipt_json(
         "logsBloom": null,
         "status": status_hex(receipt.status),
         "type": "0x0",
-        "effectiveGasPrice": "0x0",
+        "effectiveGasPrice": quantity(effective_gas_price),
     })
 }
 
@@ -236,7 +338,23 @@ pub fn dispatch(
                 .map(quantity)
                 .unwrap_or_else(|| "0x0".to_string()),
         )),
-        "eth_gasPrice" => Ok(Value::String(quantity(backend.gas_price()))),
+        "eth_gasPrice" => Ok(Value::String(quantity(gas_price(backend)))),
+        "eth_maxPriorityFeePerGas" => Ok(Value::String(quantity(suggested_tip(backend)))),
+        "eth_feeHistory" => {
+            let count = decode_quantity("blockCount", as_str(required(&args, 0, "blockCount")?, "blockCount")?)?;
+            let _newest = as_str(required(&args, 1, "newestBlock")?, "newestBlock")?;
+            let percentiles: Vec<u64> = required(&args, 2, "rewardPercentiles")?
+                .as_array()
+                .ok_or_else(|| RpcError::InvalidParams("rewardPercentiles must be an array".into()))?
+                .iter()
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .ok_or_else(|| RpcError::InvalidParams("percentile must be an integer".into()))
+                })
+                .collect::<RpcResult<_>>()?;
+            Ok(fee_history(backend, count, &percentiles))
+        }
         "eth_getBalance" => {
             let address = as_str(required(&args, 0, "address")?, "address")?;
             let tag = args
@@ -301,7 +419,7 @@ pub fn dispatch(
                 .take(receipt.tx_index as usize)
                 .map(|r| r.gas_used)
                 .sum();
-            Ok(receipt_json(&receipt, block_hash.as_deref(), before))
+            Ok(receipt_json(&receipt, block_hash.as_deref(), before, gas_price(backend)))
         }
         "eth_getLogs" => {
             let filter = required(&args, 0, "filter")?.clone();

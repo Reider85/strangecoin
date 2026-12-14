@@ -225,6 +225,23 @@ impl From<strangecoin_core::CoreError> for StrangecoinError {
             strangecoin_core::CoreError::VmExecution(err) => {
                 StrangecoinError::InvalidBlock(format!("vm execution failed: {}", err))
             }
+            strangecoin_core::CoreError::InvalidFeeFields { reason } => {
+                StrangecoinError::InvalidBlock(format!("invalid fee fields: {}", reason))
+            }
+            strangecoin_core::CoreError::BaseFeeMismatch { expected, got } => {
+                StrangecoinError::InvalidBlock(format!(
+                    "base fee mismatch: expected {}, got {}",
+                    expected, got
+                ))
+            }
+            strangecoin_core::CoreError::FeeInvariantViolation {
+                burned,
+                miner,
+                total,
+            } => StrangecoinError::InvalidBlock(format!(
+                "fee invariant #20 violated: {} + {} != {}",
+                burned, miner, total
+            )),
         }
     }
 }

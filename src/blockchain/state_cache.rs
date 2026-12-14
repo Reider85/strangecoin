@@ -1,10 +1,10 @@
-//! # State cache (ARCHITECT3 §3.4, component 3)
+//! # State cache (ARCHITECT3 В§3.4, component 3)
 //!
 //! The single place where account balances and nonces are read, plus the
 //! chain persistence helpers and DB-open migrations that moved out of the
 //! facade in S1.5-P04.
 //!
-//! Invariant #1 («вся валидность — из цепочки»): when the cached accounts and
+//! Invariant #1 (В«РІСЃСЏ РІР°Р»РёРґРЅРѕСЃС‚СЊ вЂ” РёР· С†РµРїРѕС‡РєРёВ»): when the cached accounts and
 //! a reconstruction from the chain disagree, the reconstruction wins.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -22,7 +22,7 @@ use crate::error::StrangecoinError;
 use crate::storage::{codec, schema::*};
 use crate::AccountState;
 
-/// `Block::hash` (hex blake3) → the 32-byte form the S3-P09 index keys
+/// `Block::hash` (hex blake3) в†’ the 32-byte form the S3-P09 index keys
 /// take. Fail-closed: a non-hex/non-32-byte hash is corruption, never a
 /// silently skipped index entry.
 fn hash_bytes(hash: &str) -> Result<[u8; 32], StrangecoinError> {
@@ -36,7 +36,7 @@ fn hash_bytes(hash: &str) -> Result<[u8; 32], StrangecoinError> {
 /// Balances/nonces cache plus per-contract storage (S1.5-P15).
 ///
 /// `receipts` and `State::storage_undo` are derived data of the tip block
-/// and are not retained here — reorg goes through
+/// and are not retained here вЂ” reorg goes through
 /// [`StateCache::rebuild_from_chain`], which replays the chain (and its
 /// contract storage) through the VM.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -60,7 +60,7 @@ impl StateCache {
     pub fn from_state(state: &State) -> Self {
         Self {
             accounts: state.balances.clone(),
-            // S1.5-FBP06: `State.contract_storage` is a shared handle —
+            // S1.5-FBP06: `State.contract_storage` is a shared handle вЂ”
             // snapshot the contents into the cache's own map (never share
             // the Arc with a live `State`).
             contract_storage: state
@@ -74,7 +74,7 @@ impl StateCache {
     pub fn to_state(&self) -> State {
         State {
             balances: self.accounts.clone(),
-            // S1.5-FBP06: fresh Arc over a deep copy — the cache's map
+            // S1.5-FBP06: fresh Arc over a deep copy вЂ” the cache's map
             // must not alias the returned `State` (a failed mid-block
             // apply would otherwise mutate the committed snapshot).
             contract_storage: std::sync::Arc::new(std::sync::RwLock::new(
@@ -164,7 +164,7 @@ impl StateCache {
 
     pub fn commit(&mut self, state: State) {
         self.accounts = state.balances;
-        // S1.5-FBP06: unwrap the shared handle — after `apply`/`unapply`
+        // S1.5-FBP06: unwrap the shared handle вЂ” after `apply`/`unapply`
         // returns, the `State` is the sole owner (typical path: O(1) move,
         // no copy). Fall back to a content clone if another handle is
         // still alive (defensive; should not happen in production paths).
@@ -258,7 +258,7 @@ impl StateCache {
         let mut codes: HashMap<String, Vec<u8>> = HashMap::new();
         let mut history: Vec<PendingHistory> = Vec::new();
         for (pos, block) in chain.iter().enumerate() {
-            // S3-P13: real height for rules/version/phase/history — a
+            // S3-P13: real height for rules/version/phase/history вЂ” a
             // snapshot-bootstrapped chain starts at `chain[0].index > 0`,
             // so the vector position is not the height. The parent prefix
             // passed to `validate_position` is still `chain[..pos]`.
@@ -306,7 +306,7 @@ impl StateCache {
     /// Every height in `positions` (descending) contributes the values its
     /// touched accounts had *before* the block. Accounts created at one of
     /// those heights have no snapshot there and are removed instead. The
-    /// caller validates the resulting root against the parent header — a
+    /// caller validates the resulting root against the parent header вЂ” a
     /// history gap (pruning/migration/unsaved blocks) therefore degrades to
     /// the replay fallback instead of producing a wrong witness.
     pub(crate) fn reconstruct_pre_state_via_history(
@@ -383,11 +383,11 @@ pub(crate) struct PersistedState {
 /// Pre-apply snapshot of the accounts one block touches (S3-P07,
 /// ADR-0024 `state_history` CF, ADR-0025 pruning substrate): the account
 /// values **before** the block was applied, keyed by the block's height
-/// once written (`height: u64 BE ‖ address`).
+/// once written (`height: u64 BE вЂ– address`).
 ///
 /// Captured at every apply site (`commit_block`, grant blocks, genesis)
 /// and at every adoption (per-height, from the recorded rebuild); only
-/// accounts that *exist* pre-apply are recorded — an absent account's
+/// accounts that *exist* pre-apply are recorded вЂ” an absent account's
 /// pre-state is the zero account, which a `state` lookup already yields.
 #[derive(Clone, Debug)]
 pub(crate) struct PendingHistory {
@@ -440,11 +440,12 @@ pub(crate) fn capture_pre_state(
 pub type ContractStorageJson = Vec<(String, Vec<(String, Vec<u8>)>)>;
 
 pub(crate) fn db_path_for_port(port: u16) -> PathBuf {
-    let exe_path =
-        std::env::current_exe().expect("Не удалось определить путь к исполняемому файлу");
+    let exe_path = std::env::current_exe().expect(
+        "РќРµ СѓРґР°Р»РѕСЃСЊ РѕРїСЂРµРґРµР»РёС‚СЊ РїСѓС‚СЊ Рє РёСЃРїРѕР»РЅСЏРµРјРѕРјСѓ С„Р°Р№Р»Сѓ",
+    );
     let exe_dir = exe_path
         .parent()
-        .expect("Не удалось получить директорию исполняемого файла");
+        .expect("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРёСЂРµРєС‚РѕСЂРёСЋ РёСЃРїРѕР»РЅСЏРµРјРѕРіРѕ С„Р°Р№Р»Р°");
     exe_dir.join(format!("blockchain_db_{}", port))
 }
 
@@ -462,7 +463,7 @@ pub(crate) fn db_path_for_port(port: u16) -> PathBuf {
 /// `.leveldb.bak` (ADR-0008 rollback capability).
 ///
 /// Fail-closed: a legacy directory present at open panics here, before
-/// the RocksDB open — the node never starts over unconverted data, and
+/// the RocksDB open вЂ” the node never starts over unconverted data, and
 /// the legacy directory is left untouched.
 pub(crate) fn open_blockchain(
     port: u16,
@@ -483,13 +484,13 @@ pub(crate) fn open_blockchain(
         );
     }
     if !storage_cfg.path.exists() {
-        info!("База данных не существует, создаётся новая");
+        info!("Р‘Р°Р·Р° РґР°РЅРЅС‹С… РЅРµ СЃСѓС‰РµСЃС‚РІСѓРµС‚, СЃРѕР·РґР°С‘С‚СЃСЏ РЅРѕРІР°СЏ");
     }
     let storage = crate::storage::Storage::open_rocks_with_cache(
         &storage_cfg.path,
         storage_cfg.block_cache_capacity,
     )
-    .expect("Не удалось открыть хранилище");
+    .expect("РќРµ СѓРґР°Р»РѕСЃСЊ РѕС‚РєСЂС‹С‚СЊ С…СЂР°РЅРёР»РёС‰Рµ");
 
     let mut blockchain = Blockchain {
         chain: vec![],
@@ -516,7 +517,7 @@ pub(crate) fn open_blockchain(
     let loaded = load_persisted_state(&blockchain.storage).expect("persisted state must load");
     // Persisted snapshots = what the DB actually holds. Set BEFORE the
     // open-path migrations so the final `save_state` diffs only what the
-    // migrations (or genesis install) changed — restarts rewrite nothing.
+    // migrations (or genesis install) changed вЂ” restarts rewrite nothing.
     blockchain.persisted_accounts = loaded.balances.clone().unwrap_or_default();
     blockchain.persisted_contract_storage = loaded.contract_storage.clone().unwrap_or_default();
     blockchain.persisted_mempool = loaded
@@ -532,13 +533,13 @@ pub(crate) fn open_blockchain(
     // Accounts before the chain branch: on a fresh DB `balances` is
     // `None` (helper no-ops, the genesis install below owns the initial
     // state); on a loaded DB genesis never installs. Whole-field
-    // replacement goes through this helper — the balances gate confines
+    // replacement goes through this helper вЂ” the balances gate confines
     // it to this file (BUG-S0-022).
     apply_loaded_accounts(&mut blockchain, &loaded);
 
     if let Some(chain) = loaded.chain {
         if !chain.is_empty() {
-            // S3-P13: snapshot-bootstrapped chains start at H > 0 — their
+            // S3-P13: snapshot-bootstrapped chains start at H > 0 вЂ” their
             // `chain[0]` is the imported tip, not the network genesis.
             if chain[0].index == 0 {
                 if let Err(e) = crate::consensus::validate_genesis(&chain[0], chain_id) {
@@ -565,11 +566,11 @@ pub(crate) fn open_blockchain(
     blockchain.total_work = strangecoin_core::consensus::cumulative_work(&blockchain.chain);
     // Restore the mempool against the *loaded* sender accounts (the old
     // `AccountState::default()` made `Mempool::insert` reject every funded
-    // tx on reload — nonce/balance validation needs the real account).
+    // tx on reload вЂ” nonce/balance validation needs the real account).
     for tx in loaded.mempool_txs {
         let account = blockchain.balances.get(tx.sender()).unwrap_or_default();
         if let Err(e) = blockchain.mempool.insert(tx, &account) {
-            debug!(error = %e, "Пропущена восстановленная mempool-транзакция");
+            debug!(error = %e, "РџСЂРѕРїСѓС‰РµРЅР° РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРЅР°СЏ mempool-С‚СЂР°РЅР·Р°РєС†РёСЏ");
         }
     }
     blockchain.migrate_initial_wallet_balance();
@@ -578,18 +579,21 @@ pub(crate) fn open_blockchain(
     blockchain.save_state();
     blockchain.storage_health_check();
     let duration = start_time.elapsed().map(|d| d.as_secs_f64()).unwrap_or(0.0);
-    info!(duration_secs = duration, "Создание блокчейна завершено");
+    info!(
+        duration_secs = duration,
+        "РЎРѕР·РґР°РЅРёРµ Р±Р»РѕРєС‡РµР№РЅР° Р·Р°РІРµСЂС€РµРЅРѕ"
+    );
     blockchain
 }
 
 /// Read chain/balances/difficulty and mempool txs from storage.
 ///
-/// Per-block schema read (S3-P07/S3-P08 — the transitional blob read is
-/// gone with the LevelDB engine): fail-closed per-block read — meta tip
+/// Per-block schema read (S3-P07/S3-P08 вЂ” the transitional blob read is
+/// gone with the LevelDB engine): fail-closed per-block read вЂ” meta tip
 /// cross-checked against a single sorted pass over `blocks` (contiguous
 /// `0..=tip`, no hash-index keys), `state` full-load, `contract_storage`
 /// per-slot (address = `key[..len-32]`), mempool by prefix-iterate (no
-/// full-DB scan, ascending nonce per sender — ADR-0024). Corruption →
+/// full-DB scan, ascending nonce per sender вЂ” ADR-0024). Corruption в†’
 /// `StorageError::Corrupt`, never a silent partial load.
 pub(crate) fn load_persisted_state(
     storage: &crate::storage::Storage,
@@ -601,7 +605,7 @@ pub(crate) fn load_persisted_state(
 /// `balances` replacement is confined to this file by the balances gate
 /// (BUG-S0-022 / `tests/balances_gate.rs`), so both S3-P07 open paths
 /// (production `open_blockchain`, standalone `open_local`) funnel the
-/// loaded accounts through here. One-shot at open — the `clone`s are
+/// loaded accounts through here. One-shot at open вЂ” the `clone`s are
 /// outside any hot path.
 pub(crate) fn apply_loaded_accounts(blockchain: &mut Blockchain, loaded: &PersistedState) {
     if let Some(balances) = &loaded.balances {
@@ -623,7 +627,7 @@ pub(crate) fn apply_loaded_accounts(blockchain: &mut Blockchain, loaded: &Persis
 /// migrating a legacy database that carried state but no `chain` blob.
 /// Stray *blocks* without their tip remain impossible (atomic-batch
 /// contract) and stay corrupt; stray *state* is legitimate on this path
-/// and is loaded below — `None` (the "replace nothing" marker consumed
+/// and is loaded below вЂ” `None` (the "replace nothing" marker consumed
 /// before the genesis install) is returned only when the state CF is
 /// actually empty, byte-compatible with the pre-S3-P08 fresh behaviour.
 fn load_persisted_state_engine(
@@ -713,14 +717,14 @@ fn load_persisted_state_engine(
         balances.insert(address, codec::decode_account(&value)?);
     }
 
-    // `address ‖ slot[32]`: slots are fixed-width (ADR-0024), so the
-    // address/slot boundary is the last 32 bytes — no framing needed.
+    // `address вЂ– slot[32]`: slots are fixed-width (ADR-0024), so the
+    // address/slot boundary is the last 32 bytes вЂ” no framing needed.
     let mut contract_storage = strangecoin_core::state::ContractStorageMap::new();
     for (key, value) in engine.iterate_prefix(Cf::ContractStorage, b"")? {
-        // S3-P09: the address→storage_root cache is a tagged sub-space
-        // of this CF — classify by first byte BEFORE the `address ‖ slot`
+        // S3-P09: the addressв†’storage_root cache is a tagged sub-space
+        // of this CF вЂ” classify by first byte BEFORE the `address вЂ– slot`
         // split (its key would otherwise be misparsed as a slot record,
-        // or trip the length check on short addresses → false Corrupt).
+        // or trip the length check on short addresses в†’ false Corrupt).
         if key.first() == Some(&KeyPrefix::ContractStorageRoot.byte()) {
             continue;
         }
@@ -756,7 +760,7 @@ fn load_persisted_state_engine(
 
     Ok(PersistedState {
         chain,
-        // Tip-less: `None` only when there is nothing to restore — the
+        // Tip-less: `None` only when there is nothing to restore вЂ” the
         // open path treats `Some` as "replace the state the genesis
         // install starts from" (chain-less migrated legacy DBs land here).
         balances: if tip_height.is_some() || !balances.is_empty() {
@@ -775,7 +779,7 @@ fn load_persisted_state_engine(
 }
 
 impl Blockchain {
-    /// Storage health check (S3-P07 — replaces the LevelDB key dump):
+    /// Storage health check (S3-P07 вЂ” replaces the LevelDB key dump):
     /// schema version + tip presence, cheap (two point gets), safe to
     /// call at open and after every save.
     pub(crate) fn storage_health_check(&self) {
@@ -803,7 +807,9 @@ impl Blockchain {
         transaction: Transaction,
     ) -> Result<crate::mempool::InsertOutcome, StrangecoinError> {
         if transaction.sender().is_empty() || transaction.receiver().is_some_and(|r| r.is_empty()) {
-            tracing::warn!("Пустой адрес отправителя или получателя");
+            tracing::warn!(
+                "РџСѓСЃС‚РѕР№ Р°РґСЂРµСЃ РѕС‚РїСЂР°РІРёС‚РµР»СЏ РёР»Рё РїРѕР»СѓС‡Р°С‚РµР»СЏ"
+            );
             return Err(StrangecoinError::SizeLimitExceeded("empty address"));
         }
         let tx_size = serde_json::to_vec(&transaction)
@@ -817,11 +823,16 @@ impl Blockchain {
             );
             return Err(StrangecoinError::SizeLimitExceeded("transaction"));
         }
+        // S5-core-P03: the fee floor follows the committed tip header, not a
+        // clock or an oracle; refresh it before every insert.
+        if let Some(tip) = self.chain.last() {
+            self.mempool.set_base_fee(tip.base_fee_per_gas);
+        }
         let account_state = self.balances.get(transaction.sender()).unwrap_or_default();
         let outcome = self.mempool.insert(transaction, &account_state)?;
         info!(
             pending_count = self.mempool.len(),
-            "Транзакция добавлена в mempool"
+            "РўСЂР°РЅР·Р°РєС†РёСЏ РґРѕР±Р°РІР»РµРЅР° РІ mempool"
         );
         Ok(outcome)
     }
@@ -829,7 +840,7 @@ impl Blockchain {
     /// Validate the stored chain against a fresh reconstruction (invariant #1).
     pub(crate) fn validate_chain(&self) -> bool {
         if self.chain.is_empty() {
-            tracing::warn!("Цепочка пуста, невалидна");
+            tracing::warn!("Р¦РµРїРѕС‡РєР° РїСѓСЃС‚Р°, РЅРµРІР°Р»РёРґРЅР°");
             return false;
         }
         for block in &self.chain {
@@ -854,13 +865,18 @@ impl Blockchain {
         ) {
             Ok((cache, _receipts)) => cache,
             Err(e) => {
-                tracing::warn!(error = %e, "Цепочка отклонена: блок не прошёл валидацию");
+                tracing::warn!(error = %e, "Р¦РµРїРѕС‡РєР° РѕС‚РєР»РѕРЅРµРЅР°: Р±Р»РѕРє РЅРµ РїСЂРѕС€С‘Р» РІР°Р»РёРґР°С†РёСЋ");
                 return false;
             }
         };
         let mut temp_state = reconstructed.to_state();
         for tx in self.mempool.transactions() {
-            let required = tx.value() + tx.fee();
+            // S5-core-P03: reserve the fee cap, as the core apply path does.
+            let required =
+                tx.value()
+                    .saturating_add(tx.max_fee_per_gas().saturating_mul(
+                        strangecoin_core::economics::fee_market::tx_gas_limit(&tx),
+                    ));
             let sender_balance = temp_state.get_balance(tx.sender());
             if sender_balance < required {
                 tracing::warn!(
@@ -868,7 +884,7 @@ impl Blockchain {
                     nonce = tx.nonce(),
                     required,
                     available = sender_balance,
-                    "Недостаточно средств в mempool"
+                    "РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ РІ mempool"
                 );
                 return false;
             }
@@ -881,10 +897,10 @@ impl Blockchain {
         let rebuilt = reconstructed.nonzero_balances();
         let stored = self.balances.nonzero_balances();
         if rebuilt != stored {
-            tracing::warn!("Восстановленные балансы не совпадают с хранимыми");
+            tracing::warn!("Р’РѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРЅС‹Рµ Р±Р°Р»Р°РЅСЃС‹ РЅРµ СЃРѕРІРїР°РґР°СЋС‚ СЃ С…СЂР°РЅРёРјС‹РјРё");
             return false;
         }
-        info!("Валидация цепочки завершена");
+        info!("Р’Р°Р»РёРґР°С†РёСЏ С†РµРїРѕС‡РєРё Р·Р°РІРµСЂС€РµРЅР°");
         true
     }
 
@@ -904,8 +920,8 @@ impl Blockchain {
         Ok(())
     }
 
-    /// Persist current state (S3-P07, ADR-0024 §Decision "Write path"):
-    /// ONE atomic `write_batch` covering **O(changed records)** — blocks
+    /// Persist current state (S3-P07, ADR-0024 В§Decision "Write path"):
+    /// ONE atomic `write_batch` covering **O(changed records)** вЂ” blocks
     /// only from the common ancestor with the persisted tip (reorg tail
     /// deleted), account/contract/mempool diffs against the persisted
     /// snapshots, pre-apply `state_history` for the heights written here,
@@ -914,22 +930,22 @@ impl Blockchain {
     pub(crate) fn save_state(&mut self) {
         let storage = self.storage.clone();
         self.save_state_engine(storage.engine().as_ref())
-            .expect("Ошибка сохранения состояния");
+            .expect("РћС€РёР±РєР° СЃРѕС…СЂР°РЅРµРЅРёСЏ СЃРѕСЃС‚РѕСЏРЅРёСЏ");
         self.storage_health_check();
     }
 
     /// Per-block incremental write (ADR-0024). See [`Self::save_state`].
     ///
     /// S3-P09: besides blocks/state/mempool, every save keeps the
-    /// O(1) index sub-spaces consistent — `hash → height`,
-    /// `txid → (height, tx_index)` + raw tx, and the contract
-    /// `address → storage_root` cache — across both the extension
+    /// O(1) index sub-spaces consistent вЂ” `hash в†’ height`,
+    /// `txid в†’ (height, tx_index)` + raw tx, and the contract
+    /// `address в†’ storage_root` cache вЂ” across both the extension
     /// (puts) and the reorg (delete-then-put) directions.
     fn save_state_engine(&mut self, engine: &dyn StorageEngine) -> Result<(), StrangecoinError> {
         let mut ops: Vec<WriteBatchOp> = Vec::new();
         let chain_len = self.chain.len() as u64;
         // S3-P13: real height of `chain[0]` (0 for genesis-based chains,
-        // H > 0 for snapshot-bootstrapped ones). Position ↔ height:
+        // H > 0 for snapshot-bootstrapped ones). Position в†” height:
         // `position = height - chain_base`, `height = chain_base + position`.
         let chain_base = self.chain.first().map(|b| b.index).unwrap_or(0);
         let tip_height: Option<u64> = if chain_len > 0 {
@@ -959,7 +975,7 @@ impl Blockchain {
         // Common ancestor with the persisted chain: O(1) in the common
         // extension case (meta tip hash vs the in-memory block), walking
         // down with point-gets only across an actual reorg. A corrupt
-        // stored block reads as "mismatch" — the rewrite below self-heals.
+        // stored block reads as "mismatch" вЂ” the rewrite below self-heals.
         // Heights are real (S3-P13); the walk never goes below `chain_base`
         // (a persisted tip below our base means no shared prefix).
         let common: Option<u64> = match persisted_tip {
@@ -1000,8 +1016,8 @@ impl Blockchain {
             (_, None) => Vec::new(),
         };
         // Persisted heights above the new chain end (reorg to a shorter
-        // chain) — always above `common`, never rewritten by the puts.
-        // Empty memory chain + persisted tip → drop everything we keep
+        // chain) вЂ” always above `common`, never rewritten by the puts.
+        // Empty memory chain + persisted tip в†’ drop everything we keep
         // nothing of (pre-S3-P13 wipe semantics: `0..=pt` with base 0).
         let drop_heights: Vec<u64> = match (persisted_tip, tip_height) {
             (Some(pt), Some(tip)) if pt > tip => ((tip + 1)..=pt).collect(),
@@ -1009,15 +1025,15 @@ impl Blockchain {
             _ => Vec::new(),
         };
 
-        // ---- S3-P09: index maintenance (hash→height, txid→location +
+        // ---- S3-P09: index maintenance (hashв†’height, txidв†’location +
         //      raw tx, contract storage-root cache) ----
         //
         // Ordering contract: index DELETES for the superseded fork (Phase
         // A) are emitted BEFORE the new-tail PUTS, so a tx re-mined by
         // the new chain always ends the batch re-indexed (put wins), and
         // an old-fork txid the new tail carries is skipped by the delete
-        // outright. The remaining duplicate-txid case — the txid also
-        // lives in the KEPT prefix (identical coinbases) — is re-pointed
+        // outright. The remaining duplicate-txid case вЂ” the txid also
+        // lives in the KEPT prefix (identical coinbases) вЂ” is re-pointed
         // at its last kept occurrence instead of being deleted (Phase A
         // details below). Convention: one entry per txid = the highest
         // occurrence in the current chain.
@@ -1029,11 +1045,11 @@ impl Blockchain {
             .collect();
 
         // Addresses whose storage-root cache entry moves this save.
-        // BTreeSet ⇒ deterministic op order (Stage 3 checklist #3/#5).
+        // BTreeSet в‡’ deterministic op order (Stage 3 checklist #3/#5).
         let mut root_touch: BTreeSet<String> = BTreeSet::new();
 
         // A database written before S3-P09 (legacy dev DB, one-shot
-        // v3 migration — blocks written without indices) carries a tip
+        // v3 migration вЂ” blocks written without indices) carries a tip
         // but no hash-index entry for it:
         // rebuild every index record for the whole in-memory chain in
         // this same atomic batch. Fresh DBs (no tip) take the normal
@@ -1076,7 +1092,7 @@ impl Blockchain {
                 }
             }
             // Root cache for every contract the chain defines (the
-            // emission after §3 refreshes the ones this save touches).
+            // emission after В§3 refreshes the ones this save touches).
             for (address, account) in self.balances.iter() {
                 if account.is_contract() {
                     root_touch.insert(address.clone());
@@ -1084,7 +1100,7 @@ impl Blockchain {
             }
         }
 
-        // Phase A — index cleanup for the superseded fork tail: every
+        // Phase A вЂ” index cleanup for the superseded fork tail: every
         // persisted height above the common ancestor that the new chain
         // does not keep byte-identically (rewritten heights AND heights
         // dropped by a shorter chain). Point-gets only; a corrupt old
@@ -1092,7 +1108,7 @@ impl Blockchain {
         // matching the common-ancestor walk's contract.
         //
         // Duplicate txids exist on-chain (identical coinbases: regtest
-        // reward is 0 and the miner address is stable — a plateau-height
+        // reward is 0 and the miner address is stable вЂ” a plateau-height
         // mainnet coinbase of one miner collides the same way). The
         // index convention is "one entry = the HIGHEST occurrence in the
         // current chain", so an old-fork txid that the *kept* prefix also
@@ -1113,7 +1129,7 @@ impl Blockchain {
             };
             // Superseded = above our tip, or the in-memory block at this
             // height (if any) differs. Heights below `chain_base` have no
-            // in-memory counterpart → always superseded when common is None.
+            // in-memory counterpart в†’ always superseded when common is None.
             let superseded = match pos_of(height) {
                 None => true,
                 Some(pos) => self.chain[pos].hash != old_block.hash,
@@ -1178,7 +1194,7 @@ impl Blockchain {
                 key: block_by_height_key(height),
                 value: codec::encode_block(block),
             });
-            // S3-P09: hash→height plus per-tx location/raw for this
+            // S3-P09: hashв†’height plus per-tx location/raw for this
             // height (the raw copy is what Stage 4 `get_tx` reads).
             // Index values carry the REAL height (block.index), so
             // `block_by_hash` / `tx_location` stay correct on partial chains.
@@ -1279,7 +1295,7 @@ impl Blockchain {
                 });
                 // S3-P09: a changed contract account moves its
                 // `storage_root` (core recomputed it on the storage
-                // flush) — refresh the cache entry with it.
+                // flush) вЂ” refresh the cache entry with it.
                 if account.is_contract() {
                     root_touch.insert(address.clone());
                 }
@@ -1337,7 +1353,7 @@ impl Blockchain {
 
         // S3-P09: emit the storage-root cache refresh for every address
         // touched above (account change, slot write, removal, backfill).
-        // Value = the consensus-derived `AccountState.storage_root` — the
+        // Value = the consensus-derived `AccountState.storage_root` вЂ” the
         // cache never recomputes roots itself; a removed/never-contracted
         // address drops its entry (Delete of an absent key is a no-op).
         for address in &root_touch {
@@ -1409,7 +1425,7 @@ impl Blockchain {
         // same boundary, or a reorg back onto it all re-derive the same
         // decision on the next save. Config comes from
         // `Config::pruning_config()` via `set_pruning` (open-path saves
-        // may run with the default window first — at most one
+        // may run with the default window first вЂ” at most one
         // sweep-cadence of delay, documented on the field).
         if let Some(tip) = tip_height {
             let cfg = self.pruning;
@@ -1447,7 +1463,7 @@ impl Blockchain {
             return;
         }
         self.create_grant_block(wallet, placeholder_amount);
-        info!(amount = placeholder_amount, wallet = %wallet, "Первоначальный баланс перенесён первому кошельку");
+        info!(amount = placeholder_amount, wallet = %wallet, "РџРµСЂРІРѕРЅР°С‡Р°Р»СЊРЅС‹Р№ Р±Р°Р»Р°РЅСЃ РїРµСЂРµРЅРµСЃС‘РЅ РїРµСЂРІРѕРјСѓ РєРѕС€РµР»СЊРєСѓ");
     }
 
     /// Legacy DB: rewrite base64 addresses to bech32; reset chain if needed.
@@ -1468,7 +1484,7 @@ impl Blockchain {
                 if let Ok(pk) = secp256k1::PublicKey::from_slice(&pk_bytes) {
                     if let Ok(bech32_addr) = crate::address::encode_address(&pk, network_id) {
                         migrated_count += 1;
-                        info!(old_address = %addr, new_address = %bech32_addr, "Миграция адреса");
+                        info!(old_address = %addr, new_address = %bech32_addr, "РњРёРіСЂР°С†РёСЏ Р°РґСЂРµСЃР°");
                         bech32_addr
                     } else {
                         unchanged_count += 1;
@@ -1488,7 +1504,7 @@ impl Blockchain {
         if migrated_count > 0 {
             info!(
                 migrated_count,
-                unchanged_count, "Миграция балансов завершена"
+                unchanged_count, "РњРёРіСЂР°С†РёСЏ Р±Р°Р»Р°РЅСЃРѕРІ Р·Р°РІРµСЂС€РµРЅР°"
             );
             let mut new_accounts = HashMap::new();
             for (addr, balance) in new_balances {
@@ -1524,7 +1540,7 @@ impl Blockchain {
         }
 
         if legacy_in_chain {
-            info!("Обнаружены legacy-адреса в цепи; сбрасываем цепь до генезиса");
+            info!("РћР±РЅР°СЂСѓР¶РµРЅС‹ legacy-Р°РґСЂРµСЃР° РІ С†РµРїРё; СЃР±СЂР°СЃС‹РІР°РµРј С†РµРїСЊ РґРѕ РіРµРЅРµР·РёСЃР°");
             self.chain = vec![];
             Blockchain::install_fresh_genesis(self);
         }

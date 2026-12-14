@@ -19,6 +19,7 @@ fn create_block_with_timestamp(bc: &BlockchainFacade, timestamp: u64) -> bool {
     let previous_block = bc.tip().unwrap();
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: previous_block.index + 1,
         timestamp,
         transactions: vec![zero_reward_coinbase()],
@@ -87,6 +88,7 @@ fn reject_block_before_mtp() {
         let previous_block = bc.tip().unwrap();
         let mut block = Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: previous_block.index + 1,
             timestamp: ts,
             transactions: vec![zero_reward_coinbase()],

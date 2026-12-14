@@ -13,7 +13,6 @@ use std::sync::Arc;
 use secp256k1::ecdsa::{RecoverableSignature, RecoveryId};
 use secp256k1::{Message, PublicKey, Secp256k1};
 use strangecoin_core::batch::{derive_batch_txid, encode_execute, BatchEntry, MAX_BATCH_ENTRIES};
-use strangecoin_core::economics::fee_market::FEE_SC_PER_GAS;
 use strangecoin_core::serialize::serialize_transaction;
 use strangecoin_core::types::{AgentId, CallTx, Transaction};
 
@@ -558,7 +557,8 @@ impl AgentMethodImpl {
             data: calldata,
             value,
             gas_limit: ctx.config.batch_gas_limit,
-            fee: 0,
+            max_fee_per_gas: 0,
+            max_priority_fee_per_gas: 0,
             nonce: ctx.backend.next_nonce(&subkey_address(&subkey, chain_id)?),
             chain_id,
             signature: Vec::new(),
@@ -825,7 +825,20 @@ impl AgentMethodImpl {
                 )))
             }
         };
-        let fee_sc = gas_units.saturating_mul(FEE_SC_PER_GAS);
+        // S5-core-P03 / ADR-0039 honesty closeout: the quote is a real EIP-1559
+        // price from the committed tip, never a hardcoded constant. Before
+        // SCIP-3 activates the fee is honestly zero.
+        let quote = ctx.backend.current_fee();
+        let base_fee = quote
+            .filter(|q| q.active)
+            .map(|q| q.base_fee_per_gas)
+            .unwrap_or(0);
+        let tip = quote
+            .filter(|q| q.active)
+            .map(|q| q.suggested_tip_per_gas)
+            .unwrap_or(0);
+        let unit_price = base_fee.saturating_add(tip);
+        let fee_sc = gas_units.saturating_mul(unit_price);
         let escrow_gas = if ctx.config.escrow_vault.trim().is_empty() {
             0
         } else {
@@ -834,14 +847,16 @@ impl AgentMethodImpl {
                 .gas_used
                 .saturating_mul(2)
         };
-        let escrow_sc = escrow_gas.saturating_mul(FEE_SC_PER_GAS);
+        let escrow_sc = escrow_gas.saturating_mul(unit_price);
         let amount = spec.get("amount").and_then(Value::as_u64).unwrap_or(0);
         Ok(serde_json::json!({
             "gas_units": gas_units,
             "fee_sc": fee_sc.to_string(),
             "acp_escrow_cost_sc": escrow_sc.to_string(),
             "total_sc": amount.saturating_add(fee_sc).saturating_add(escrow_sc).to_string(),
-            "fees_fixed_until_stage5": true,
+            "base_fee_per_gas": base_fee,
+            "suggested_tip_per_gas": tip,
+            "fee_market_active": unit_price > 0,
             "escrow_available": !ctx.config.escrow_vault.trim().is_empty()
         }))
     }

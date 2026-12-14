@@ -33,7 +33,8 @@ fn sample_tx(nonce: u64) -> Transaction {
         from: "rsc1sender".into(),
         to: "rsc1receiver".into(),
         amount: 10,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce,
         chain_id: 3,
         signature: vec![1u8; 65],
@@ -44,6 +45,7 @@ fn sample_tx(nonce: u64) -> Transaction {
 fn sample_block(tx: Transaction) -> Block {
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 5,
         timestamp: 1_700_000_005,
         transactions: vec![tx],

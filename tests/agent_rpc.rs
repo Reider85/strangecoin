@@ -269,7 +269,8 @@ async fn keyless_node_fails_closed_and_stubs_stay_typed() {
         .await
         .expect("transfer estimate is a real zero-gas dry run");
     assert_eq!(cost["gas_units"], 0);
-    assert_eq!(cost["fees_fixed_until_stage5"], true);
+    assert_eq!(cost["base_fee_per_gas"], 0);
+    assert_eq!(cost["fee_market_active"], false);
 }
 
 #[tokio::test]

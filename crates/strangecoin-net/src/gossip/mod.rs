@@ -140,7 +140,8 @@ mod tests {
             from: "rsc1sender".into(),
             to: "rsc1receiver".into(),
             amount: 7,
-            fee: 0,
+            max_fee_per_gas: 0,
+            max_priority_fee_per_gas: 0,
             nonce: 1,
             chain_id: 3,
             signature: vec![1u8; 65],
@@ -151,6 +152,7 @@ mod tests {
     fn sample_block() -> Block {
         let mut block = Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 3,
             timestamp: 1_700_000_001,
             transactions: vec![sample_tx()],

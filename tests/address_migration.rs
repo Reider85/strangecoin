@@ -49,6 +49,7 @@ fn keypair() -> (String, String) {
 fn stub_block(index: u64, transactions: Vec<Transaction>) -> Block {
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: index,
         transactions,

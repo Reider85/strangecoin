@@ -42,6 +42,7 @@ fn window_headers(signaled: usize, signals: u64) -> Vec<BlockHeader> {
             tx_root: [0; 32],
             receipts_root: [0; 32],
             scip_signals: if (i as usize) < signaled { signals } else { 0 },
+            base_fee_per_gas: 0,
         })
         .collect()
 }

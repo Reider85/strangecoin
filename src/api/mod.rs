@@ -281,7 +281,10 @@ impl WalletBackend for InProcessWalletBackend {
         let nonce = self.blockchain.get_nonce(&from).saturating_add(1);
         let mut tx = Transaction::transfer(&from, to.trim(), amount, nonce, self.network_id);
         if let Transaction::Transfer(transfer) = &mut tx {
-            transfer.fee = fee;
+            // S5-core-P03: the wallet's `fee` argument becomes the EIP-1559
+            // fee cap; no priority tip is requested by this legacy surface.
+            transfer.max_fee_per_gas = fee;
+            transfer.max_priority_fee_per_gas = 0;
         }
         self.sign_and_admit(tx)
     }

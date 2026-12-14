@@ -9,9 +9,9 @@
 //! Method names mirror the Stage-4 JSON-RPC seam (`eth_getBalance`,
 //! `eth_getTransactionByHash`, `eth_call`, `eth_sendTransaction`,
 //! `agent_signAndSubmitBatch`) without requiring an HTTP client in the UI
-//! crate. `estimate_fee` mirrors `agent_estimateTaskCost` and returns `0`
-//! while `FEE_SC_PER_GAS = 0` holds before Stage 5; `submit_batch` fails
-//! closed until AI-P04 replaces the current mock method.
+//! crate. `estimate_fee` mirrors `agent_estimateTaskCost`: with S5-core-P03
+//! both quote the real EIP-1559 base fee + suggested tip (zero before SCIP-3
+//! activation); `submit_batch` fails closed until AI-P04 replaces the mock.
 
 use std::fmt;
 

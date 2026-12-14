@@ -25,6 +25,7 @@ fn stale_consensus_version_rejected() {
 
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: previous_block.index + 1,
         timestamp: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -70,6 +71,7 @@ fn future_consensus_version_rejected() {
 
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: previous_block.index + 1,
         timestamp: SystemTime::now()
             .duration_since(UNIX_EPOCH)

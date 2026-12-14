@@ -21,6 +21,7 @@ use strangecoin_net::NodeKeypair;
 fn mock_block(index: u64) -> Block {
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: 1_700_000_000 + index,
         transactions: (0..3u64)
@@ -29,7 +30,8 @@ fn mock_block(index: u64) -> Block {
                     from: format!("sc1-from-{index}-{i}"),
                     to: format!("sc1-to-{index}-{i}"),
                     amount: 100 + i,
-                    fee: 1,
+                    max_fee_per_gas: 1,
+                    max_priority_fee_per_gas: 0,
                     nonce: i,
                     chain_id: 3,
                     signature: vec![index as u8, i as u8],

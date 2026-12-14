@@ -5,7 +5,12 @@
 //! confirmation state and a discarded VM simulation frame. No consensus rule
 //! is touched, and no value is fabricated when data is unavailable.
 
-use strangecoin_api::backend::{AgentBackend, BackendError, SimOutcome, TxConfirmation, TxRecord};
+use strangecoin_api::backend::{
+    AgentBackend, BackendError, FeeQuote, SimOutcome, TxConfirmation, TxRecord,
+};
+use strangecoin_core::economics::fee_market::{
+    effective_gas_price, nearest_rank_percentile, FEE_MARKET_CONSENSUS_VERSION,
+};
 use strangecoin_core::serialize::txid;
 use strangecoin_core::vm::TxStatus;
 
@@ -42,6 +47,24 @@ impl AgentBackend for BlockchainFacade {
 
     fn tip_height(&self) -> u64 {
         self.tip().map(|block| block.index).unwrap_or(0)
+    }
+
+    fn current_fee(&self) -> Option<FeeQuote> {
+        let tip = self.tip()?;
+        let active = tip.consensus_version >= FEE_MARKET_CONSENSUS_VERSION;
+        let base_fee = tip.base_fee_per_gas;
+        let mut tips: Vec<u64> = tip
+            .transactions
+            .iter()
+            .filter(|tx| !tx.is_coinbase())
+            .map(|tx| effective_gas_price(tx, base_fee).saturating_sub(base_fee))
+            .collect();
+        tips.sort_unstable();
+        Some(FeeQuote {
+            base_fee_per_gas: base_fee,
+            suggested_tip_per_gas: nearest_rank_percentile(&tips, 50),
+            active,
+        })
     }
 
     fn submit_tx(

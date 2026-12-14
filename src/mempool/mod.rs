@@ -3,14 +3,17 @@ use crate::error::StrangecoinError;
 use crate::{AccountState, Transaction};
 use std::collections::{BTreeMap, HashMap};
 use strangecoin_core::consensus::{MAX_RBF_REPLACEMENTS, RBF_BPS_DENOMINATOR, RBF_MIN_DELTA_BPS};
-use strangecoin_core::serialize::{serialize_transaction_signed, txid};
+use strangecoin_core::economics::fee_market::{
+    effective_gas_price, tx_gas_limit, validate_tx_fee_fields,
+};
+use strangecoin_core::serialize::txid;
 
 pub const MAX_PENDING_TXS: usize = 10_000;
 
 pub type TxId = [u8; 32];
 
-/// Результат [`Mempool::insert`]: обычная вставка или RBF-замена со списком
-/// вытесненных txid (для анонса `TxRejected { reason: Replaced }`).
+/// Р РµР·СѓР»СЊС‚Р°С‚ [`Mempool::insert`]: РѕР±С‹С‡РЅР°СЏ РІСЃС‚Р°РІРєР° РёР»Рё RBF-Р·Р°РјРµРЅР° СЃРѕ СЃРїРёСЃРєРѕРј
+/// РІС‹С‚РµСЃРЅРµРЅРЅС‹С… txid (РґР»СЏ Р°РЅРѕРЅСЃР° `TxRejected { reason: Replaced }`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InsertOutcome {
     Accepted,
@@ -24,35 +27,31 @@ pub struct Mempool {
     chain_id: u32,
     txs: HashMap<TxId, Transaction>,
     by_sender: HashMap<String, BTreeMap<u64, TxId>>,
-    /// Поколение цепочки замен: 0 — исходная tx, N — N-я замена в цепочке.
+    /// РџРѕРєРѕР»РµРЅРёРµ С†РµРїРѕС‡РєРё Р·Р°РјРµРЅ: 0 вЂ” РёСЃС…РѕРґРЅР°СЏ tx, N вЂ” N-СЏ Р·Р°РјРµРЅР° РІ С†РµРїРѕС‡РєРµ.
     generations: HashMap<TxId, u32>,
+    /// S5-core-P03: current base fee (updated from the committed tip). Used
+    /// as the insert floor and for effective-price ordering; 0 before the
+    /// first update (pre-activation chains have no fee floor).
+    base_fee_per_gas: u64,
 }
 
-/// Длина канонической (подписанной) сериализации — вес tx для feerate-метрики.
-fn signed_len(tx: &Transaction) -> u64 {
-    serialize_transaction_signed(tx).len() as u64
-}
-
-/// feerate = fee / weight; fee пока = 0, поэтому детерминированный прокси
-/// `1 / serialized_len`. Возвращается в микро-единицах (1e-6 tx/байт) —
-/// только для сообщений об ошибках и логов.
+/// S5-core-P03: the "feerate" reported by the mempool is the EIP-1559
+/// priority tip (atomic units per gas); the old serialized-length proxy is
+/// gone because it could not express a real fee bid.
 pub fn feerate_micro(tx: &Transaction) -> u64 {
-    1_000_000 / signed_len(tx).max(1)
+    tx.max_priority_fee_per_gas()
 }
 
-/// Старый feerate × (1 + RBF_MIN_DELTA_BPS/10000) в тех же микро-единицах.
+/// Old tip Г— (1 + RBF_MIN_DELTA_BPS/10000), integer-only.
 fn required_feerate_micro(old: &Transaction) -> u64 {
-    1_000_000 * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS)
-        / (RBF_BPS_DENOMINATOR * signed_len(old).max(1))
+    old.max_priority_fee_per_gas() * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS) / RBF_BPS_DENOMINATOR
 }
 
-/// Правило замены (упрощённый BIP-125): новый feerate ≥ старый × (1 + Δ).
-/// feerate_old = 1/old_len, feerate_new = 1/new_len, поэтому сравнение сводится
-/// к целочисленному `old_len × DENOM ≥ new_len × (DENOM + Δ)` — без f64, без
-/// потери точности на округлениях.
+/// BIP-125-style RBF by tip: `new_tip Г— DENOM >= old_tip Г— (DENOM + О”)`.
+/// Integer cross-multiplication вЂ” no `f64`, no rounding drift.
 fn feerate_bump_ok(old: &Transaction, new: &Transaction) -> bool {
-    signed_len(old) * RBF_BPS_DENOMINATOR
-        >= signed_len(new) * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS)
+    new.max_priority_fee_per_gas() * RBF_BPS_DENOMINATOR
+        >= old.max_priority_fee_per_gas() * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS)
 }
 
 impl Mempool {
@@ -62,12 +61,20 @@ impl Mempool {
             txs: HashMap::new(),
             by_sender: HashMap::new(),
             generations: HashMap::new(),
+            base_fee_per_gas: 0,
         }
     }
 
-    /// Конфликтующие tx (та же sender + nonce) и их зависимости — tx той же
-    /// sender с большим nonce: они невалидны после замены конфликта и должны
-    /// быть вытеснены вместе с ним. Пустой вектор — это не замена.
+    /// Update the fee floor from the committed tip (called after every
+    /// commit/adoption). Deterministic: derived from the header, never from
+    /// a clock or a fee oracle.
+    pub fn set_base_fee(&mut self, base_fee_per_gas: u64) {
+        self.base_fee_per_gas = base_fee_per_gas;
+    }
+
+    /// РљРѕРЅС„Р»РёРєС‚СѓСЋС‰РёРµ tx (С‚Р° Р¶Рµ sender + nonce) Рё РёС… Р·Р°РІРёСЃРёРјРѕСЃС‚Рё вЂ” tx С‚РѕР№ Р¶Рµ
+    /// sender СЃ Р±РѕР»СЊС€РёРј nonce: РѕРЅРё РЅРµРІР°Р»РёРґРЅС‹ РїРѕСЃР»Рµ Р·Р°РјРµРЅС‹ РєРѕРЅС„Р»РёРєС‚Р° Рё РґРѕР»Р¶РЅС‹
+    /// Р±С‹С‚СЊ РІС‹С‚РµСЃРЅРµРЅС‹ РІРјРµСЃС‚Рµ СЃ РЅРёРј. РџСѓСЃС‚РѕР№ РІРµРєС‚РѕСЂ вЂ” СЌС‚Рѕ РЅРµ Р·Р°РјРµРЅР°.
     pub fn find_replaceable(&self, tx: &Transaction) -> Vec<TxId> {
         let mut out = Vec::new();
         if let Some(map) = self.by_sender.get(tx.sender()) {
@@ -90,6 +97,10 @@ impl Mempool {
         }
 
         verify_transaction(&tx)?;
+        // S5-core-P03: fail closed on malformed fee fields and on a fee cap
+        // below the current base fee (the old `min_relay_fee` becomes a base
+        // fee floor). The zero base fee keeps pre-activation chains open.
+        validate_tx_fee_fields(&tx, self.base_fee_per_gas, self.base_fee_per_gas > 0)?;
 
         if tx.chain_id() != self.chain_id {
             return Err(StrangecoinError::InvalidChainId {
@@ -108,8 +119,8 @@ impl Mempool {
             return Ok(InsertOutcome::Accepted);
         }
 
-        // RBF-путь. Все проверки — до каких-либо мутаций: неудачная замена не
-        // должна оставлять полупустой пул (иначе вытеснённые tx потеряны).
+        // RBF-РїСѓС‚СЊ. Р’СЃРµ РїСЂРѕРІРµСЂРєРё вЂ” РґРѕ РєР°РєРёС…-Р»РёР±Рѕ РјСѓС‚Р°С†РёР№: РЅРµСѓРґР°С‡РЅР°СЏ Р·Р°РјРµРЅР° РЅРµ
+        // РґРѕР»Р¶РЅР° РѕСЃС‚Р°РІР»СЏС‚СЊ РїРѕР»СѓРїСѓСЃС‚РѕР№ РїСѓР» (РёРЅР°С‡Рµ РІС‹С‚РµСЃРЅС‘РЅРЅС‹Рµ tx РїРѕС‚РµСЂСЏРЅС‹).
         let conflict_id = replaceable[0];
         let conflict_tx = self
             .txs
@@ -128,8 +139,8 @@ impl Mempool {
             return Err(StrangecoinError::RbfReplacementLimit(MAX_RBF_REPLACEMENTS));
         }
 
-        // Nonce и баланс считаются уже без вытесняемых tx: они ещё в пуле,
-        // поэтому excluded = replaceable.
+        // Nonce Рё Р±Р°Р»Р°РЅСЃ СЃС‡РёС‚Р°СЋС‚СЃСЏ СѓР¶Рµ Р±РµР· РІС‹С‚РµСЃРЅСЏРµРјС‹С… tx: РѕРЅРё РµС‰С‘ РІ РїСѓР»Рµ,
+        // РїРѕСЌС‚РѕРјСѓ excluded = replaceable.
         self.validate_against_pool(&tx, account_state, &replaceable)?;
 
         for id in &replaceable {
@@ -140,8 +151,8 @@ impl Mempool {
         Ok(InsertOutcome::Replaced(replaceable))
     }
 
-    /// Nonce-цепочка и баланс против пула, не считая `excluded` (вытесняемые
-    /// RBF-заменой tx — их расходы и слоты nonce перестают существовать).
+    /// Nonce-С†РµРїРѕС‡РєР° Рё Р±Р°Р»Р°РЅСЃ РїСЂРѕС‚РёРІ РїСѓР»Р°, РЅРµ СЃС‡РёС‚Р°СЏ `excluded` (РІС‹С‚РµСЃРЅСЏРµРјС‹Рµ
+    /// RBF-Р·Р°РјРµРЅРѕР№ tx вЂ” РёС… СЂР°СЃС…РѕРґС‹ Рё СЃР»РѕС‚С‹ nonce РїРµСЂРµСЃС‚Р°СЋС‚ СЃСѓС‰РµСЃС‚РІРѕРІР°С‚СЊ).
     fn validate_against_pool(
         &self,
         tx: &Transaction,
@@ -153,8 +164,8 @@ impl Mempool {
         let pending_count = sender_map
             .map(|m| m.values().filter(|id| !excluded.contains(id)).count() as u64)
             .unwrap_or(0);
-        // expected = account.nonce + 1 + pending_count; правило — core
-        // validate_nonce (BUG-S0-025), маппинг ошибки через From<CoreError>.
+        // expected = account.nonce + 1 + pending_count; РїСЂР°РІРёР»Рѕ вЂ” core
+        // validate_nonce (BUG-S0-025), РјР°РїРїРёРЅРі РѕС€РёР±РєРё С‡РµСЂРµР· From<CoreError>.
         strangecoin_core::consensus::validate_nonce(
             tx.nonce(),
             account_state.nonce().saturating_add(pending_count),
@@ -165,12 +176,20 @@ impl Mempool {
                 m.values()
                     .filter(|id| !excluded.contains(id))
                     .filter_map(|id| self.txs.get(id))
-                    .map(|t| t.value() + t.fee())
+                    .map(|t| {
+                        t.value()
+                            .saturating_add(t.max_fee_per_gas().saturating_mul(tx_gas_limit(t)))
+                    })
                     .sum()
             })
             .unwrap_or(0);
         let available = account_state.balance().saturating_sub(pending_spent);
-        let required = tx.value() + tx.fee();
+        // Reserve the maximum fee up front, exactly as the core state
+        // transition does (ADR-0039 В§4); the unused part is refunded on
+        // inclusion.
+        let required = tx
+            .value()
+            .saturating_add(tx.max_fee_per_gas().saturating_mul(tx_gas_limit(tx)));
         if required > available {
             return Err(StrangecoinError::InsufficientBalance {
                 available,
@@ -202,13 +221,26 @@ impl Mempool {
         }
     }
 
-    /// Поколение замены tx (0 — не замена). Для тестов/диагностики.
+    /// РџРѕРєРѕР»РµРЅРёРµ Р·Р°РјРµРЅС‹ tx (0 вЂ” РЅРµ Р·Р°РјРµРЅР°). Р”Р»СЏ С‚РµСЃС‚РѕРІ/РґРёР°РіРЅРѕСЃС‚РёРєРё.
     pub fn generation(&self, tx_id: &TxId) -> Option<u32> {
         self.generations.get(tx_id).copied()
     }
 
+    /// S5-core-P03: deterministic effective-price ordering (tip first, txid
+    /// tie-break). Replaces randomized `HashMap` iteration order, which made
+    /// block contents depend on process RNG.
     pub fn get_pending(&self, max_count: usize) -> Vec<Transaction> {
-        self.txs.values().take(max_count).cloned().collect()
+        let mut ordered: Vec<(&TxId, &Transaction)> = self.txs.iter().collect();
+        ordered.sort_by(|(id_a, tx_a), (id_b, tx_b)| {
+            effective_gas_price(tx_b, self.base_fee_per_gas)
+                .cmp(&effective_gas_price(tx_a, self.base_fee_per_gas))
+                .then_with(|| id_a.cmp(id_b))
+        });
+        ordered
+            .into_iter()
+            .take(max_count)
+            .map(|(_, tx)| tx.clone())
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -223,7 +255,7 @@ impl Mempool {
         self.txs.contains_key(tx_id)
     }
 
-    /// Тx по txid (S2-P13: gossip GET_DATA → TX response через
+    /// Рўx РїРѕ txid (S2-P13: gossip GET_DATA в†’ TX response С‡РµСЂРµР·
     /// `BlockchainView::mempool_tx`).
     pub fn get(&self, tx_id: &TxId) -> Option<&Transaction> {
         self.txs.get(tx_id)
@@ -340,11 +372,11 @@ mod tests {
         let mut pool = Mempool::new(CHAIN);
         let mut tx = Transaction::create(&addr, vec![1], Vec::new(), 900, 1, CHAIN);
         sign_transaction(&mut tx, &key);
-        // balance 1000 >= endowment 900 — accepted.
+        // balance 1000 >= endowment 900 вЂ” accepted.
         pool.insert(tx, &funded_account(1_000, 0)).unwrap();
         let mut tx2 = Transaction::create(&addr, vec![2], Vec::new(), 200, 2, CHAIN);
         sign_transaction(&mut tx2, &key);
-        // balance 1000 - pending 900 = 100 < 200 — rejected.
+        // balance 1000 - pending 900 = 100 < 200 вЂ” rejected.
         let err = pool.insert(tx2, &funded_account(1_000, 0)).unwrap_err();
         assert!(
             matches!(err, StrangecoinError::InsufficientBalance { .. }),

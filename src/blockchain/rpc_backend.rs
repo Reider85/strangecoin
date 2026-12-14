@@ -37,12 +37,21 @@ impl ChainBackend for BlockchainFacade {
 
     fn block_by_height(&self, height: u64) -> Option<Block> {
         // S3-P09 O(1) point-get: Blocks CF keyed by big-endian height.
-        let raw = self
+        if let Ok(Some(raw)) = self
             .storage_engine()
             .get(Cf::Blocks, &block_by_height_key(height))
-            .ok()
-            .flatten()?;
-        strangecoin_core::serialize::deserialize_block(&raw).ok()
+        {
+            if let Ok(block) = strangecoin_core::serialize::deserialize_block(&raw) {
+                return Some(block);
+            }
+        }
+        // S5-core-P03: a freshly committed chain may not have been flushed to
+        // the CF yet (devnet/craft paths). The in-memory chain is the live
+        // authoritative view; fall back to it instead of reporting a missing
+        // header and fabricating a zero fee estimate.
+        self.chain_snapshot()
+            .into_iter()
+            .find(|block| block.index == height)
     }
 
     fn block_by_hash(&self, hash_hex: &str) -> Option<Block> {

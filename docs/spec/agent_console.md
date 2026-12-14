@@ -101,8 +101,10 @@ typed unavailable marker.
   never auto-submits. Sponsor methods are registered stubs returning `-32601`
   until Stage 5 and are rendered `NotImplemented`.
 - Honesty markers passed through verbatim: `receipts_available=false`,
-  `pending_available=false`, `fees_fixed_until_stage5=true`, `-32017` (indexer
-  unavailable), `-32040` (signing unavailable), `-32048..-32051` (relay).
+  `pending_available=false`, `fee_market_active` (false before SCIP-3,
+  otherwise a real base fee + tip quote from `agent_estimateTaskCost`;
+  S5-core-P03 removed the fixed-fee marker), `-32017` (indexer unavailable),
+  `-32040` (signing unavailable), `-32048..-32051` (relay).
 
 ### 3.5 MCP catalogue (`#/mcp`)
 

@@ -160,6 +160,7 @@ fn crate_context(callee: &str, gas_limit: u64) -> strangecoin_core::vm::Executio
     ExecutionContext {
         block: BlockHeader {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 1,
             timestamp: 1_700_000_000,
             previous_hash: "0".repeat(64),
@@ -196,6 +197,7 @@ fn crate_context(callee: &str, gas_limit: u64) -> strangecoin_core::vm::Executio
 fn test_block(index: u64, transactions: Vec<Transaction>) -> Block {
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: 1000 + index * 600,
         transactions,

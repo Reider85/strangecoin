@@ -5,6 +5,10 @@ use crate::address::derive_contract_address;
 use crate::economics::emission::{
     block_reward_at_height_with_gate, TAIL_EMISSION_CONSENSUS_VERSION,
 };
+use crate::economics::fee_market::{
+    decompose_fee, effective_gas_price, tx_gas_cost, FEE_MARKET_CONSENSUS_VERSION,
+    TRANSFER_GAS_COST,
+};
 use crate::error::CoreError;
 use crate::serialize::txid;
 use crate::state::contract_storage::{ContractStorageOverlay, SharedContractStorage};
@@ -241,11 +245,12 @@ fn transfer_receipt(
     tx: &Transaction,
     block: &Block,
     tx_index: u32,
+    gas_used: u64,
     value_transfers: Vec<ValueTransfer>,
 ) -> Receipt {
     Receipt {
         txid: txid(tx),
-        gas_used: 0,
+        gas_used,
         logs: Vec::new(),
         status: TxStatus::Success,
         block_height: block.index,
@@ -267,7 +272,7 @@ fn apply_genesis(
                 credit_receiver(state, transfer)?;
                 // Genesis allocations are mints (credit-only, no payer)
                 // — no value-transfer trail (S1.5-FBP05).
-                receipts.push(transfer_receipt(tx, block, tx_index as u32, Vec::new()));
+                receipts.push(transfer_receipt(tx, block, tx_index as u32, 0, Vec::new()));
             }
             Transaction::Create(_) | Transaction::Call(_) => {
                 return Err(CoreError::UnsupportedTxType {
@@ -289,6 +294,97 @@ fn validate_tx_chain_id(tx: &Transaction, chain_id: u32) -> Result<(), CoreError
     Ok(())
 }
 
+/// Gas budget a transaction reserves on insert (ADR-0039 §4). Transfers pay
+/// the fixed cost; Create/Call reserve their declared `gas_limit`.
+fn fee_reservation_gas(tx: &Transaction) -> u64 {
+    match tx {
+        Transaction::Transfer(_) => TRANSFER_GAS_COST,
+        Transaction::Create(create) => create.gas_limit,
+        Transaction::Call(call) => call.gas_limit,
+    }
+}
+
+/// Reject a transaction that could not pay its value plus the maximum fee
+/// before execution begins. The unused part of the reservation is refunded
+/// when the actual `gas_used` is known.
+fn reserve_fee(state: &State, tx: &Transaction) -> Result<(), CoreError> {
+    let gas_limit = fee_reservation_gas(tx);
+    let required = tx
+        .value()
+        .saturating_add(tx.max_fee_per_gas().saturating_mul(gas_limit));
+    let available = state.get_balance(tx.sender());
+    if available < required {
+        return Err(CoreError::InsufficientBalance {
+            sender: tx.sender().to_string(),
+            available,
+            required,
+        });
+    }
+    Ok(())
+}
+
+/// Charge the actual fee: `total` leaves the sender (the burned leg is a pure
+/// deduction, so total supply falls with no null-address credit) and only the
+/// tip reaches the miner.
+fn charge_fee(
+    state: &mut State,
+    sender: &str,
+    miner: &str,
+    total: u64,
+    tip: u64,
+) -> Result<(), CoreError> {
+    let sender_balance = state.get_balance(sender);
+    let sender_after = sender_balance
+        .checked_sub(total)
+        .ok_or(CoreError::StateOverflow)?;
+    state.set_balance(sender, sender_after);
+    if tip > 0 {
+        let miner_balance = state.get_balance(miner);
+        state.set_balance(
+            miner,
+            miner_balance
+                .checked_add(tip)
+                .ok_or(CoreError::StateOverflow)?,
+        );
+    }
+    Ok(())
+}
+
+/// Exact inverse of [`charge_fee`] for reorg rollback.
+fn refund_fee(
+    state: &mut State,
+    sender: &str,
+    miner: &str,
+    total: u64,
+    tip: u64,
+) -> Result<(), CoreError> {
+    if tip > 0 {
+        let miner_balance = state.get_balance(miner);
+        state.set_balance(
+            miner,
+            miner_balance
+                .checked_sub(tip)
+                .ok_or(CoreError::StateOverflow)?,
+        );
+    }
+    let sender_balance = state.get_balance(sender);
+    state.set_balance(
+        sender,
+        sender_balance
+            .checked_add(total)
+            .ok_or(CoreError::StateOverflow)?,
+    );
+    Ok(())
+}
+
+fn fee_paid(tx: &Transaction, base_fee: u64, receipt_gas_used: u64) -> (u64, u64, u64) {
+    let gas = tx_gas_cost(tx, receipt_gas_used);
+    let effective = effective_gas_price(tx, base_fee);
+    let total = effective.saturating_mul(gas);
+    let (burned, miner) = decompose_fee(total, base_fee, gas);
+    (total, burned, miner)
+}
+
 fn apply_non_genesis<V: VmExecutor>(
     state: &mut State,
     block: &Block,
@@ -299,6 +395,11 @@ fn apply_non_genesis<V: VmExecutor>(
     for tx in &block.transactions {
         validate_tx_chain_id(tx, chain_id)?;
     }
+
+    // S5-core-P03: the hash-committed consensus version carries the SCIP-3
+    // gate (same pattern as ADR-0038). Core never reads the node registry.
+    let fee_active = block.consensus_version >= FEE_MARKET_CONSENSUS_VERSION;
+    let base_fee = block.base_fee_per_gas;
 
     let total_supply = state.total_supply();
     // S5-core-P02: `consensus_version` is hash-committed by ADR-0037 and the
@@ -338,13 +439,18 @@ fn apply_non_genesis<V: VmExecutor>(
         &block.transactions[coinbase_index],
         block,
         coinbase_index as u32,
+        0,
         // Coinbase is a mint, not a move between accounts (S1.5-FBP05).
         Vec::new(),
     ));
 
+    let miner_address = coinbase_transfer.to.clone();
     for (tx_index, tx) in block.transactions.iter().enumerate() {
         if tx.is_coinbase() {
             continue;
+        }
+        if fee_active {
+            reserve_fee(state, tx)?;
         }
         match tx {
             Transaction::Transfer(transfer) => {
@@ -355,6 +461,7 @@ fn apply_non_genesis<V: VmExecutor>(
                     tx,
                     block,
                     tx_index as u32,
+                    if fee_active { TRANSFER_GAS_COST } else { 0 },
                     vec![ValueTransfer {
                         from: transfer.from.clone(),
                         to: transfer.to.clone(),
@@ -385,6 +492,11 @@ fn apply_non_genesis<V: VmExecutor>(
                     receipts.push(receipt);
                 }
             },
+        }
+        if fee_active {
+            let gas_used = receipts.last().map(|receipt| receipt.gas_used).unwrap_or(0);
+            let (total, _burned, miner_tip) = fee_paid(tx, base_fee, gas_used);
+            charge_fee(state, tx.sender(), &miner_address, total, miner_tip)?;
         }
     }
 
@@ -820,6 +932,16 @@ fn unapply_genesis(state: &mut State, block: &Block) -> Result<(), CoreError> {
 }
 
 fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Result<(), CoreError> {
+    // S5-core-P03: mirror the pure consensus-version gate and fee split from
+    // `apply_non_genesis`; no registry or clock access on the rollback path.
+    let fee_active = block.consensus_version >= FEE_MARKET_CONSENSUS_VERSION;
+    let miner_address = block
+        .transactions
+        .iter()
+        .find(|tx| tx.is_coinbase())
+        .and_then(Transaction::receiver)
+        .unwrap_or("")
+        .to_string();
     for tx in block.transactions.iter().rev() {
         match tx {
             Transaction::Transfer(transfer) => {
@@ -903,6 +1025,16 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
                 }
                 unapply_call_storage(state, txid(tx));
             }
+        }
+        if fee_active {
+            let gas_used = state
+                .receipts
+                .iter()
+                .find(|receipt| receipt.txid == txid(tx))
+                .map(|receipt| receipt.gas_used)
+                .unwrap_or(0);
+            let (total, _burned, miner_tip) = fee_paid(tx, block.base_fee_per_gas, gas_used);
+            refund_fee(state, tx.sender(), &miner_address, total, miner_tip)?;
         }
     }
     Ok(())
@@ -1008,6 +1140,7 @@ mod tests {
         };
         Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index,
             timestamp: 1000 + index * 600,
             transactions: txs,
@@ -1074,6 +1207,7 @@ mod tests {
         let state = State::new();
         let block = Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 1,
             timestamp: 1600,
             transactions: vec![coinbase_tx("miner", 0)],

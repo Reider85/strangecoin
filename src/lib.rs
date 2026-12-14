@@ -2327,8 +2327,29 @@ pub mod test_support {
                 inner.chain_id,
             )];
             transactions.extend(txs);
+            // S5-core-P03: crafted test blocks follow the same deterministic
+            // base-fee rule as mined blocks (no clock/RNG in the preimage).
+            let fee_active = inner.rules.expected_version(height)
+                >= strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
+            let base_fee_per_gas = if fee_active {
+                let parent_gas_used: u64 = inner
+                    .receipts
+                    .iter()
+                    .filter(|receipt| receipt.block_height == previous.index)
+                    .map(|receipt| receipt.gas_used)
+                    .sum();
+                strangecoin_core::economics::fee_market::next_base_fee(
+                    previous.base_fee_per_gas,
+                    parent_gas_used,
+                    strangecoin_core::vm::BLOCK_GAS_LIMIT,
+                    strangecoin_core::economics::fee_market::DEFAULT_BASE_FEE_FLOOR,
+                )
+            } else {
+                previous.base_fee_per_gas
+            };
             let mut block = crate::Block {
                 scip_signals,
+                base_fee_per_gas,
                 index: height,
                 timestamp: std::cmp::max(timestamp, previous.timestamp + 1),
                 transactions,

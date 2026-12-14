@@ -67,7 +67,9 @@ carry exactly one of `result` or `error`.
 |--------|-----------|-----------------|
 | `eth_chainId` | — | `0x`-quantity of `chain_id()` (invariant #10) |
 | `eth_blockNumber` | — | `0x`-quantity of `chain_info().tip_height` (never `chain_len()`) |
-| `eth_gasPrice` | — | `0x0` — fixed until Stage 5 fee market (honest note) |
+| `eth_gasPrice` | — | S5-core-P03: base fee from the tip header + median priority tip of that block (`0x0` until SCIP-3 activates) |
+| `eth_maxPriorityFeePerGas` | — | median priority tip of the tip block (same fixed nearest-rank percentile as `eth_gasPrice`) |
+| `eth_feeHistory` | `[blockCount, newestBlock, rewardPercentiles]` | deterministic `{oldestBlock, baseFeePerGas, gasUsedRatio, reward}` over ≤16 recent blocks; `gasUsedRatio` uses per-tx gas reservations (ADR-0039 FBP: historical receipts are not persisted) |
 | `eth_getBalance` | `[address, tag]` | tip balance; historical tags → `-32044` (no archive) |
 | `eth_getTransactionCount` | `[address, tag]` | confirmed nonce; mempool pending offsets are not included |
 | `eth_getBlockByNumber` | `[tag, fullTx]` | block object; `null` if absent |
@@ -230,7 +232,7 @@ stub-harness type-check/zeroed-input run is available, and CI results are
 
 - No key storage, signing or `eth_sendTransaction` implementation in the node.
 - No indexed historical logs/receipts — S4-core-P07 indexer will provide them.
-- No fee market (`eth_gasPrice` fixed at 0 until Stage 5).
+- No multidimensional fees (EIP-7706) — Stage 6+ research; EIP-1559 base fee + burn/tip is live from S5-core-P03.
 - No PoS validator set (Stage 7).
 - No RLP/EIP-2718 raw transactions.
 - No change to consensus rules, block format or storage schema.

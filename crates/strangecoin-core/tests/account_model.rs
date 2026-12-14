@@ -26,6 +26,7 @@ fn regtest_block(index: u64, transactions: Vec<Transaction>) -> Block {
     };
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: 1000 + index * 600,
         transactions: txs,

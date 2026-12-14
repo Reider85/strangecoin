@@ -66,6 +66,7 @@ fn block1_rejects_over_emission_when_disabled() {
     );
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: previous_block.index + 1,
         timestamp: 0,
         transactions: vec![transaction],
@@ -113,6 +114,7 @@ fn magic_string_sender_rejected_in_normal_block() {
     );
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: previous_block.index + 1,
         timestamp: previous_block.timestamp + 1,
         transactions: vec![fake_tx],

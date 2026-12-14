@@ -1,12 +1,12 @@
-//! # Block executor (ARCHITECT3 §3.4, component 2)
+//! # Block executor (ARCHITECT3 В§3.4, component 2)
 //!
-//! «Validate + apply» for a single block, plus block *construction* paths
+//! В«Validate + applyВ» for a single block, plus block *construction* paths
 //! (genesis, grant, mining) that moved out of the facade in S1.5-P04.
 //!
 //! Checks in `validate_and_apply`:
 //!
 //! 0. size limits (invariant #7, P12 / BUG-S1-006): the serialized block and
-//!    every signed transaction stay under `MAX_BLOCK_SIZE` / `MAX_TX_SIZE` —
+//!    every signed transaction stay under `MAX_BLOCK_SIZE` / `MAX_TX_SIZE` вЂ”
 //!    the wire-level limits now also hold for internally deserialized chains;
 //! 1. position in the chain (`index`, `previous_hash`);
 //! 2. header hash (`block.hash` over the serialized header);
@@ -16,7 +16,7 @@
 //! 6. proof of work and the retarget schedule for `block.target`;
 //! 7. transaction signatures (with the opt-in grant-block exemption);
 //! 8. state transition: coinbase emission, balances, nonces (`core::state`);
-//! 9. `state_root` commitment — mandatory after genesis (invariant #19,
+//! 9. `state_root` commitment вЂ” mandatory after genesis (invariant #19,
 //!    SCIP-0002); zero roots only under the regtest opt-in flag;
 //! 10. block gas limit (invariant #15, first enforced at Stage 1.5,
 //!     ADR-0014): `sum(CallTx.gas_limit) <= BLOCK_GAS_LIMIT` before the
@@ -33,8 +33,13 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use strangecoin_core::economics::fee_market::{
+    next_base_fee, validate_block_fees, DEFAULT_BASE_FEE_FLOOR, FEE_MARKET_CONSENSUS_VERSION,
+    TRANSFER_GAS_COST,
+};
 use strangecoin_core::state::{apply_block, compute_state_root, receipts_root, State};
 use strangecoin_core::types::{Block, Transaction};
+use strangecoin_core::vm::BLOCK_GAS_LIMIT;
 use tracing::{debug, error, info, warn};
 
 use super::blockchain_facade::Blockchain;
@@ -48,7 +53,7 @@ pub struct BlockView<'a> {
     pub now: u64,
     pub allow_grant_blocks: bool,
     /// Legacy regtest opt-in (SCIP-0002 / BUG-S1-002): accept blocks whose
-    /// header carries a zero `state_root` (no commitment). Default `false` —
+    /// header carries a zero `state_root` (no commitment). Default `false` вЂ”
     /// mainnet/testnet always require a state commitment after genesis.
     pub allow_zero_state_root: bool,
     pub expected_consensus_version: u32,
@@ -57,7 +62,7 @@ pub struct BlockView<'a> {
     /// this `chain_id`, and the coinbase reward schedule follows it.
     pub chain_id: u32,
     /// Contract code registry available to `Create`/`Call` execution
-    /// (S1.5-P14): address → WASM bytecode, reconstructed from the chain.
+    /// (S1.5-P14): address в†’ WASM bytecode, reconstructed from the chain.
     pub codes: Option<&'a HashMap<String, Vec<u8>>>,
 }
 
@@ -213,15 +218,43 @@ pub fn validate_and_apply(
         }
     }
 
+    // S5-core-P03 / ADR-0039: the header base fee must be the deterministic
+    // successor of the parent's. Parent gas usage comes from the parent
+    // state's receipts (recomputed by apply); no header `gas_used` field and
+    // no clock/RNG. Fail closed when an active-fee parent has no receipt
+    // source (e.g. a snapshot import without replayable history).
+    let fee_active = view.expected_consensus_version >= FEE_MARKET_CONSENSUS_VERSION;
+    if block.index > 0 {
+        let parent = view
+            .chain
+            .last()
+            .ok_or_else(|| invalid(block, "fee validation has no parent block"))?;
+        let parent_gas_used: u64 = parent_state
+            .receipts
+            .iter()
+            .filter(|receipt| receipt.block_height == parent.index)
+            .map(|receipt| receipt.gas_used)
+            .sum();
+        validate_block_fees(
+            parent.base_fee_per_gas,
+            parent_gas_used,
+            block,
+            BLOCK_GAS_LIMIT,
+            strangecoin_core::economics::fee_market::DEFAULT_BASE_FEE_FLOOR,
+            fee_active,
+        )?;
+    }
+
     // Invariant #15 / ADR-0014 (S1.5-P09): the block's total gas reservation
     // may not exceed the fixed block gas limit. Reserved gas is summed from
     // `Call` transactions (full `gas_limit` is held up-front) and `Create`
-    // constructor budgets (S1.5-FBP04); transfers reserve nothing.
-    enforce_block_gas_limit(&block.transactions)?;
+    // constructor budgets (S1.5-FBP04). Once SCIP-3 is active, transfers also
+    // consume the fixed `TRANSFER_GAS_COST` (ADR-0039 В§3).
+    enforce_block_gas_limit(&block.transactions, fee_active)?;
 
     let new_state = apply_and_execute(parent_state, block, view)?;
 
-    // Invariant #15 (S1.5-P15): post-execution metering — the gas actually
+    // Invariant #15 (S1.5-P15): post-execution metering вЂ” the gas actually
     // burned by the block's receipts may not exceed the limit either.
     // Per-tx `gas_used <= gas_limit` makes this implied by the reservation
     // check above; it is enforced explicitly so a metering bug cannot
@@ -253,7 +286,7 @@ pub fn validate_and_apply(
     // Invariant #18/#19 extension (S1.5-FBP07, ADR-0016): every block must
     // commit to the SMT root of its receipts. A zero root is tolerated only
     // for genesis (build-time constant; light-client proofs against the
-    // genesis header root are out of scope — genesis is trusted by pinned
+    // genesis header root are out of scope вЂ” genesis is trusted by pinned
     // hash, same as its zero state_root).
     let computed_receipts_root = receipts_root(&new_state.receipts);
     if block.receipts_root == [0u8; 32] {
@@ -285,13 +318,20 @@ pub fn validate_and_apply(
 /// is checked post-apply by [`enforce_receipt_gas_limit`] (S1.5-P15).
 pub(crate) fn enforce_block_gas_limit(
     transactions: &[Transaction],
+    fee_active: bool,
 ) -> Result<(), StrangecoinError> {
     let total: u64 = transactions
         .iter()
         .map(|tx| match tx {
             Transaction::Call(call) => call.gas_limit,
             Transaction::Create(create) => create.gas_limit,
-            Transaction::Transfer(_) => 0,
+            Transaction::Transfer(tx) => {
+                if fee_active && !tx.is_coinbase {
+                    TRANSFER_GAS_COST
+                } else {
+                    0
+                }
+            }
         })
         .sum();
     if total > strangecoin_core::vm::BLOCK_GAS_LIMIT {
@@ -394,7 +434,7 @@ fn validate_position(block: &Block, chain: &[Block]) -> Result<(), StrangecoinEr
         .ok_or_else(|| invalid(block, "parent block is missing"))?;
     // S3-P13: compare against the parent's real height, not `chain.len()`.
     // A snapshot-bootstrapped chain starts at `chain_base > 0`, so position
-    // ≠ height; `parent.index + 1` is equivalent for genesis-based chains
+    // в‰  height; `parent.index + 1` is equivalent for genesis-based chains
     // (position i always holds height i) and correct for partial ones.
     if block.index != parent.index + 1 {
         return Err(invalid(
@@ -466,6 +506,8 @@ impl Blockchain {
             Transaction::coinbase("genesis", "initial_wallet_address", 10000, self.chain_id);
         let mut genesis_block = Block {
             scip_signals: 0,
+            base_fee_per_gas:
+                strangecoin_core::economics::fee_market::REGTEST_INITIAL_BASE_FEE_PER_GAS,
             index: 0,
             timestamp: 0,
             transactions: vec![genesis_transaction],
@@ -510,11 +552,11 @@ impl Blockchain {
                 self.total_work = strangecoin_core::consensus::cumulative_work(&self.chain);
             }
             Err(e) => {
-                error!(error = %e, "Не удалось применить генезис-блок");
+                error!(error = %e, "РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРёРјРµРЅРёС‚СЊ РіРµРЅРµР·РёСЃ-Р±Р»РѕРє");
                 return;
             }
         }
-        info!("Создание генезис-блока завершено");
+        info!("РЎРѕР·РґР°РЅРёРµ РіРµРЅРµР·РёСЃ-Р±Р»РѕРєР° Р·Р°РІРµСЂС€РµРЅРѕ");
     }
 
     /// Install genesis on an empty chain (fresh DB or wire-deserialize path).
@@ -531,6 +573,7 @@ impl Blockchain {
         );
         let mut block = Block {
             scip_signals: 0,
+            base_fee_per_gas: previous_block.base_fee_per_gas,
             index: height,
             timestamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -582,10 +625,10 @@ impl Blockchain {
                 self.receipts = new_state.receipts.clone();
                 self.balances.commit(new_state);
                 self.total_work = strangecoin_core::consensus::cumulative_work(&self.chain);
-                info!(from = "initial_wallet_address", to = %wallet_address, amount, "Создан блок первичной эмиссии");
+                info!(from = "initial_wallet_address", to = %wallet_address, amount, "РЎРѕР·РґР°РЅ Р±Р»РѕРє РїРµСЂРІРёС‡РЅРѕР№ СЌРјРёСЃСЃРёРё");
             }
             Err(e) => {
-                error!(error = %e, "Не удалось применить блок первичной эмиссии к состоянию");
+                error!(error = %e, "РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРёРјРµРЅРёС‚СЊ Р±Р»РѕРє РїРµСЂРІРёС‡РЅРѕР№ СЌРјРёСЃСЃРёРё Рє СЃРѕСЃС‚РѕСЏРЅРёСЋ");
             }
         }
     }
@@ -600,7 +643,7 @@ impl Blockchain {
         }
         // Genesis-only gate: exactly one block AND it must be the real
         // genesis (S3-P13: a snapshot-bootstrapped chain can also have
-        // len 1 — its tip block at height H — and must never grant).
+        // len 1 вЂ” its tip block at height H вЂ” and must never grant).
         if self.chain.len() != 1 || self.chain[0].index != 0 {
             return Ok(false);
         }
@@ -617,7 +660,7 @@ impl Blockchain {
             _ => return Ok(false),
         };
         self.create_grant_block(wallet_address, amount);
-        info!(wallet = %wallet_address, amount, "Первому кошельку начислен первоначальный баланс");
+        info!(wallet = %wallet_address, amount, "РџРµСЂРІРѕРјСѓ РєРѕС€РµР»СЊРєСѓ РЅР°С‡РёСЃР»РµРЅ РїРµСЂРІРѕРЅР°С‡Р°Р»СЊРЅС‹Р№ Р±Р°Р»Р°РЅСЃ");
         Ok(true)
     }
 
@@ -625,8 +668,8 @@ impl Blockchain {
     ///
     /// Allocates `amount` to every address in `addresses` with a single
     /// synthetic grant block at height 1. Unlike [`Self::create_grant_block`]
-    /// the timestamp is injected (`height × fixed_delta`), so two fresh
-    /// devnets produce byte-identical blocks — required by the determinism KГ.
+    /// the timestamp is injected (`height Г— fixed_delta`), so two fresh
+    /// devnets produce byte-identical blocks вЂ” required by the determinism KР“.
     /// The existing `allow_grant_blocks` height-1 exemption covers the
     /// unsigned transfers; no consensus rule is touched (regtest only).
     pub(crate) fn create_devnet_prefund_block(
@@ -696,6 +739,7 @@ impl Blockchain {
         }
         let mut block = Block {
             scip_signals: 0,
+            base_fee_per_gas: previous.base_fee_per_gas,
             index: height,
             timestamp,
             transactions,
@@ -755,7 +799,7 @@ impl Blockchain {
         self.total_work = strangecoin_core::consensus::cumulative_work(&self.chain);
         // S5-core-P01 (ADR-0037): a closed signaling window can finalize an
         // activation. Any frozen-window conflict (deep reorg across a
-        // boundary) is fail-closed — the block stays committed but no
+        // boundary) is fail-closed вЂ” the block stays committed but no
         // activation is derived from an inconsistent window.
         if let Err(e) = self.rules.advance_scip(&self.chain, self.chain_id) {
             tracing::warn!(
@@ -773,18 +817,23 @@ impl Blockchain {
         progress_tx: mpsc::Sender<String>,
         shutdown: &Arc<AtomicBool>,
     ) -> Option<Block> {
-        info!("Начало майнинга");
+        info!("РќР°С‡Р°Р»Рѕ РјР°Р№РЅРёРЅРіР°");
         if self.mempool.is_empty() {
-            warn!("Нет транзакций для майнинга");
-            let _ = progress_tx.send("Нет транзакций для майнинга".to_string());
+            warn!("РќРµС‚ С‚СЂР°РЅР·Р°РєС†РёР№ РґР»СЏ РјР°Р№РЅРёРЅРіР°");
+            let _ =
+                progress_tx.send("РќРµС‚ С‚СЂР°РЅР·Р°РєС†РёР№ РґР»СЏ РјР°Р№РЅРёРЅРіР°".to_string());
             return None;
         }
 
         let previous_block = self.chain.last().unwrap().clone();
+        // Keep the ordering/floor input aligned with the header being built.
+        self.mempool.set_base_fee(previous_block.base_fee_per_gas);
         let transactions: Vec<Transaction> = self.mempool.get_pending(1000);
         if transactions.is_empty() {
-            warn!("Все pending_transactions уже включены в блоки");
-            let _ = progress_tx.send("Все pending_transactions уже включены в блоки".to_string());
+            warn!("Р’СЃРµ pending_transactions СѓР¶Рµ РІРєР»СЋС‡РµРЅС‹ РІ Р±Р»РѕРєРё");
+            let _ = progress_tx.send(
+                "Р’СЃРµ pending_transactions СѓР¶Рµ РІРєР»СЋС‡РµРЅС‹ РІ Р±Р»РѕРєРё".to_string(),
+            );
             return None;
         }
 
@@ -792,7 +841,7 @@ impl Blockchain {
         let height = previous_block.index + 1;
         // S5-core-P02: the authoritative gate is the registry-derived
         // consensus version; the pure core validator reads the same value
-        // from the hash-committed header (ADR-0038 §2).
+        // from the hash-committed header (ADR-0038 В§2).
         let tail_active = self.rules.expected_version(height)
             >= strangecoin_core::economics::emission::TAIL_EMISSION_CONSENSUS_VERSION;
         let coinbase_amount = crate::economics::emission::block_reward_at_height_with_gate(
@@ -827,12 +876,12 @@ impl Blockchain {
                 return None;
             }
             self.save_state();
-            info!(block = ?block, "Майнинг завершен, блок добавлен");
-            let _ = progress_tx.send("Майнинг завершен".to_string());
+            info!(block = ?block, "РњР°Р№РЅРёРЅРі Р·Р°РІРµСЂС€РµРЅ, Р±Р»РѕРє РґРѕР±Р°РІР»РµРЅ");
+            let _ = progress_tx.send("РњР°Р№РЅРёРЅРі Р·Р°РІРµСЂС€РµРЅ".to_string());
             Some(block)
         } else {
-            warn!("Майнинг не удался");
-            let _ = progress_tx.send("Майнинг не удался".to_string());
+            warn!("РњР°Р№РЅРёРЅРі РЅРµ СѓРґР°Р»СЃСЏ");
+            let _ = progress_tx.send("РњР°Р№РЅРёРЅРі РЅРµ СѓРґР°Р»СЃСЏ".to_string());
             None
         }
     }
@@ -844,7 +893,7 @@ impl Blockchain {
         progress_tx: mpsc::Sender<String>,
         shutdown: &Arc<AtomicBool>,
     ) -> Option<Block> {
-        debug!("Начало mine_block_inner");
+        debug!("РќР°С‡Р°Р»Рѕ mine_block_inner");
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -859,8 +908,28 @@ impl Blockchain {
             };
 
         let height = previous_block.index + 1;
+        // S5-core-P03: derive the header base fee from the parent, using the
+        // parent's committed receipts for gas demand (no clock/RNG/I/O).
+        let fee_active = self.rules.expected_version(height) >= FEE_MARKET_CONSENSUS_VERSION;
+        let base_fee_per_gas = if fee_active {
+            let parent_gas_used: u64 = self
+                .receipts
+                .iter()
+                .filter(|receipt| receipt.block_height == previous_block.index)
+                .map(|receipt| receipt.gas_used)
+                .sum();
+            next_base_fee(
+                previous_block.base_fee_per_gas,
+                parent_gas_used,
+                BLOCK_GAS_LIMIT,
+                DEFAULT_BASE_FEE_FLOOR,
+            )
+        } else {
+            previous_block.base_fee_per_gas
+        };
         let mut block = Block {
             scip_signals: 0,
+            base_fee_per_gas,
             index: height,
             timestamp: now.max(mtp + 1),
             transactions,
@@ -877,10 +946,10 @@ impl Blockchain {
 
         // BUG-S1-002 / SCIP-0002: mined blocks commit to their post-state
         // root; a zero root would now be rejected by validate_and_apply.
-        // S1.5-P17: mine through the VM-aware executor — the transfer-only
+        // S1.5-P17: mine through the VM-aware executor вЂ” the transfer-only
         // path rejected mempool Create/Call transactions with
         // UnsupportedTxType, making contract transactions unminable.
-        // S1.5-FBP07: the header also commits to the receipts SMT root —
+        // S1.5-FBP07: the header also commits to the receipts SMT root вЂ”
         // set before the PoW loop so the sealed hash covers it.
         let parent_state = self.balances.to_state();
         let post = {
@@ -888,7 +957,7 @@ impl Blockchain {
             match apply_and_execute(&parent_state, &block, &view) {
                 Ok(state) => state,
                 Err(e) => {
-                    error!(error = %e, "Мемпул-транзакции не применимы к состоянию");
+                    error!(error = %e, "РњРµРјРїСѓР»-С‚СЂР°РЅР·Р°РєС†РёРё РЅРµ РїСЂРёРјРµРЅРёРмС‹ Рє СЃРѕСЃС‚РѕСЏРЅРиЮ");
                     return None;
                 }
             }
@@ -918,15 +987,17 @@ impl Blockchain {
             if crate::consensus::u256_le(hash_u256, target_u256) {
                 block.hash = hash;
                 let _ = progress_tx.send(format!(
-                    "Подходящий хэш найден после {} итераций",
+                    "РџРѕРґС…РѕРґСЏС‰РёР№ С…СЌС€ РЅР°Р№РґРµРЅ РїРѕСЃР»Рµ {} РёС‚РµСЂР°С†РёР№",
                     iteration_count
                 ));
                 return Some(block);
             }
             block.nonce += 1;
             if iteration_count.is_multiple_of(10000) {
-                let _ =
-                    progress_tx.send(format!("Прогресс майнинга: {} итераций", iteration_count));
+                let _ = progress_tx.send(format!(
+                    "РџСЂРѕРіСЂРµСЃСЃ РјР°Р№РЅРёРЅРіР°: {} РёС‚РµСЂР°С†РёР№",
+                    iteration_count
+                ));
             }
         }
     }
@@ -993,7 +1064,7 @@ mod tests {
 
     #[test]
     fn empty_block_has_no_gas_usage() {
-        assert!(enforce_block_gas_limit(&[]).is_ok());
+        assert!(enforce_block_gas_limit(&[], false).is_ok());
     }
 
     #[test]
@@ -1002,13 +1073,13 @@ mod tests {
             Transaction::transfer("sc1a", "sc1b", 10, 0, 3),
             Transaction::create("sc1a", vec![0x00, 0x61, 0x73, 0x6d], Vec::new(), 0, 1, 3),
         ];
-        assert!(enforce_block_gas_limit(&txs).is_ok());
+        assert!(enforce_block_gas_limit(&txs, false).is_ok());
     }
 
     #[test]
     fn block_at_gas_limit_is_accepted() {
         let txs = vec![call_tx(BLOCK_GAS_LIMIT / 2), call_tx(BLOCK_GAS_LIMIT / 2)];
-        assert!(enforce_block_gas_limit(&txs).is_ok());
+        assert!(enforce_block_gas_limit(&txs, false).is_ok());
     }
 
     #[test]
@@ -1017,7 +1088,7 @@ mod tests {
             call_tx(BLOCK_GAS_LIMIT / 2),
             call_tx(BLOCK_GAS_LIMIT / 2 + 1),
         ];
-        let err = enforce_block_gas_limit(&txs).expect_err("sum exceeds limit");
+        let err = enforce_block_gas_limit(&txs, false).expect_err("sum exceeds limit");
         assert!(matches!(
             err,
             StrangecoinError::BlockGasLimitExceeded { total, limit }
@@ -1027,7 +1098,8 @@ mod tests {
 
     #[test]
     fn single_tx_over_gas_limit_is_rejected() {
-        let err = enforce_block_gas_limit(&[call_tx(BLOCK_GAS_LIMIT + 1)]).expect_err("over limit");
+        let err = enforce_block_gas_limit(&[call_tx(BLOCK_GAS_LIMIT + 1)], false)
+            .expect_err("over limit");
         assert!(matches!(
             err,
             StrangecoinError::BlockGasLimitExceeded { .. }

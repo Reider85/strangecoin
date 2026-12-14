@@ -30,6 +30,42 @@
 
 ---
 
+## 5.0.0 — Economy (tail emission activation, EIP-1559 fee market) + agent-economy — Unreleased
+
+**Status**: Unreleased — opened by `S5-core-P02`/`S5-core-P03` (Stage 5 in
+progress; final section + annotated tag `v5.0.0-stage5` by `S5-VER-P02`).
+All entries below are pre-mainnet breaking changes; mainnet is not launched.
+
+### Breaking (fees, S5-core-P03 / ADR-0039 / SCIP-0003)
+
+- **Header**: `base_fee_per_gas` added after `scip_signals`; `FORMAT_VERSION`
+  8 → 9, `HEADER_WIRE_LEN` 229 → 237; mainnet/testnet genesis hashes
+  regenerated. Old wire peers are rejected.
+- **Transactions**: the flat `fee` field of Transfer/Create/Call is replaced
+  by `max_fee_per_gas` + `max_priority_fee_per_gas` (EIP-1559). Fee fields are
+  part of the signed preimage and txid; all fixtures/constructors change.
+- **Consensus**: the fee market activates at the SCIP-3 height
+  (`consensus_version >= 2`). Before activation fees remain zero; after it the
+  base fee adjusts ±1/8 per block around a 50% gas target and the paid fee
+  splits into burn (supply reduction) + miner tip. Invariant #20 becomes
+  structurally enforced.
+- **Gas**: transfers consume the fixed `TRANSFER_GAS_COST = 21_000` while the
+  fee market is active (previously zero in the block gas guard/receipts).
+- **RPC/fee UX**: `eth_gasPrice`, `eth_feeHistory`, `eth_maxPriorityFeePerGas`
+  are live pure functions of chain state; `agent_estimateTaskCost` and MCP
+  `estimate_fee` now quote real base + tip. The hardcoded `FEE_SC_PER_GAS`
+  constant and the `fees_fixed_until_stage5` marker are removed.
+- **Wire/genesis**: `genesis.json` / `genesis-testnet.json` gain
+  `base_fee_per_gas_initial` and `base_fee_floor` (integer atomic units).
+
+### Already landed in this cycle
+
+- `S5-core-P01`: SCIP on-chain signaling + activation registry (ADR-0037).
+- `S5-core-P02`: tail emission activation (ADR-0038, SCIP-0004), integer
+  genesis tail-rate fields, `sc_getEmissionInfo`, WS activation events.
+
+---
+
 ## 4.0.0 — Dev-experience + AI agents (JSON-RPC, SDK, devnet, indexer, explorer, faucet, MCP hardening, ACP settlement, web UI)
 
 **Status**: Released — annotated tag `v4.0.0-stage4` (S4-VER-P02). Release asset

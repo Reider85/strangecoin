@@ -543,6 +543,7 @@ mod tests {
     ) -> BlockHeader {
         let mut header = BlockHeader {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index,
             timestamp,
             previous_hash: previous_hash.to_string(),
@@ -579,6 +580,7 @@ mod tests {
         // together with everything chained after it.
         let mut cheat = BlockHeader {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 1,
             timestamp: 2,
             previous_hash: g.hash.clone(),
@@ -609,12 +611,14 @@ mod tests {
         // Bad header: declares someone else's parent.
         let broken = BlockHeader {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             previous_hash: "11".repeat(32),
             ..mine_header(2, &"0".repeat(64), 3, &target_hex(0), [2u8; 32])
         };
         // Bad header: impossible PoW.
         let bad_pow = BlockHeader {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 3,
             target: target_hex(64),
             ..mine_header(3, &next.hash, 4, &target_hex(0), [3u8; 32])
@@ -659,6 +663,7 @@ mod tests {
         let mut other = HeaderCache::new();
         let orphan = BlockHeader {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             previous_hash: "22".repeat(32),
             ..joined
         };

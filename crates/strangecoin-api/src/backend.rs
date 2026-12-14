@@ -98,6 +98,16 @@ pub struct TxRecord {
 ///
 /// Implemented for `BlockchainFacade` in the root crate behind the
 /// `agent-api` feature (same strangler split as `McpBackend`).
+/// EIP-1559 fee quote derived from the committed tip (S5-core-P03).
+/// `active` is the SCIP-3 gate: before activation fee estimation is honest
+/// zero and no base fee is charged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeeQuote {
+    pub base_fee_per_gas: u64,
+    pub suggested_tip_per_gas: u64,
+    pub active: bool,
+}
+
 pub trait AgentBackend: Send + Sync {
     /// Confirmed balance at the current tip, atomic units.
     fn get_balance(&self, address: &str) -> u64;
@@ -141,6 +151,12 @@ pub trait AgentBackend: Send + Sync {
     /// `address`, scanned over the last `max_blocks` heights (bounded —
     /// the Stage 4 indexer S4-core-P07 replaces this scan).
     fn txs_involving(&self, address: &str, max_blocks: u64) -> Vec<TxRecord>;
+
+    /// S5-core-P03: current EIP-1559 fee quote. Default = honest
+    /// "not available" (mocks without chain state must not fabricate fees).
+    fn current_fee(&self) -> Option<FeeQuote> {
+        None
+    }
 }
 
 /// In-memory [`AgentBackend`] for tests and offline tooling — a scripted

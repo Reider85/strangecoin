@@ -27,6 +27,11 @@ pub struct Block {
     /// encoding since `FORMAT_VERSION = 8`.
     #[serde(default)]
     pub scip_signals: u64,
+    /// EIP-1559 base fee for this block (S5-core-P03, ADR-0039, SCIP-0003).
+    /// Appended after `scip_signals` since `FORMAT_VERSION = 9`. The header
+    /// commits to it; `validate_block_fees` checks it against `next_base_fee`.
+    #[serde(default)]
+    pub base_fee_per_gas: u64,
 }
 
 /// The header half of a [`Block`]: everything the canonical header encoding
@@ -51,6 +56,8 @@ pub struct BlockHeader {
     /// On-chain SCIP support bitmask (S5-core-P01, ADR-0037). Bit `n` =
     /// support for SCIP-`n` (1..=63); bit 0 unused.
     pub scip_signals: u64,
+    /// EIP-1559 base fee committed by this header (`FORMAT_VERSION = 9`).
+    pub base_fee_per_gas: u64,
 }
 
 impl Block {
@@ -68,6 +75,7 @@ impl Block {
             tx_root: self.tx_root,
             receipts_root: self.receipts_root,
             scip_signals: self.scip_signals,
+            base_fee_per_gas: self.base_fee_per_gas,
         }
     }
 
@@ -86,6 +94,7 @@ impl Block {
             tx_root: header.tx_root,
             receipts_root: header.receipts_root,
             scip_signals: header.scip_signals,
+            base_fee_per_gas: header.base_fee_per_gas,
         }
     }
 }
@@ -265,8 +274,12 @@ pub struct TransferTx {
     #[serde(rename = "receiver", default)]
     pub to: String,
     pub amount: u64,
+    /// EIP-1559 fee cap (S5-core-P03). Replaces the Stage 4 flat `fee`.
     #[serde(default)]
-    pub fee: u64,
+    pub max_fee_per_gas: u64,
+    /// EIP-1559 priority tip (S5-core-P03). Must be <= `max_fee_per_gas`.
+    #[serde(default)]
+    pub max_priority_fee_per_gas: u64,
     #[serde(default)]
     pub nonce: u64,
     #[serde(default)]
@@ -297,8 +310,12 @@ pub struct CreateTx {
     /// `constructor` export; `0` = legacy deploy without init execution.
     #[serde(default)]
     pub gas_limit: u64,
+    /// EIP-1559 fee cap (S5-core-P03). Replaces the Stage 4 flat `fee`.
     #[serde(default)]
-    pub fee: u64,
+    pub max_fee_per_gas: u64,
+    /// EIP-1559 priority tip (S5-core-P03). Must be <= `max_fee_per_gas`.
+    #[serde(default)]
+    pub max_priority_fee_per_gas: u64,
     #[serde(default)]
     pub nonce: u64,
     #[serde(default)]
@@ -319,8 +336,12 @@ pub struct CallTx {
     pub value: u64,
     #[serde(default)]
     pub gas_limit: u64,
+    /// EIP-1559 fee cap (S5-core-P03). Replaces the Stage 4 flat `fee`.
     #[serde(default)]
-    pub fee: u64,
+    pub max_fee_per_gas: u64,
+    /// EIP-1559 priority tip (S5-core-P03). Must be <= `max_fee_per_gas`.
+    #[serde(default)]
+    pub max_priority_fee_per_gas: u64,
     #[serde(default)]
     pub nonce: u64,
     #[serde(default)]
@@ -411,7 +432,8 @@ impl Transaction {
             from: from.to_string(),
             to: to.to_string(),
             amount,
-            fee: 0,
+            max_fee_per_gas: 0,
+            max_priority_fee_per_gas: 0,
             nonce,
             chain_id,
             signature: Vec::new(),
@@ -424,7 +446,8 @@ impl Transaction {
             from: from.to_string(),
             to: to.to_string(),
             amount,
-            fee: 0,
+            max_fee_per_gas: 0,
+            max_priority_fee_per_gas: 0,
             nonce: 0,
             chain_id,
             signature: Vec::new(),
@@ -450,7 +473,8 @@ impl Transaction {
             constructor_params: Vec::new(),
             endowment,
             gas_limit: 0,
-            fee: 0,
+            max_fee_per_gas: 0,
+            max_priority_fee_per_gas: 0,
             nonce,
             chain_id,
             signature: Vec::new(),
@@ -477,7 +501,8 @@ impl Transaction {
             constructor_params,
             endowment,
             gas_limit,
-            fee: 0,
+            max_fee_per_gas: 0,
+            max_priority_fee_per_gas: 0,
             nonce,
             chain_id,
             signature: Vec::new(),
@@ -499,7 +524,8 @@ impl Transaction {
             data,
             value,
             gas_limit,
-            fee: 0,
+            max_fee_per_gas: 0,
+            max_priority_fee_per_gas: 0,
             nonce,
             chain_id,
             signature: Vec::new(),
@@ -556,11 +582,26 @@ impl Transaction {
         }
     }
 
+    /// EIP-1559 fee cap. Compatibility alias: older API/UI surfaces expose a
+    /// single `fee` field; they now display the cap while the charged amount
+    /// is `effective_gas_price × gas_used` (ADR-0039 §5).
     pub fn fee(&self) -> u64 {
+        self.max_fee_per_gas()
+    }
+
+    pub fn max_fee_per_gas(&self) -> u64 {
         match self {
-            Transaction::Transfer(tx) => tx.fee,
-            Transaction::Create(tx) => tx.fee,
-            Transaction::Call(tx) => tx.fee,
+            Transaction::Transfer(tx) => tx.max_fee_per_gas,
+            Transaction::Create(tx) => tx.max_fee_per_gas,
+            Transaction::Call(tx) => tx.max_fee_per_gas,
+        }
+    }
+
+    pub fn max_priority_fee_per_gas(&self) -> u64 {
+        match self {
+            Transaction::Transfer(tx) => tx.max_priority_fee_per_gas,
+            Transaction::Create(tx) => tx.max_priority_fee_per_gas,
+            Transaction::Call(tx) => tx.max_priority_fee_per_gas,
         }
     }
 

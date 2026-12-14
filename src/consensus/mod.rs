@@ -19,6 +19,12 @@ pub struct GenesisConfig {
     pub tail_rate_den: u64,
     #[serde(default)]
     pub tail_emission_activation_height: Option<u64>,
+    /// S5-core-P03: initial EIP-1559 base fee in atomic units per gas.
+    #[serde(default = "default_initial_base_fee_per_gas")]
+    pub base_fee_per_gas_initial: u64,
+    /// S5-core-P03: hard floor for the base fee (never adjusted below).
+    #[serde(default = "default_base_fee_floor")]
+    pub base_fee_floor: u64,
     pub max_supply_pre_tail: u64,
     pub target_block_time: u64,
     pub retarget_interval: u64,
@@ -31,6 +37,14 @@ fn default_tail_rate_num() -> u64 {
 
 fn default_tail_rate_den() -> u64 {
     strangecoin_core::economics::emission::TAIL_RATE_DENOMINATOR
+}
+
+fn default_initial_base_fee_per_gas() -> u64 {
+    strangecoin_core::economics::fee_market::DEFAULT_INITIAL_BASE_FEE_PER_GAS
+}
+
+fn default_base_fee_floor() -> u64 {
+    strangecoin_core::economics::fee_market::DEFAULT_BASE_FEE_FLOOR
 }
 
 // BUG-S0-015 / SCIP-0001: no genesis private key in code.
@@ -53,6 +67,13 @@ pub fn load_genesis(path: &str) -> Result<crate::Block, crate::error::Strangecoi
     if genesis.tail_rate_den == 0 {
         return Err(crate::error::StrangecoinError::ConfigError(
             "genesis tail_rate_den must not be zero".into(),
+        ));
+    }
+    // S5-core-P03: a floor above the initial base fee would make the first
+    // adjustment snap upward; reject the genesis rather than fabricate a fee.
+    if genesis.base_fee_floor > genesis.base_fee_per_gas_initial {
+        return Err(crate::error::StrangecoinError::ConfigError(
+            "genesis base_fee_floor must not exceed base_fee_per_gas_initial".into(),
         ));
     }
 
@@ -78,6 +99,7 @@ pub fn load_genesis(path: &str) -> Result<crate::Block, crate::error::Strangecoi
 
     let mut block = crate::Block {
         scip_signals: 0,
+        base_fee_per_gas: genesis.base_fee_per_gas_initial,
         index: 0,
         timestamp: genesis.timestamp,
         transactions: vec![genesis_tx],
@@ -161,6 +183,7 @@ pub fn regtest_genesis_block(consensus_version: u32) -> crate::Block {
     target_arr.copy_from_slice(&target_bytes);
     let mut block = crate::Block {
         scip_signals: 0,
+        base_fee_per_gas: strangecoin_core::economics::fee_market::REGTEST_INITIAL_BASE_FEE_PER_GAS,
         index: 0,
         timestamp: 0,
         transactions: vec![genesis_tx],

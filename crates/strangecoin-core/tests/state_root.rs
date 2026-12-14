@@ -16,6 +16,7 @@ fn transfer(sender: &str, receiver: &str, amount: u64, nonce: u64) -> Transactio
 fn genesis_block(txs: Vec<Transaction>) -> Block {
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 0,
         timestamp: 0,
         transactions: txs,
@@ -35,6 +36,7 @@ fn transfer_block(index: u64, txs: Vec<Transaction>) -> Block {
     all_txs.extend(txs);
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: index * 600,
         transactions: all_txs,

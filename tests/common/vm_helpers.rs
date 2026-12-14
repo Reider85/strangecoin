@@ -102,6 +102,7 @@ pub fn seal(mut block: Block) -> Block {
 pub fn genesis_grant(funded: &str, amount: u64) -> Block {
     seal(Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 0,
         timestamp: 0,
         transactions: vec![Transaction::coinbase(
@@ -146,6 +147,7 @@ pub fn child_block(parent: &Block, mut transactions: Vec<Transaction>) -> Block 
     let index = parent.index + 1;
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: now_secs() + index,
         transactions,
@@ -221,6 +223,7 @@ pub fn core_block(index: u64, transactions: Vec<Transaction>) -> Block {
     all.extend(transactions);
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: 1000 + index * 600,
         transactions: all,
@@ -250,6 +253,7 @@ pub fn execution_context(callee: &str, input: Vec<u8>, gas_limit: u64) -> Execut
     ExecutionContext {
         block: BlockHeader {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 1,
             timestamp: 1_700_000_000,
             previous_hash: "0".repeat(64),

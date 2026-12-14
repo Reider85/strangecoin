@@ -45,6 +45,7 @@ fn window_headers(signaled: u64) -> Vec<BlockHeader> {
             } else {
                 0
             },
+            base_fee_per_gas: 0,
         })
         .collect()
 }
@@ -98,7 +99,27 @@ fn activation_gate_switches_reward_phase_and_event_once() {
         let expected =
             block_reward_at_height_with_gate(height, supply_before, CHAIN_ID_REGTEST, active);
 
-        let mut tx = Transaction::transfer(&addr, "recipient", 0, height - 1, CHAIN_ID_REGTEST);
+        // S5-core-P03: SCIP-3 is also active at the tail activation height.
+        // A zero-value Call to a plain EOA has `gas_used = 0`, so it keeps
+        // this P02 reward test independent of the EIP-1559 fee charge while
+        // still satisfying the mempool's base-fee floor on the fee cap.
+        let base_fee = facade
+            .chain_snapshot()
+            .last()
+            .map(|block| block.base_fee_per_gas)
+            .unwrap_or(0);
+        let mut tx = Transaction::call(
+            &addr,
+            "recipient",
+            Vec::new(),
+            0,
+            1,
+            height - 1,
+            CHAIN_ID_REGTEST,
+        );
+        if let Transaction::Call(ref mut call) = tx {
+            call.max_fee_per_gas = base_fee;
+        }
         sign_transaction(&mut tx, &keypairs[0].1);
         facade.apply_tx(tx).unwrap();
         mine_current(&facade);

@@ -22,6 +22,7 @@ use tower::ServiceExt;
 fn block(height: u64) -> Block {
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: height,
         timestamp: 100 + height,
         transactions: Vec::new(),

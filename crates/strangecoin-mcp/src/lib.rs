@@ -791,6 +791,7 @@ mod tests {
     fn block_json_is_sorted_key_canonical() {
         let block = Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 1,
             timestamp: 42,
             transactions: vec![],
@@ -817,6 +818,7 @@ mod tests {
     fn resource_pagination_is_deterministic_and_bounded() {
         let mut block = block_json(&Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 9,
             timestamp: 42,
             transactions: vec![],
@@ -841,6 +843,7 @@ mod tests {
             {
                 let mut block = block_json(&Block {
                     scip_signals: 0,
+                    base_fee_per_gas: 0,
                     index: 9,
                     timestamp: 42,
                     transactions: vec![],

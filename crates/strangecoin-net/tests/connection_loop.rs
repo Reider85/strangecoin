@@ -53,6 +53,7 @@ impl TestView {
         for index in 0..len as u64 {
             let mut header = BlockHeader {
                 scip_signals: 0,
+                base_fee_per_gas: 0,
                 index,
                 timestamp: 1_700_000_000 + index,
                 previous_hash: if index == 0 {
@@ -193,7 +194,8 @@ fn sample_tx(nonce: u64) -> Transaction {
         from: "rsc1sender".into(),
         to: "rsc1receiver".into(),
         amount: 7,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce,
         chain_id: 3,
         signature: vec![1u8; 65],
@@ -525,7 +527,8 @@ async fn compact_block_reconstructs_via_the_loop() {
         from: "rsc1miner".into(),
         to: "rsc1miner".into(),
         amount: 50,
-        fee: 0,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
         nonce: 0,
         chain_id: 3,
         signature: vec![1u8; 65],
@@ -533,6 +536,7 @@ async fn compact_block_reconstructs_via_the_loop() {
     });
     let mut block = Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index: 1,
         timestamp: 1_700_000_001,
         transactions: vec![coinbase, tx1.clone(), tx2.clone()],

@@ -282,6 +282,7 @@ mod tests {
         let h64 = |s: char| s.to_string().repeat(64);
         let mk = |i: u64, hash: &str| Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: i,
             timestamp: i,
             transactions: vec![],

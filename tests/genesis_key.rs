@@ -71,6 +71,8 @@ fn genesis_json_contains_only_public_key_material() {
         "tail_rate_num",
         "tail_rate_den",
         "tail_emission_activation_height",
+        "base_fee_per_gas_initial",
+        "base_fee_floor",
         "max_supply_pre_tail",
         "target_block_time",
         "retarget_interval",

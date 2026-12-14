@@ -25,6 +25,7 @@ use strangecoin_net::BlockchainView;
 fn synthetic_block(index: u64) -> Block {
     let mut header = BlockHeader {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: 1_700_000_000 + index,
         // Synthetic chain: every height links the same zero hash —

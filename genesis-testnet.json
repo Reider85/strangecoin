@@ -9,6 +9,8 @@
   "tail_rate_num": 6,
   "tail_rate_den": 1000,
   "tail_emission_activation_height": null,
+  "base_fee_per_gas_initial": 1000000000,
+  "base_fee_floor": 1,
   "max_supply_pre_tail": 21000000,
   "target_block_time": 600,
   "retarget_interval": 2016,

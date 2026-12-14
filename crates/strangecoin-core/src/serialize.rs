@@ -10,11 +10,16 @@ use hex;
 /// receipts, appended after `state_root`; `HEADER_WIRE_LEN` 189 → 221).
 /// v8 (S5-core-P01, ADR-0037): the header gains the `scip_signals` bitmask
 /// (8 BE bytes appended after `receipts_root`; `HEADER_WIRE_LEN` 221 → 229)
-/// for on-chain SCIP signaling. The shared version byte moves with every
-/// domain that embeds it (transactions, receipts, headers) — this also locks
-/// the receipts-domain encoding deferred in [`serialize_receipt`] (S1.5-FBP05)
-/// — so header/genesis hashes are recomputed on the bump (BUG-S1-007).
-pub const FORMAT_VERSION: u8 = 8;
+/// for on-chain SCIP signaling.
+/// v9 (S5-core-P03, ADR-0039, SCIP-0003): the header gains `base_fee_per_gas`
+/// (8 BE bytes after `scip_signals`; `HEADER_WIRE_LEN` 229 → 237) and the
+/// transaction `fee` field is replaced by `max_fee_per_gas` +
+/// `max_priority_fee_per_gas` (both BE u64). The shared version byte moves with
+/// every domain that embeds it (transactions, receipts, headers) — this also
+/// locks the receipts-domain encoding deferred in [`serialize_receipt`]
+/// (S1.5-FBP05) — so header/genesis hashes are recomputed on the bump
+/// (BUG-S1-007).
+pub const FORMAT_VERSION: u8 = 9;
 
 pub const TX_TAG_TRANSFER: u8 = 0;
 pub const TX_TAG_CREATE: u8 = 1;
@@ -40,7 +45,8 @@ pub fn serialize_transaction(tx: &Transaction) -> Vec<u8> {
             write_string(&mut out, &t.from);
             write_string(&mut out, &t.to);
             out.extend_from_slice(&t.amount.to_be_bytes());
-            out.extend_from_slice(&t.fee.to_be_bytes());
+            out.extend_from_slice(&t.max_fee_per_gas.to_be_bytes());
+            out.extend_from_slice(&t.max_priority_fee_per_gas.to_be_bytes());
             out.extend_from_slice(&t.nonce.to_be_bytes());
             out.extend_from_slice(&t.chain_id.to_be_bytes());
             out.push(t.is_coinbase as u8);
@@ -53,7 +59,8 @@ pub fn serialize_transaction(tx: &Transaction) -> Vec<u8> {
             write_string(&mut out, &encode_constructor_params(&t.constructor_params));
             out.extend_from_slice(&t.endowment.to_be_bytes());
             out.extend_from_slice(&t.gas_limit.to_be_bytes());
-            out.extend_from_slice(&t.fee.to_be_bytes());
+            out.extend_from_slice(&t.max_fee_per_gas.to_be_bytes());
+            out.extend_from_slice(&t.max_priority_fee_per_gas.to_be_bytes());
             out.extend_from_slice(&t.nonce.to_be_bytes());
             out.extend_from_slice(&t.chain_id.to_be_bytes());
         }
@@ -64,7 +71,8 @@ pub fn serialize_transaction(tx: &Transaction) -> Vec<u8> {
             write_bytes(&mut out, &t.data);
             out.extend_from_slice(&t.value.to_be_bytes());
             out.extend_from_slice(&t.gas_limit.to_be_bytes());
-            out.extend_from_slice(&t.fee.to_be_bytes());
+            out.extend_from_slice(&t.max_fee_per_gas.to_be_bytes());
+            out.extend_from_slice(&t.max_priority_fee_per_gas.to_be_bytes());
             out.extend_from_slice(&t.nonce.to_be_bytes());
             out.extend_from_slice(&t.chain_id.to_be_bytes());
         }
@@ -155,11 +163,12 @@ pub fn serialize_header(header: &BlockHeader) -> Vec<u8> {
     out.extend_from_slice(&header.state_root);
     out.extend_from_slice(&header.receipts_root);
     out.extend_from_slice(&header.scip_signals.to_be_bytes());
+    out.extend_from_slice(&header.base_fee_per_gas.to_be_bytes());
     out
 }
 
 /// Byte length of [`serialize_header`] output.
-pub const HEADER_WIRE_LEN: usize = 1 + 8 + 8 + 32 + 32 + 32 + 8 + 4 + 32 + 32 + 8;
+pub const HEADER_WIRE_LEN: usize = 1 + 8 + 8 + 32 + 32 + 32 + 8 + 4 + 32 + 32 + 8 + 8;
 
 /// PoW hash of a header: `blake3(serialize_header(header))`.
 pub fn header_hash(header: &BlockHeader) -> [u8; 32] {
@@ -199,6 +208,7 @@ pub fn deserialize_header(bytes: &[u8]) -> Result<BlockHeader, &'static str> {
     receipts_root.copy_from_slice(&bytes[offset..offset + 32]);
     offset += 32;
     let scip_signals = read_u64_be(bytes, &mut offset)?;
+    let base_fee_per_gas = read_u64_be(bytes, &mut offset)?;
     debug_assert_eq!(offset, HEADER_WIRE_LEN);
 
     let mut header = BlockHeader {
@@ -213,6 +223,7 @@ pub fn deserialize_header(bytes: &[u8]) -> Result<BlockHeader, &'static str> {
         tx_root,
         receipts_root,
         scip_signals,
+        base_fee_per_gas,
     };
     header.hash = hex::encode(header_hash(&header));
     Ok(header)
@@ -421,7 +432,8 @@ fn deserialize_unsigned_body(
             let from = read_string(bytes, offset)?;
             let to = read_string(bytes, offset)?;
             let amount = read_u64_be(bytes, offset)?;
-            let fee = read_u64_be(bytes, offset)?;
+            let max_fee_per_gas = read_u64_be(bytes, offset)?;
+            let max_priority_fee_per_gas = read_u64_be(bytes, offset)?;
             let nonce = read_u64_be(bytes, offset)?;
             let chain_id = read_u32_be(bytes, offset)?;
             if *offset >= bytes.len() {
@@ -433,7 +445,8 @@ fn deserialize_unsigned_body(
                 from,
                 to,
                 amount,
-                fee,
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
                 nonce,
                 chain_id,
                 signature: Vec::new(),
@@ -448,7 +461,8 @@ fn deserialize_unsigned_body(
             let constructor_params = decode_constructor_params(&constructor_params_raw)?;
             let endowment = read_u64_be(bytes, offset)?;
             let gas_limit = read_u64_be(bytes, offset)?;
-            let fee = read_u64_be(bytes, offset)?;
+            let max_fee_per_gas = read_u64_be(bytes, offset)?;
+            let max_priority_fee_per_gas = read_u64_be(bytes, offset)?;
             let nonce = read_u64_be(bytes, offset)?;
             let chain_id = read_u32_be(bytes, offset)?;
             Ok(Transaction::Create(CreateTx {
@@ -458,7 +472,8 @@ fn deserialize_unsigned_body(
                 constructor_params,
                 endowment,
                 gas_limit,
-                fee,
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
                 nonce,
                 chain_id,
                 signature: Vec::new(),
@@ -470,7 +485,8 @@ fn deserialize_unsigned_body(
             let data = read_bytes(bytes, offset)?;
             let value = read_u64_be(bytes, offset)?;
             let gas_limit = read_u64_be(bytes, offset)?;
-            let fee = read_u64_be(bytes, offset)?;
+            let max_fee_per_gas = read_u64_be(bytes, offset)?;
+            let max_priority_fee_per_gas = read_u64_be(bytes, offset)?;
             let nonce = read_u64_be(bytes, offset)?;
             let chain_id = read_u32_be(bytes, offset)?;
             Ok(Transaction::Call(CallTx {
@@ -479,7 +495,8 @@ fn deserialize_unsigned_body(
                 data,
                 value,
                 gas_limit,
-                fee,
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
                 nonce,
                 chain_id,
                 signature: Vec::new(),
@@ -668,6 +685,7 @@ mod tests {
     fn test_serialize_block_header_deterministic() {
         let block = Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 1,
             timestamp: 1234567890,
             transactions: vec![],
@@ -690,6 +708,7 @@ mod tests {
     fn test_block_hash_deterministic() {
         let block = Block {
             scip_signals: 0,
+            base_fee_per_gas: 0,
             index: 1,
             timestamp: 1234567890,
             transactions: vec![],

@@ -76,4 +76,13 @@ pub enum CoreError {
     InvalidGasLimit { reason: String },
     #[error("vm execution failed: {0}")]
     VmExecution(#[from] crate::vm::VmError),
+    /// S5-core-P03: invalid EIP-1559 transaction fee fields.
+    #[error("invalid fee fields: {reason}")]
+    InvalidFeeFields { reason: String },
+    /// S5-core-P03: header base fee does not equal `next_base_fee(parent…)`.
+    #[error("base fee mismatch: expected {expected}, got {got}")]
+    BaseFeeMismatch { expected: u64, got: u64 },
+    /// S5-core-P03: invariant #20 violation (burn + tip != total fees).
+    #[error("fee invariant #20 violated: burned {burned} + miner {miner} != total {total}")]
+    FeeInvariantViolation { burned: u64, miner: u64, total: u64 },
 }

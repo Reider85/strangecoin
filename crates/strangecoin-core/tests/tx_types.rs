@@ -300,7 +300,11 @@ fn serde_legacy_flat_json_deserializes_as_transfer() {
             assert_eq!(t.from, "alice");
             assert_eq!(t.to, "bob");
             assert_eq!(t.amount, 100);
-            assert_eq!(t.fee, 0, "legacy blobs without fee default to 0");
+            assert_eq!(
+                t.max_fee_per_gas, 0,
+                "legacy blobs without fee default to 0"
+            );
+            assert_eq!(t.max_priority_fee_per_gas, 0);
             assert_eq!(t.nonce, 1);
             assert_eq!(t.chain_id, 3);
             assert_eq!(t.signature, vec![1, 2]);
@@ -356,6 +360,7 @@ fn regtest_block(index: u64, transactions: Vec<Transaction>) -> Block {
     };
     Block {
         scip_signals: 0,
+        base_fee_per_gas: 0,
         index,
         timestamp: 1000 + index * 600,
         transactions: txs,
@@ -453,13 +458,14 @@ fn variant_structs_are_constructible() {
         from: "a".into(),
         to: "b".into(),
         amount: 1,
-        fee: 2,
+        max_fee_per_gas: 2,
+        max_priority_fee_per_gas: 0,
         nonce: 3,
         chain_id: 4,
         signature: vec![],
         is_coinbase: false,
     };
-    assert_eq!(t.fee, 2);
+    assert_eq!(t.max_fee_per_gas, 2);
 
     let c = CreateTx {
         from: "a".into(),
@@ -468,7 +474,8 @@ fn variant_structs_are_constructible() {
         constructor_params: vec![],
         endowment: 3,
         gas_limit: 7,
-        fee: 4,
+        max_fee_per_gas: 4,
+        max_priority_fee_per_gas: 0,
         nonce: 5,
         chain_id: 6,
         signature: vec![],
@@ -483,7 +490,8 @@ fn variant_structs_are_constructible() {
         data: vec![1],
         value: 2,
         gas_limit: 3,
-        fee: 4,
+        max_fee_per_gas: 4,
+        max_priority_fee_per_gas: 0,
         nonce: 5,
         chain_id: 6,
         signature: vec![],
