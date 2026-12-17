@@ -89,7 +89,7 @@ jobs:
     steps:
       - name: Free disk space (hosted Linux only)
         if: ${{ !vars.RUNS_ON }}
-        uses: jlumbroso/free-disk-space@v1.3.1
+        uses: jlumbroso/free-disk-space@v2.0.0
         with:
           tool-cache: false
           large-packages: false
@@ -181,7 +181,7 @@ jobs:
       # set ([GITHUB-P06]), where this Action cannot run.
       - name: Free disk space (hosted Linux only)
         if: ${{ !vars.RUNS_ON }}
-        uses: jlumbroso/free-disk-space@v1.3.1
+        uses: jlumbroso/free-disk-space@v2.0.0
         with:
           tool-cache: false # keep Node/Python for the TS/Python SDK gates
           # large-packages:false keeps llvm/clang: librocksdb-sys runs bindgen
@@ -550,7 +550,7 @@ jobs:
       # llvm-cov build is equally disk-heavy on the hosted runner.
       - name: Free disk space (hosted Linux only)
         if: ${{ !vars.RUNS_ON }}
-        uses: jlumbroso/free-disk-space@v1.3.1
+        uses: jlumbroso/free-disk-space@v2.0.0
         with:
           tool-cache: false
           # large-packages:false keeps llvm/clang for librocksdb-sys bindgen
