@@ -1,9 +1,9 @@
 # THREAT_MODEL.md — Strangecoin Threat Model (STRIDE)
 
-**Версия:** 4.0 (S4-VER-P01)
-**Дата:** 2026-12-08
-**Статус:** Stage 4 complete (все треки закрыты) — wire snapshot-векторы `V-48..V-50` добавлены в S4-res-P01; witness-v2 `V-51/V-52` — в S4-res-P03; dev-experience surface `V-53..V-60` — в S4-VER-P01 (MCP — AI-P07; Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
-**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c) + `analytics/prompt-stage4.md` S4-res-P01 (V-48..V-50 — wire snapshot eclipse/flood/freshness) + `analytics/prompt-stage4.md` S4-res-P03 (V-51/V-52 — witness-v2 proof forgery / verify-path gas exhaustion) + `analytics/prompt-stage4.md` S4-VER-P01 (V-53..V-60 — JSON-RPC/WS, MCP session abuse, ACP relay, faucet, indexer, web XSS/CORS, npm supply-chain)
+**Версия:** 4.1 (S5-core-P04)
+**Дата:** 2026-12-17
+**Статус:** Stage 4 complete + Stage 5 in progress — threshold-encryption ключевой-держатель вектор `V-61` добавлен в S5-core-P04 (ADR-0040); wire snapshot-векторы `V-48..V-50` добавлены в S4-res-P01; witness-v2 `V-51/V-52` — в S4-res-P03; dev-experience surface `V-53..V-60` — в S4-VER-P01 (MCP — AI-P07; Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
+**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c) + `analytics/prompt-stage4.md` S4-res-P01 (V-48..V-50 — wire snapshot eclipse/flood/freshness) + `analytics/prompt-stage4.md` S4-res-P03 (V-51/V-52 — witness-v2 proof forgery / verify-path gas exhaustion) + `analytics/prompt-stage4.md` S4-VER-P01 (V-53..V-60 — JSON-RPC/WS, MCP session abuse, ACP relay, faucet, indexer, web XSS/CORS, npm supply-chain) + `analytics/prompt-stage5.md` S5-core-P04 (V-61 — threshold encryption key-holder abuse / premature decryption, ADR-0040)
 **Связанные документы:** `INCIDENT_RESPONSE.md`, `ARCHITECT3.md`, `ROADMAP3.md`, `docs/stage1/INVARIANTS_ENFORCED.md`, `docs/stage1.5/INVARIANTS_ENFORCED.md`, `docs/stage1.5/THREAT_MODEL_STAGE1_5.md`, `docs/stage2/INVARIANTS_ENFORCED.md`, `docs/stage2/THREAT_MODEL_STAGE2.md`, `docs/stage2/RESIDUAL_RISKS_STAGE3_PLUS.md`, `docs/stage3/INVARIANTS_ENFORCED.md`, `docs/stage3/THREAT_MODEL_STAGE3.md`, `docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md`, `docs/stage4/INVARIANTS_ENFORCED.md`, `docs/stage4/THREAT_MODEL_STAGE4.md`, `docs/stage4/RESIDUAL_RISKS_STAGE5_PLUS.md`, `fuzz/README.md`
 
 ---
@@ -1205,6 +1205,23 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | **Код** | `tools/*/package-lock.json`, `.github/workflows/{ci.yml,pages.yml}`, `docs/ADR/0036-web-ui-stack.md` |
 | **Тест** | CI jobs `web-ui`/`agent-console-web`/`faucet-web`: `npm ci`, `npm test`, `npm run i18n:check`, `npm run axe`, `npm audit --audit-level=high`; CI-only |
 
+### 5e. Stage 5 threshold-encryption mempool (добавлено S5-core-P04)
+
+#### V-61: Threshold Key Holder Abuse / Premature Decryption
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-61 |
+| **Название** | Злоупотребление доверенным key holder / преждевременная расшифровка sealed-мемпула |
+| **STRIDE** | Information Disclosure / Elevation of Privilege |
+| **Описание** | v1 encrypted mempool использует одного доверенного key holder (subkey из node keystore): компрометация ключа/seed или сговор с майнером позволяют расшифровать payload до inclusion+N и вернуть frontrunning (V-8) / sandwich (V-10). Также: forged/malformed sealed-конверт, replay по ciphertext-txid, преждевременный reveal (< H+N), повторный reveal, oversize payload, подмена открытого fee bid. |
+| **Stage 5 Mitigation (S5-core-P04, ADR-0040)** | **Mitigated (v1, bounded).** Envelope AEAD ChaCha20-Poly1305 (ключ из node keystore subkey, не из config; tampered tag/AAD → reject); `txid = blake3(ciphertext || salt)` (инвариант #12, dedup/replay pre-decrypt); fee floor SCIP-0003 до расшифровки; signature/nonce/balance — только после расшифровки; height-based reveal boundary (`SEALED_REVEAL_DELAY = 2`) + node-level carrier existence/uniqueness проверка; isolated `Decryptor` seam (mining path не видит plaintext до H+N, тест через mock); nonce-commitment + fee-bid binding; malformed/oversize → fail-closed + peer score; invalid-decrypt → `SealedInvalid` receipt (не success, майнер не получает fee); mode opt-in default off, mainnet/testnet fail-closed. **Residual (honest):** DKG/threshold key ceremony — Stage 6+; v1 доверяет key holder (ранняя расшифровка/сговор возможны при компрометации ключа); PoW без slashing — только потеря fee; stateless witness пути не покрывают sealed/reveal. |
+| **Stage** | S5-core-P04 (Stage 5) |
+| **Residual Risk** | Средний (v1 trusted holder) → Stage 6+ DKG. Компрометация node seed = компрометация key holder; mainnet до DKG — только opt-in. |
+| **Monitoring** | Reveal-invalid rate, `SealedPending` age > N (stuck carrier), malformed envelope rejects, peer scoring события, encrypted_mode аудит конфигурации. |
+| **Код** | `docs/ADR/0040-threshold-encryption-mempool.md`, `docs/SCIP/scip-0005-threshold-mempool.md`, `crates/strangecoin-core/src/mempool/encrypted.rs`, `src/mempool/encrypted.rs`, `crates/strangecoin-net/src/protocol/encrypted.rs` |
+| **Тест** | `crates/strangecoin-core/tests/encrypted_envelope.rs`, `tests/encrypted_mempool.rs` (isolation/invalid-decrypt/replay/malformed), `fuzz/encrypted_envelope_decode` (CI-only) |
+
 ---
 
 ## 6. Mitigations Map
@@ -1321,6 +1338,12 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | **S4-res-P04** | V-23/V-27/V-46 adjacent (wallet crate, LevelDB window closed, ops-packaging) |
 | **S4-VER-P01** | V-53..V-60 (документирование Surface + regression 30 инвариантов — `docs/stage4/INVARIANTS_ENFORCED.md`) |
 
+### 6.2f Prompt → Vector Mapping (Stage 5, добавлено S5-core-P04)
+
+| Prompt | Векторы, которые он mitigates |
+|--------|------------------------------|
+| **S5-core-P04** | V-61 (threshold key holder / premature decryption; sealed envelope tamper/replay/oversize; isolation + honest `SealedInvalid`) |
+
 ### 6.3 Coverage Matrix
 
 | STRIDE Category | Covered by Stage 0 | Covered by Stage 1 | Covered by Stage 1.5 | Covered by Stage 2 | Added by Stage 3/4 | Residual (deferred) |
@@ -1397,6 +1420,7 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | V-58 (indexer reorg) | `crates/strangecoin-indexer/src/{service,store,schema}.rs` | `tests/indexer.rs` (3) + unit `schema.rs`/`graphql.rs` (format guard + determinism) | green — **S4-core-P07 (S4-VER-P01 audit)**, инвариант #30; FBP — ACP lifecycle projections |
 | V-59 (web XSS/CORS) | SPA escaping + `allowed_origins` + design-token gate | CI `web-ui`/`agent-console-web`/`faucet-web` (vitest 21/27/16, axe 0 critical), `tests/{faucet_explorer_e2e,agent_console_e2e}.rs` | green — **S4-ui-P01..P04**; CI-only на хосте |
 | V-60 (npm supply-chain) | exact pins + lockfiles + `npm ci`/`npm audit` | CI jobs выше (`npm audit --audit-level=high`, lockfile drift) | green — **S4-ui-P01..P03**; CI-only на хосте |
+| V-61 (threshold key holder / premature decrypt) | `core::mempool::encrypted` + node `EncryptedMempool` + `Decryptor` seam + net tag `0x19`/cap `0x80` | `crates/strangecoin-core/tests/encrypted_envelope.rs`, `tests/encrypted_mempool.rs`, fuzz `encrypted_envelope_decode` (CI-only) | green — **S5-core-P04**; DKG residual Stage 6+ |
 
 **Итого gaps:** 2 вектора без полных тестов (V-03, V-28). Из них:
 - V-03, V-28 — требуют интеграционных/unit-тестов (не закрыты Stage 1/1.5/2)
