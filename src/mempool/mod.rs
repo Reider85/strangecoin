@@ -33,25 +33,40 @@ pub struct Mempool {
     /// as the insert floor and for effective-price ordering; 0 before the
     /// first update (pre-activation chains have no fee floor).
     base_fee_per_gas: u64,
+    fee_active: bool,
 }
 
-/// S5-core-P03: the "feerate" reported by the mempool is the EIP-1559
-/// priority tip (atomic units per gas); the old serialized-length proxy is
-/// gone because it could not express a real fee bid.
-pub fn feerate_micro(tx: &Transaction) -> u64 {
-    tx.max_priority_fee_per_gas()
+fn signed_len(tx: &Transaction) -> u64 {
+    strangecoin_core::serialize::serialize_transaction_signed(tx).len() as u64
 }
 
-/// Old tip Г— (1 + RBF_MIN_DELTA_BPS/10000), integer-only.
-fn required_feerate_micro(old: &Transaction) -> u64 {
-    old.max_priority_fee_per_gas() * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS) / RBF_BPS_DENOMINATOR
+pub fn feerate_micro(tx: &Transaction, fee_active: bool) -> u64 {
+    if fee_active {
+        tx.max_priority_fee_per_gas()
+    } else {
+        1_000_000 / signed_len(tx).max(1)
+    }
 }
 
-/// BIP-125-style RBF by tip: `new_tip Г— DENOM >= old_tip Г— (DENOM + О”)`.
-/// Integer cross-multiplication вЂ” no `f64`, no rounding drift.
-fn feerate_bump_ok(old: &Transaction, new: &Transaction) -> bool {
-    new.max_priority_fee_per_gas() * RBF_BPS_DENOMINATOR
-        >= old.max_priority_fee_per_gas() * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS)
+fn required_feerate_micro(old: &Transaction, fee_active: bool) -> u64 {
+    if fee_active {
+        old.max_priority_fee_per_gas() * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS)
+            / RBF_BPS_DENOMINATOR
+    } else {
+        1_000_000 * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS)
+            / (RBF_BPS_DENOMINATOR * signed_len(old).max(1))
+    }
+}
+
+fn feerate_bump_ok(old: &Transaction, new: &Transaction, fee_active: bool) -> bool {
+    if !fee_active {
+        return signed_len(old) * RBF_BPS_DENOMINATOR
+            >= signed_len(new) * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS);
+    }
+    let old_tip = old.max_priority_fee_per_gas();
+    let new_tip = new.max_priority_fee_per_gas();
+    new_tip > old_tip
+        && new_tip * RBF_BPS_DENOMINATOR >= old_tip * (RBF_BPS_DENOMINATOR + RBF_MIN_DELTA_BPS)
 }
 
 impl Mempool {
@@ -62,6 +77,7 @@ impl Mempool {
             by_sender: HashMap::new(),
             generations: HashMap::new(),
             base_fee_per_gas: 0,
+            fee_active: false,
         }
     }
 
@@ -70,6 +86,10 @@ impl Mempool {
     /// a clock or a fee oracle.
     pub fn set_base_fee(&mut self, base_fee_per_gas: u64) {
         self.base_fee_per_gas = base_fee_per_gas;
+    }
+
+    pub fn set_fee_active(&mut self, fee_active: bool) {
+        self.fee_active = fee_active;
     }
 
     /// РљРѕРЅС„Р»РёРєС‚СѓСЋС‰РёРµ tx (С‚Р° Р¶Рµ sender + nonce) Рё РёС… Р·Р°РІРёСЃРёРјРѕСЃС‚Рё вЂ” tx С‚РѕР№ Р¶Рµ
@@ -97,10 +117,7 @@ impl Mempool {
         }
 
         verify_transaction(&tx)?;
-        // S5-core-P03: fail closed on malformed fee fields and on a fee cap
-        // below the current base fee (the old `min_relay_fee` becomes a base
-        // fee floor). The zero base fee keeps pre-activation chains open.
-        validate_tx_fee_fields(&tx, self.base_fee_per_gas, self.base_fee_per_gas > 0)?;
+        validate_tx_fee_fields(&tx, self.base_fee_per_gas, self.fee_active)?;
 
         if tx.chain_id() != self.chain_id {
             return Err(StrangecoinError::InvalidChainId {
@@ -127,10 +144,10 @@ impl Mempool {
             .get(&conflict_id)
             .expect("mempool invariant: by_sender entry must be in txs");
 
-        if !feerate_bump_ok(conflict_tx, &tx) {
+        if !feerate_bump_ok(conflict_tx, &tx, self.fee_active) {
             return Err(StrangecoinError::RbfFeerateTooLow {
-                needed: required_feerate_micro(conflict_tx),
-                got: feerate_micro(&tx),
+                needed: required_feerate_micro(conflict_tx, self.fee_active),
+                got: feerate_micro(&tx, self.fee_active),
             });
         }
 
@@ -290,6 +307,51 @@ mod tests {
     }
 
     #[test]
+    fn seeded_base_fee_does_not_enable_the_fee_gate_before_activation() {
+        let (addr, key) = generate_keypair();
+        let mut pool = Mempool::new(CHAIN);
+        pool.set_base_fee(512);
+        assert!(!pool.fee_active);
+        let mut tx = Transaction::transfer(&addr, "recipient", 100, 1, CHAIN);
+        sign_transaction(&mut tx, &key);
+        assert_eq!(
+            pool.insert(tx, &funded_account(1_000, 0)).unwrap(),
+            InsertOutcome::Accepted
+        );
+    }
+
+    #[test]
+    fn fee_cap_below_base_fee_rejected_after_activation() {
+        let (addr, key) = generate_keypair();
+        let mut pool = Mempool::new(CHAIN);
+        pool.set_base_fee(512);
+        pool.set_fee_active(true);
+        let mut tx = Transaction::transfer(&addr, "recipient", 100, 1, CHAIN);
+        sign_transaction(&mut tx, &key);
+        let err = pool.insert(tx, &funded_account(1_000, 0)).unwrap_err();
+        assert!(
+            matches!(err, StrangecoinError::InvalidBlock(ref m) if m.contains("below base fee")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn priority_above_cap_is_rejected_even_before_activation() {
+        let (addr, key) = generate_keypair();
+        let mut pool = Mempool::new(CHAIN);
+        let mut tx = Transaction::transfer(&addr, "recipient", 100, 1, CHAIN);
+        if let Transaction::Transfer(ref mut inner) = tx {
+            inner.max_priority_fee_per_gas = 1;
+        }
+        sign_transaction(&mut tx, &key);
+        let err = pool.insert(tx, &funded_account(1_000, 0)).unwrap_err();
+        assert!(
+            matches!(err, StrangecoinError::InvalidBlock(ref m) if m.contains("invalid fee fields")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
     fn create_accepted() {
         let (addr, key) = generate_keypair();
         let mut pool = Mempool::new(CHAIN);
@@ -351,6 +413,41 @@ mod tests {
         pool.insert(tx.clone(), &funded_account(1_000, 0)).unwrap();
         let err = pool.insert(tx, &funded_account(1_000, 0)).unwrap_err();
         assert!(matches!(err, StrangecoinError::DuplicateTx), "{err:?}");
+    }
+
+    #[test]
+    fn equal_tip_replacement_is_rejected() {
+        let (addr, key) = generate_keypair();
+        let mut pool = Mempool::new(CHAIN);
+        pool.set_fee_active(true);
+        let mut first = Transaction::transfer(&addr, "receiver1", 100, 1, CHAIN);
+        sign_transaction(&mut first, &key);
+        pool.insert(first, &funded_account(1_000, 0)).unwrap();
+        let mut replay = Transaction::transfer(&addr, "receiver2", 100, 1, CHAIN);
+        sign_transaction(&mut replay, &key);
+        let err = pool.insert(replay, &funded_account(1_000, 0)).unwrap_err();
+        assert!(
+            matches!(err, StrangecoinError::RbfFeerateTooLow { .. }),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn pre_activation_lower_length_feerate_replacement_is_rejected() {
+        let (addr, key) = generate_keypair();
+        let mut pool = Mempool::new(CHAIN);
+        let mut first = Transaction::transfer(&addr, &"x".repeat(50), 100, 1, CHAIN);
+        sign_transaction(&mut first, &key);
+        pool.insert(first, &funded_account(1_000, 0)).unwrap();
+        let mut replacement = Transaction::transfer(&addr, &"y".repeat(500), 100, 1, CHAIN);
+        sign_transaction(&mut replacement, &key);
+        let err = pool
+            .insert(replacement, &funded_account(1_000, 0))
+            .unwrap_err();
+        assert!(
+            matches!(err, StrangecoinError::RbfFeerateTooLow { .. }),
+            "{err:?}"
+        );
     }
 
     #[test]

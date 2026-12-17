@@ -826,8 +826,11 @@ impl Blockchain {
         }
 
         let previous_block = self.chain.last().unwrap().clone();
+        let height = previous_block.index + 1;
         // Keep the ordering/floor input aligned with the header being built.
         self.mempool.set_base_fee(previous_block.base_fee_per_gas);
+        self.mempool
+            .set_fee_active(self.rules.expected_version(height) >= FEE_MARKET_CONSENSUS_VERSION);
         let transactions: Vec<Transaction> = self.mempool.get_pending(1000);
         if transactions.is_empty() {
             warn!("Р’СЃРµ pending_transactions СѓР¶Рµ РІРєР»СЋС‡РµРЅС‹ РІ Р±Р»РѕРєРё");
@@ -838,7 +841,6 @@ impl Blockchain {
         }
 
         let total_supply = self.balances.total_supply();
-        let height = previous_block.index + 1;
         // S5-core-P02: the authoritative gate is the registry-derived
         // consensus version; the pure core validator reads the same value
         // from the hash-committed header (ADR-0038 В§2).

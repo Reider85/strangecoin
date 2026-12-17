@@ -240,12 +240,28 @@ fn tampered_base_fee_is_rejected_by_consensus() {
 }
 
 #[test]
+fn seeded_regtest_base_fee_does_not_gate_transactions_before_scip3() {
+    let dir = TestDir::new("eip1559-pre-activation");
+    let facade = create_test_blockchain(dir.path());
+    assert_eq!(facade.tip().unwrap().base_fee_per_gas, 512);
+    let (addr, key) = generate_keypair();
+    facade.with_state_cache_mut(|sc| sc.credit(&addr, 1_000_000));
+    let mut tx = Transaction::transfer(&addr, "recipient", 100, 1, CHAIN_ID_REGTEST);
+    sign_transaction(&mut tx, &key);
+    facade
+        .apply_tx(tx)
+        .expect("zero-fee tx must be admitted before SCIP-3 activation");
+    assert_eq!(facade.mempool_len(), 1);
+}
+
+#[test]
 fn rbf_replaces_by_tip_not_by_serialized_length() {
     let keypairs = generate_keypairs(1);
     let sender = keypairs[0].0.clone();
     let account = Account::eoa(10_000_000, 0);
     let mut pool = Mempool::new(CHAIN_ID_REGTEST);
     pool.set_base_fee(100);
+    pool.set_fee_active(true);
 
     let mut original = Transaction::transfer(&sender, "receiver", 10, 1, CHAIN_ID_REGTEST);
     if let Transaction::Transfer(ref mut tx) = original {

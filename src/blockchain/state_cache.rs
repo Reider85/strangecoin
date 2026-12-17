@@ -11,6 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde::Serialize;
+use strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
 use strangecoin_core::state::{unapply_block, State};
 use strangecoin_core::types::{Block, Transaction};
 use strangecoin_storage::{Cf, StorageEngine, WriteBatchOp};
@@ -825,9 +826,14 @@ impl Blockchain {
         }
         // S5-core-P03: the fee floor follows the committed tip header, not a
         // clock or an oracle; refresh it before every insert.
-        if let Some(tip) = self.chain.last() {
-            self.mempool.set_base_fee(tip.base_fee_per_gas);
-        }
+        let (next_height, base_fee) = match self.chain.last() {
+            Some(tip) => (tip.index + 1, tip.base_fee_per_gas),
+            None => (0, 0),
+        };
+        self.mempool.set_base_fee(base_fee);
+        self.mempool.set_fee_active(
+            self.rules.expected_version(next_height) >= FEE_MARKET_CONSENSUS_VERSION,
+        );
         let account_state = self.balances.get(transaction.sender()).unwrap_or_default();
         let outcome = self.mempool.insert(transaction, &account_state)?;
         info!(
