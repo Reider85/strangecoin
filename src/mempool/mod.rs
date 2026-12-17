@@ -1,3 +1,5 @@
+pub mod encrypted;
+
 use crate::consensus::verify_transaction;
 use crate::error::StrangecoinError;
 use crate::{AccountState, Transaction};
@@ -111,6 +113,21 @@ impl Mempool {
         tx: Transaction,
         account_state: &AccountState,
     ) -> Result<InsertOutcome, StrangecoinError> {
+        // S5-core-P04 (ADR-0040 §6): the sealed path has its own pool; the
+        // plain pool never accepts carriers or reveals along the normal
+        // sender/nonce/RBF pipeline.
+        if tx.is_sealed() {
+            return Err(StrangecoinError::InvalidBlock(
+                "sealed transaction requires the encrypted mempool path (sc_sendSealedTransaction)"
+                    .into(),
+            ));
+        }
+        if tx.is_reveal() {
+            return Err(StrangecoinError::InvalidBlock(
+                "reveal transactions are released by the trusted key holder at H + SEALED_REVEAL_DELAY"
+                    .into(),
+            ));
+        }
         let tx_id = txid(&tx);
         if self.txs.contains_key(&tx_id) {
             return Err(StrangecoinError::DuplicateTx);

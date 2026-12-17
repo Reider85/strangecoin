@@ -4,12 +4,19 @@ use crate::state::ContractStorageMap;
 use crate::vm::error::VmError;
 
 /// Terminal status of one transaction execution.
+///
+/// S5-core-P04 (ADR-0040): the sealed path adds two honest non-success
+/// statuses — `SealedPending` (carrier included at H, payload not yet
+/// opened) and `SealedInvalid` (reveal failed commitment/AEAD/timing checks;
+/// the inner transaction never executes and the miner earns no fee).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxStatus {
     Success,
     Reverted,
     OutOfGas,
     Failed,
+    SealedPending,
+    SealedInvalid,
 }
 
 impl TxStatus {
@@ -19,6 +26,8 @@ impl TxStatus {
             TxStatus::Reverted => 1,
             TxStatus::OutOfGas => 2,
             TxStatus::Failed => 3,
+            TxStatus::SealedPending => 4,
+            TxStatus::SealedInvalid => 5,
         }
     }
 }

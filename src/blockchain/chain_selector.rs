@@ -155,6 +155,12 @@ impl<'de> Deserialize<'de> for Blockchain {
             persisted_mempool: HashMap::new(),
             pending_state_history: Vec::new(),
             pruning: crate::storage::PruningConfig::default(),
+            encrypted_mode: false,
+            encrypted_decryptor: None,
+            encrypted_pool: crate::mempool::encrypted::EncryptedMempool::new(
+                strangecoin_core::consensus::CHAIN_ID_REGTEST,
+            ),
+            sealed_announcer: None,
         })
     }
 }

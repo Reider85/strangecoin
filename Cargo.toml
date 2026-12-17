@@ -122,7 +122,7 @@ default = ["net", "vm-wasm", "gui", "mcp", "ui", "rpc", "faucet"]
 # node speaks ACP over its Noise connections; the net crate keeps `acp`
 # default-off so a bare `-p strangecoin-net` build compiles both feature
 # states (КГ runs `cargo test -p strangecoin-net --features acp`).
-net = ["dep:strangecoin-net", "strangecoin-net/acp", "strangecoin-net/snapshot", "strangecoin-net/witness"]
+net = ["dep:strangecoin-net", "strangecoin-net/acp", "strangecoin-net/snapshot", "strangecoin-net/witness", "strangecoin-net/encrypted"]
 vm-wasm = ["dep:strangecoin-vm-wasm"]
 gui = ["dep:eframe"]
 # AI-P02 (ADR-0029): MCP server facade, default-on Stage 4.

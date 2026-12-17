@@ -395,6 +395,46 @@ pub trait ChainBackend: Send + Sync {
             "instant mining is only available on a local devnet (chain_id 3)".into(),
         ))
     }
+
+    /// S5-core-P04: admit a sealed carrier into the encrypted mempool
+    /// (`sc_sendSealedTransaction`). Pre-decryption validation only. Default =
+    /// honest "unavailable" for backends without an encrypted pool.
+    fn submit_sealed(
+        &self,
+        _sealed: strangecoin_core::types::SealedTx,
+    ) -> Result<[u8; 32], BackendError> {
+        Err(BackendError::Unsupported(
+            "encrypted mempool is not available on this backend".into(),
+        ))
+    }
+
+    /// S5-core-P04: look up a pending sealed envelope by commitment.
+    fn sealed_envelope(
+        &self,
+        _txid: &[u8; 32],
+    ) -> Option<strangecoin_core::types::SealedTx> {
+        None
+    }
+
+    /// S5-core-P04: trace a sealed transaction's status by ciphertext-txid.
+    fn sealed_status(&self, _sealed_txid: &[u8; 32]) -> Option<SealedStatus> {
+        None
+    }
+}
+
+/// S5-core-P04 lifecycle status of a sealed transaction, derived from the
+/// chain and the local pool (never fabricated).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedStatus {
+    pub sealed_txid: [u8; 32],
+    /// `pending_pool` (carrier in the encrypted pool), `sealed_pending`
+    /// (carrier included, waiting for `H + N`), `revealed` (reveal included,
+    /// inner executed), `sealed_invalid` (reveal failed; inner not executed)
+    /// or `reveal_queued` (reveal ready in the local pool).
+    pub state: String,
+    pub sealed_height: Option<u64>,
+    pub reveal_height: Option<u64>,
+    pub gas_used: Option<u64>,
 }
 
 /// Deterministic in-memory [`ChainBackend`] for protocol tests and fuzzing.

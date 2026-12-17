@@ -95,6 +95,10 @@ impl TxRecord {
             }
             Transaction::Create(c) => ("create", c.from.clone(), String::new(), c.endowment),
             Transaction::Call(c) => ("call", c.from.clone(), c.to.clone(), c.value),
+            // S5-core-P04: sealed/reveal rows carry their kind; sender and
+            // payee are opaque (sealed carrier) or execution-derived (reveal).
+            Transaction::Sealed(_) => ("sealed", String::new(), String::new(), 0),
+            Transaction::Reveal(_) => ("reveal", String::new(), String::new(), 0),
         };
         TxRecord {
             height,

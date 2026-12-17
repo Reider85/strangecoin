@@ -58,11 +58,39 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
 - **Wire/genesis**: `genesis.json` / `genesis-testnet.json` gain
   `base_fee_per_gas_initial` and `base_fee_floor` (integer atomic units).
 
+### Breaking (threshold-encryption mempool, S5-core-P04 / ADR-0040 / SCIP-0005)
+
+- **Wire**: `FORMAT_VERSION` 9 → 10; new transaction tags `TX_TAG_SEALED = 3`
+  (`Sealed` carrier: open fee bid/gas/size/chain-id/nonce-commitment/salt/nonce
+  + ChaCha20-Poly1305 ciphertext) and `TX_TAG_REVEAL = 4` (deferred opening
+  with duplicated ciphertext; `txid(sealed) = blake3(ciphertext || salt)`,
+  invariant #12 extension). Header layout unchanged; genesis hashes and golden
+  vectors regenerated.
+- **Receipts**: `TxStatus` adds `SealedPending` (canonical byte 4) and
+  `SealedInvalid` (byte 5) — honest non-success statuses for the deferred
+  execution path (carrier at `H`, reveal at `H + SEALED_REVEAL_DELAY = 2`).
+- **Network**: new `SEALED_TX` tag `0x19` (feature `strangecoin-net/encrypted`,
+  enabled by root `net`), HELLO capability `EncryptedMempool = 0x80`, separate
+  rate-limit bucket `encrypted_tx` (default `"1000/10s"`); malformed/oversize
+  envelopes are protocol violations scored by the peer manager.
+- **Config/RPC**: `[mempool] encrypted_mode` (default `false`; mainnet
+  fail-closed), `sc_sendSealedTransaction` / `sc_getSealedTransaction`,
+  `sc_getMempool` unchanged (plain pool only). `sc_devnetMine` includes
+  encrypted-pool carriers/reveals; `sc devnet start --encrypted` is a
+  DEVNET-only opt-in with a deterministic devnet key holder + forced SCIP-5.
+- **Consensus**: sealed/reveal types require `consensus_version >= 4`
+  (SCIP-5); a reveal must reference a committed carrier at `sealed_height`,
+  cannot repeat, and an invalid decrypt yields `SealedInvalid` with no state
+  change and no miner fee.
+
 ### Already landed in this cycle
 
 - `S5-core-P01`: SCIP on-chain signaling + activation registry (ADR-0037).
 - `S5-core-P02`: tail emission activation (ADR-0038, SCIP-0004), integer
   genesis tail-rate fields, `sc_getEmissionInfo`, WS activation events.
+- `S5-core-P04`: threshold encryption mempool (ADR-0040, SCIP-0005; v1 trusted
+  key holder, deferred execution at `H + N`, `SealedInvalid` receipts,
+  encrypted-mode RPC/config/wire, fuzz `encrypted_envelope_decode` — CI-only).
 
 ---
 

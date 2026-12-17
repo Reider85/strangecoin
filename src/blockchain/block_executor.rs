@@ -26,7 +26,7 @@
 //!     extension): recompute the receipts SMT root and reject on mismatch;
 //!     zero roots tolerated for genesis only.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
@@ -197,6 +197,28 @@ pub fn validate_and_apply(
     strangecoin_core::consensus::validate_tx_root(block)?;
     strangecoin_core::consensus::validate_timestamp(block, view.chain, view.now)?;
 
+    // S5-core-P04 (ADR-0040 §1/§4): sealed/reveal transactions activate at
+    // `consensus_version >= 4`, and a reveal must open a real sealed carrier
+    // committed exactly at `sealed_height` (no earlier reveal, no duplicate).
+    // Content-level decrypt failures remain inside the state transition
+    // (honest `SealedInvalid` receipt), not a block rejection.
+    let encrypted_active = view.expected_consensus_version
+        >= strangecoin_core::mempool::encrypted::ENCRYPTED_MEMPOOL_CONSENSUS_VERSION;
+    if !encrypted_active
+        && block
+            .transactions
+            .iter()
+            .any(|tx| tx.is_sealed() || tx.is_reveal())
+    {
+        return Err(invalid(
+            block,
+            "sealed/reveal transactions require SCIP-5 activation (consensus_version >= 4)",
+        ));
+    }
+    if encrypted_active {
+        validate_reveal_linkage(block, view.chain)?;
+    }
+
     if block.index > 0 {
         strangecoin_core::consensus::validate_difficulty(block)?;
         validate_target(block, view.chain)?;
@@ -332,6 +354,11 @@ pub(crate) fn enforce_block_gas_limit(
                     0
                 }
             }
+            // S5-core-P04: a carrier reserves no execution gas at inclusion;
+            // the reveal reserves the opened inner budget (declared open
+            // `gas_limit`, bound to the inner transaction by `verify_reveal`).
+            Transaction::Sealed(_) => 0,
+            Transaction::Reveal(reveal) => reveal.open.gas_limit,
         })
         .sum();
     if total > strangecoin_core::vm::BLOCK_GAS_LIMIT {
@@ -416,6 +443,66 @@ pub(crate) fn collect_block_codes(
             }
         }
     }
+}
+
+/// S5-core-P04 (ADR-0040 §4): node-side chain-view checks for reveals.
+/// The pure core verifies the commitment, AEAD tag, delay and inner bindings;
+/// this layer additionally proves that the referenced carrier was actually
+/// committed at `sealed_height`, matches the reveal's open part/ciphertext,
+/// and has not been revealed before.
+fn validate_reveal_linkage(block: &Block, chain: &[Block]) -> Result<(), StrangecoinError> {
+    let mut seen_in_block: HashSet<[u8; 32]> = HashSet::new();
+    for tx in &block.transactions {
+        let Transaction::Reveal(reveal) = tx else {
+            continue;
+        };
+        if !seen_in_block.insert(reveal.sealed_txid) {
+            return Err(invalid(
+                block,
+                "duplicate reveal for one sealed carrier in the same block",
+            ));
+        }
+        if block.index
+            < reveal
+                .sealed_height
+                .saturating_add(strangecoin_core::mempool::encrypted::SEALED_REVEAL_DELAY)
+        {
+            return Err(invalid(
+                block,
+                "reveal included before SEALED_REVEAL_DELAY elapsed",
+            ));
+        }
+        for prior in chain {
+            for ptx in &prior.transactions {
+                if let Transaction::Reveal(pr) = ptx {
+                    if pr.sealed_txid == reveal.sealed_txid {
+                        return Err(invalid(block, "sealed carrier was already revealed"));
+                    }
+                }
+            }
+        }
+        let Some(carrier_block) = chain.iter().find(|b| b.index == reveal.sealed_height) else {
+            return Err(invalid(
+                block,
+                "reveal references a sealed_height outside the chain view",
+            ));
+        };
+        let carrier = carrier_block.transactions.iter().find(|ctx| match ctx {
+            Transaction::Sealed(sealed) => {
+                strangecoin_core::serialize::txid(ctx) == reveal.sealed_txid
+                    && sealed.open == reveal.open
+                    && sealed.ciphertext == reveal.ciphertext
+            }
+            _ => false,
+        });
+        if carrier.is_none() {
+            return Err(invalid(
+                block,
+                "reveal does not match a committed sealed carrier",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_position(block: &Block, chain: &[Block]) -> Result<(), StrangecoinError> {
@@ -792,7 +879,16 @@ impl Blockchain {
         collect_block_codes(block, self.chain_id, &mut self.codes);
         for tx in &block.transactions {
             if !tx.is_coinbase() {
-                self.mempool.remove(&strangecoin_core::serialize::txid(tx));
+                let id = strangecoin_core::serialize::txid(tx);
+                self.mempool.remove(&id);
+                // S5-core-P04: committed sealed carriers/reveals leave the
+                // encrypted pool (chain itself is now the source of truth).
+                if tx.is_sealed() {
+                    self.encrypted_pool.remove_envelope(&id);
+                }
+                if let Transaction::Reveal(reveal) = tx {
+                    self.encrypted_pool.remove_reveal(&reveal.sealed_txid);
+                }
             }
         }
         self.chain.push(block.clone());
@@ -818,20 +914,47 @@ impl Blockchain {
         shutdown: &Arc<AtomicBool>,
     ) -> Option<Block> {
         info!("РќР°С‡Р°Р»Рѕ РјР°Р№РЅРёРЅРіР°");
-        if self.mempool.is_empty() {
+        let previous_block = self.chain.last().unwrap().clone();
+        let height = previous_block.index + 1;
+        let fee_active = self.rules.expected_version(height) >= FEE_MARKET_CONSENSUS_VERSION;
+
+        // S5-core-P04 (ADR-0040 §4): the trusted key holder releases reveals
+        // for carriers whose `sealed_height + N` boundary has arrived. The
+        // mining path itself only ever sees ciphertext carriers and already
+        // released reveal transactions — never inner plaintext.
+        if self.encrypted_mode {
+            self.encrypted_pool
+                .set_base_fee(previous_block.base_fee_per_gas);
+            self.encrypted_pool.set_fee_active(fee_active);
+            self.queue_due_reveals();
+        }
+
+        let have_plain = !self.mempool.is_empty();
+        let have_encrypted = self.encrypted_mode && !self.encrypted_pool.is_empty();
+        if !have_plain && !have_encrypted {
             warn!("РќРµС‚ С‚СЂР°РЅР·Р°РєС†РёР№ РґР»СЏ РјР°Р№РЅРёРЅРіР°");
             let _ =
                 progress_tx.send("РќРµС‚ С‚СЂР°РЅР·Р°РєС†РёР№ РґР»СЏ РјР°Р№РЅРёРЅРіР°".to_string());
             return None;
         }
 
-        let previous_block = self.chain.last().unwrap().clone();
-        let height = previous_block.index + 1;
         // Keep the ordering/floor input aligned with the header being built.
         self.mempool.set_base_fee(previous_block.base_fee_per_gas);
-        self.mempool
-            .set_fee_active(self.rules.expected_version(height) >= FEE_MARKET_CONSENSUS_VERSION);
-        let transactions: Vec<Transaction> = self.mempool.get_pending(1000);
+        self.mempool.set_fee_active(fee_active);
+        let mut transactions: Vec<Transaction> = self.mempool.get_pending(1000);
+        if self.encrypted_mode {
+            // Deterministic order: plain txs (effective price), then sealed
+            // carriers sorted by ciphertext-txid, then released reveals
+            // sorted by commitment (ADR-0040 §5).
+            let carrier_budget = 1000usize.saturating_sub(transactions.len());
+            for sealed in self.encrypted_pool.pending_carriers(carrier_budget) {
+                transactions.push(Transaction::Sealed(sealed));
+            }
+            let reveal_budget = 1000usize.saturating_sub(transactions.len());
+            for reveal in self.encrypted_pool.ready_reveals(height, reveal_budget) {
+                transactions.push(Transaction::Reveal(reveal));
+            }
+        }
         if transactions.is_empty() {
             warn!("Р’СЃРµ pending_transactions СѓР¶Рµ РІРєР»СЋС‡РµРЅС‹ РІ Р±Р»РѕРєРё");
             let _ = progress_tx.send(
@@ -885,6 +1008,86 @@ impl Blockchain {
             warn!("РњР°Р№РЅРёРЅРі РЅРµ СѓРґР°Р»СЃСЏ");
             let _ = progress_tx.send("РњР°Р№РЅРёРЅРі РЅРµ СѓРґР°Р»СЃСЏ".to_string());
             None
+        }
+    }
+
+    /// S5-core-P04: plan the encrypted-pool contributions for a block being
+    /// crafted at `height` (used by devnet instant mining, which bypasses
+    /// `mine_block`). Deterministic: carriers sorted by commitment, then
+    /// released reveals. Queues due reveals first (same boundary as mining).
+    pub(crate) fn plan_encrypted_transactions(
+        &mut self,
+        height: u64,
+        limit: usize,
+    ) -> Vec<Transaction> {
+        if !self.encrypted_mode {
+            return Vec::new();
+        }
+        let next_height = self.chain.last().map(|b| b.index + 1).unwrap_or(0);
+        if next_height == height {
+            self.queue_due_reveals();
+        }
+        let mut out = Vec::new();
+        for sealed in self.encrypted_pool.pending_carriers(limit) {
+            out.push(Transaction::Sealed(sealed));
+        }
+        let budget = limit.saturating_sub(out.len());
+        for reveal in self.encrypted_pool.ready_reveals(height, budget) {
+            out.push(Transaction::Reveal(reveal));
+        }
+        out
+    }
+
+    /// S5-core-P04 (ADR-0040 §4): chain-derived reveal queue. Scans committed
+    /// blocks for `Sealed` carriers whose `H + SEALED_REVEAL_DELAY` boundary
+    /// is reached at the next height and asks the trusted key holder (or the
+    /// injected test decryptor) to build the reveal. Idempotent: a carrier
+    /// that already has a reveal in the chain or the pool is skipped.
+    fn queue_due_reveals(&mut self) {
+        let Some(decryptor) = self.encrypted_decryptor.clone() else {
+            return;
+        };
+        let next_height = self.chain.last().map(|b| b.index + 1).unwrap_or(0);
+        let mut revealed: HashSet<[u8; 32]> = HashSet::new();
+        let mut pending: Vec<([u8; 32], u64, strangecoin_core::types::SealedTx)> = Vec::new();
+        for block in &self.chain {
+            for tx in &block.transactions {
+                match tx {
+                    Transaction::Sealed(sealed) => {
+                        let id = strangecoin_core::serialize::txid(tx);
+                        if block.index
+                            .saturating_add(
+                                strangecoin_core::mempool::encrypted::SEALED_REVEAL_DELAY,
+                            )
+                            <= next_height
+                        {
+                            pending.push((id, block.index, sealed.clone()));
+                        }
+                    }
+                    Transaction::Reveal(reveal) => {
+                        revealed.insert(reveal.sealed_txid);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (id, sealed_height, sealed) in pending {
+            if revealed.contains(&id) || self.encrypted_pool.has_reveal(&id) {
+                continue;
+            }
+            match decryptor.build_reveal(&sealed, sealed_height) {
+                Ok(reveal) => {
+                    let _ = self.encrypted_pool.insert_reveal(reveal);
+                }
+                Err(err) => {
+                    warn!(
+                        target = "mempool::encrypted",
+                        error = %err,
+                        sealed_height,
+                        "trusted key holder could not reveal a sealed carrier"
+                    );
+                }
+            }
         }
     }
 

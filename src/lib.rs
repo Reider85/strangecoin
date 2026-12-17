@@ -1429,6 +1429,8 @@ pub async fn run_async() {
             // S4-core-P07: `[indexer]` absent in the migrated config → off.
             indexer: Default::default(),
             metrics: Default::default(),
+            // S5-core-P04: `[mempool]` absent in the migrated config → off.
+            mempool: Default::default(),
             sync: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
@@ -1562,6 +1564,13 @@ pub async fn run_async() {
                 strangecoin_net::protocol::hello::Capability::WitnessV2.bit();
         }
     }
+    // S5-core-P04 (ADR-0040 §5): advertise sealed-envelope relay only when
+    // the opt-in encrypted mempool is enabled (HELLO wire size unchanged).
+    #[cfg(feature = "net")]
+    if config.mempool.encrypted_mode {
+        peer_manager_config.local_capabilities |=
+            strangecoin_net::protocol::hello::Capability::EncryptedMempool.bit();
+    }
     peer_manager_config.network_json_path = Some(network_path.clone());
     let peer_manager = Arc::new(strangecoin_net::PeerManager::new(
         peer_manager_config,
@@ -1625,6 +1634,36 @@ pub async fn run_async() {
         .set_allow_zero_state_root(config.zero_state_root_allowed());
     // S3-P12 (ADR-0025): `[pruning]` + `[node] mode` → sweep config.
     node.blockchain.set_pruning(config.pruning_config());
+    // S5-core-P04 (ADR-0040): opt-in threshold-encryption mempool. v1 trusted
+    // key holder is a deterministic domain-separated subkey of the node seed
+    // (never written to config.toml); mainnet fails closed at Config::validate.
+    if config.mempool.encrypted_mode {
+        let holder = crate::mempool::encrypted::TrustedKeyHolder::from_seed(
+            &escrow_identity.agent_subkey_seed(),
+        );
+        node.blockchain.set_encrypted_mode(
+            true,
+            Some(Arc::new(holder) as Arc<dyn crate::mempool::encrypted::Decryptor>),
+        );
+    }
+    #[cfg(feature = "net")]
+    {
+        // Node-level sealed-envelope announce: send the encoded carrier once
+        // to connected peers that negotiated the capability bit.
+        let pm = Arc::clone(&peer_manager);
+        node.blockchain
+            .set_sealed_announcer(Some(Arc::new(move |frame: &[u8]| {
+                let bit = strangecoin_net::protocol::hello::Capability::EncryptedMempool.bit();
+                for peer in pm.connected_peers() {
+                    if pm
+                        .peer_capabilities(&peer)
+                        .is_some_and(|caps| caps & bit != 0)
+                    {
+                        let _ = pm.send_to_peer(&peer, frame);
+                    }
+                }
+            })));
+    }
     node.start_server(port, sync_tx.clone()).await;
     node.discover_peers();
 

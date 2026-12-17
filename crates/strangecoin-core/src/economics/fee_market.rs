@@ -149,16 +149,21 @@ pub fn tx_gas_limit(tx: &Transaction) -> u64 {
         Transaction::Transfer(_) => TRANSFER_GAS_COST,
         Transaction::Create(create) => create.gas_limit,
         Transaction::Call(call) => call.gas_limit,
+        // S5-core-P04: the declared open-part budget of a sealed/ reveal.
+        Transaction::Sealed(sealed) => sealed.open.gas_limit,
+        Transaction::Reveal(reveal) => reveal.open.gas_limit,
     }
 }
 
 /// Gas consumed by a transaction for fee purposes (transfers use the fixed
 /// [`TRANSFER_GAS_COST`]; calls and creates report their receipt's `gas_used`).
+/// A sealed carrier charges no fee at inclusion (ADR-0040 §4); a reveal's
+/// inner execution reports its receipt gas.
 pub fn tx_gas_cost(tx: &Transaction, receipt_gas_used: u64) -> u64 {
-    if matches!(tx, Transaction::Transfer(_)) {
-        TRANSFER_GAS_COST
-    } else {
-        receipt_gas_used
+    match tx {
+        Transaction::Transfer(_) => TRANSFER_GAS_COST,
+        Transaction::Sealed(_) => 0,
+        Transaction::Create(_) | Transaction::Call(_) | Transaction::Reveal(_) => receipt_gas_used,
     }
 }
 

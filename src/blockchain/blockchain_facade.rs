@@ -81,6 +81,16 @@ pub struct Blockchain {
     /// under the default window first, which is harmless: the trigger is
     /// idempotent and re-fires on the next boundary).
     pub(crate) pruning: crate::storage::PruningConfig,
+    /// S5-core-P04 (`[mempool] encrypted_mode`): opt-in sealed pool. Default
+    /// off — carriers are rejected with a typed error while disabled.
+    pub(crate) encrypted_mode: bool,
+    /// Trusted key holder (production v1) or a test mock (isolation proof).
+    pub(crate) encrypted_decryptor: Option<Arc<dyn crate::mempool::encrypted::Decryptor>>,
+    /// Sealed carriers + queued reveals (chain-derived timing only).
+    pub(crate) encrypted_pool: crate::mempool::encrypted::EncryptedMempool,
+    /// Node-level P2P announce hook for locally submitted sealed envelopes
+    /// (installed by `run_async` when `net` is enabled; no-op in tests).
+    pub(crate) sealed_announcer: Option<SealedAnnouncer>,
 }
 
 impl Blockchain {
@@ -133,6 +143,29 @@ pub struct WitnessBuildStats {
     pub history_heights: usize,
     /// Number of `state_history` account rows read during the unwind.
     pub history_rows: usize,
+}
+
+/// Node-level announce hook signature for sealed envelopes (`SEALED_TX`
+/// wire frame bytes). S5-core-P04.
+pub type SealedAnnouncer = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+/// S5-core-P04: is this ciphertext commitment already committed in the chain
+/// (as a sealed carrier or as the subject of an included reveal)? Replays of
+/// committed commitments are rejected at admission (invariant #12 extension).
+fn sealed_commitment_in_chain(chain: &[Block], txid: &[u8; 32]) -> bool {
+    for block in chain {
+        for tx in &block.transactions {
+            if tx.is_sealed() && strangecoin_core::serialize::txid(tx) == *txid {
+                return true;
+            }
+            if let Transaction::Reveal(reveal) = tx {
+                if reveal.sealed_txid == *txid {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Public entry point over `Arc<RwLock<Blockchain>>`.
@@ -220,6 +253,10 @@ impl BlockchainFacade {
             persisted_mempool: HashMap::new(),
             pending_state_history: Vec::new(),
             pruning: crate::storage::PruningConfig::default(),
+            encrypted_mode: false,
+            encrypted_decryptor: None,
+            encrypted_pool: crate::mempool::encrypted::EncryptedMempool::new(chain_id),
+            sealed_announcer: None,
         };
 
         // Load-if-present (S3-P07): fresh databases take the historical
@@ -564,6 +601,209 @@ impl BlockchainFacade {
             .mempool
             .get(txid)
             .cloned()
+    }
+
+    // ------------------------------------------------------ encrypted mempool
+
+    /// S5-core-P04 (ADR-0040): enable the sealed mempool path and install the
+    /// trusted key holder (production v1) or a test decryptor.
+    pub fn set_encrypted_mode(
+        &self,
+        enabled: bool,
+        decryptor: Option<Arc<dyn crate::mempool::encrypted::Decryptor>>,
+    ) {
+        let mut bc = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        bc.encrypted_mode = enabled;
+        bc.encrypted_decryptor = decryptor;
+    }
+
+    pub fn encrypted_mode_enabled(&self) -> bool {
+        self.inner.read().expect(BLOCKCHAIN_LOCK).encrypted_mode
+    }
+
+    /// Install the node-level announce hook for locally submitted sealed
+    /// envelopes (S5-core-P04 P2P relay).
+    pub fn set_sealed_announcer(&self, announcer: Option<SealedAnnouncer>) {
+        self.inner.write().expect(BLOCKCHAIN_LOCK).sealed_announcer = announcer;
+    }
+
+    /// Admit a sealed carrier relayed by a peer. Returns `true` only when
+    /// newly pooled (drives relay-without-loops); duplicates, replays of
+    /// committed carriers/reveals and a disabled mode all return `false`.
+    pub fn insert_sealed_from_peer(
+        &self,
+        sealed: strangecoin_core::types::SealedTx,
+    ) -> bool {
+        let mut bc = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        if !bc.encrypted_mode {
+            return false;
+        }
+        let txid = crate::mempool::encrypted::carrier_txid(&sealed);
+        if bc.encrypted_pool.envelope(&txid).is_some() || bc.encrypted_pool.has_reveal(&txid) {
+            return false;
+        }
+        if sealed_commitment_in_chain(&bc.chain, &txid) {
+            return false;
+        }
+        let next_height = bc.chain.last().map(|tip| tip.index + 1).unwrap_or(0);
+        let base_fee = bc
+            .chain
+            .last()
+            .map(|tip| tip.base_fee_per_gas)
+            .unwrap_or(0);
+        bc.encrypted_pool.set_base_fee(base_fee);
+        let fee_active = bc.rules.expected_version(next_height)
+            >= strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
+        bc.encrypted_pool.set_fee_active(fee_active);
+        match bc.encrypted_pool.insert_sealed(sealed) {
+            Ok(_) => true,
+            Err(err) => {
+                tracing::debug!(
+                    target = "mempool::encrypted",
+                    error = %err,
+                    "peer sealed envelope rejected"
+                );
+                false
+            }
+        }
+    }
+
+    pub fn encrypted_pool_len(&self) -> usize {
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .encrypted_pool
+            .len()
+    }
+
+    /// S5-core-P04: carriers + released reveals ready for a crafted block at
+    /// `height` (devnet instant mining path).
+    pub fn encrypted_block_transactions(&self, height: u64) -> Vec<Transaction> {
+        self.inner
+            .write()
+            .expect(BLOCKCHAIN_LOCK)
+            .plan_encrypted_transactions(height, 1000)
+    }
+
+    /// Admit a sealed carrier (pre-decryption validation: caps, ciphertext
+    /// dedup, fee floor, chain id). Fail-closed while the mode is disabled.
+    pub fn submit_sealed_transaction(
+        &self,
+        sealed: strangecoin_core::types::SealedTx,
+    ) -> Result<[u8; 32], StrangecoinError> {
+        let mut bc = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        if !bc.encrypted_mode {
+            return Err(StrangecoinError::EncryptedMempoolDisabled);
+        }
+        let next_height = bc.chain.last().map(|tip| tip.index + 1).unwrap_or(0);
+        let base_fee = bc
+            .chain
+            .last()
+            .map(|tip| tip.base_fee_per_gas)
+            .unwrap_or(0);
+        bc.encrypted_pool.set_base_fee(base_fee);
+        let fee_active = bc.rules.expected_version(next_height)
+            >= strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
+        bc.encrypted_pool.set_fee_active(fee_active);
+        let commitment = crate::mempool::encrypted::carrier_txid(&sealed);
+        if sealed_commitment_in_chain(&bc.chain, &commitment) {
+            return Err(StrangecoinError::SealedRejected(
+                "duplicate sealed transaction (ciphertext commitment already committed)".into(),
+            ));
+        }
+        #[cfg(feature = "net")]
+        let frame = crate::network::protocol::encrypted::encode_sealed_tx(&sealed).ok();
+        #[cfg(not(feature = "net"))]
+        let frame: Option<Vec<u8>> = None;
+        let txid = bc
+            .encrypted_pool
+            .insert_sealed(sealed)
+            .map_err(|err| StrangecoinError::SealedRejected(err.to_string()))?;
+        let announcer = bc.sealed_announcer.clone();
+        drop(bc);
+        if let (Some(announcer), Some(frame)) = (announcer, frame) {
+            announcer(&frame);
+        }
+        Ok(txid)
+    }
+
+    /// Pending sealed envelope by ciphertext commitment (P2P relay).
+    pub fn sealed_envelope(&self, txid: &[u8; 32]) -> Option<strangecoin_core::types::SealedTx> {
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .encrypted_pool
+            .envelope(txid)
+            .cloned()
+    }
+
+    /// Chain/pool-derived lifecycle status of a sealed transaction
+    /// (`sc_getSealedTransaction`).
+    pub fn sealed_status(
+        &self,
+        sealed_txid: &[u8; 32],
+    ) -> Option<crate::mempool::encrypted::SealedLifecycle> {
+        use crate::mempool::encrypted::SealedLifecycle;
+        let bc = self.inner.read().expect(BLOCKCHAIN_LOCK);
+        if let Some(reveal) = bc.encrypted_pool.reveal(sealed_txid) {
+            return Some(SealedLifecycle {
+                state: "reveal_queued".into(),
+                sealed_height: Some(reveal.sealed_height),
+                reveal_height: None,
+                gas_used: None,
+            });
+        }
+        if bc.encrypted_pool.envelope(sealed_txid).is_some() {
+            return Some(SealedLifecycle {
+                state: "pending_pool".into(),
+                sealed_height: None,
+                reveal_height: None,
+                gas_used: None,
+            });
+        }
+        let tip_height = bc.chain.last().map(|b| b.index);
+        let mut sealed_height = None;
+        for block in &bc.chain {
+            for tx in &block.transactions {
+                if tx.is_sealed() && strangecoin_core::serialize::txid(tx) == *sealed_txid {
+                    sealed_height = Some(block.index);
+                }
+            }
+        }
+        let sealed_height = sealed_height?;
+        for block in &bc.chain {
+            for tx in &block.transactions {
+                if let Transaction::Reveal(reveal) = tx {
+                    if reveal.sealed_txid != *sealed_txid {
+                        continue;
+                    }
+                    let receipt = if tip_height == Some(block.index) {
+                        bc.receipts
+                            .iter()
+                            .find(|r| r.txid == *sealed_txid)
+                            .cloned()
+                    } else {
+                        None
+                    };
+                    let state = match receipt.as_ref().map(|r| r.status) {
+                        Some(strangecoin_core::vm::TxStatus::SealedInvalid) => "sealed_invalid",
+                        _ => "revealed",
+                    };
+                    return Some(SealedLifecycle {
+                        state: state.into(),
+                        sealed_height: Some(sealed_height),
+                        reveal_height: Some(block.index),
+                        gas_used: receipt.map(|r| r.gas_used),
+                    });
+                }
+            }
+        }
+        Some(SealedLifecycle {
+            state: "sealed_pending".into(),
+            sealed_height: Some(sealed_height),
+            reveal_height: None,
+            gas_used: None,
+        })
     }
 
     /// РљР°РЅРѕРЅРёС‡РµСЃРєРёР№ Р±Р»РѕРє РїРѕ hex-С…РµС€Сѓ (S2-P13 gossip GET_DATA в†’ BLOCK).
@@ -1202,5 +1442,13 @@ impl strangecoin_net::BlockchainView for BlockchainFacade {
     /// inherent resolution wins over the trait method вЂ” the pattern above).
     fn get_tx(&self, txid: &[u8; 32]) -> Option<Transaction> {
         BlockchainFacade::get_tx(self, txid)
+    }
+
+    fn insert_sealed_tx(&self, sealed: strangecoin_core::types::SealedTx) -> bool {
+        self.insert_sealed_from_peer(sealed)
+    }
+
+    fn sealed_tx(&self, txid: &[u8; 32]) -> Option<strangecoin_core::types::SealedTx> {
+        BlockchainFacade::sealed_envelope(self, txid)
     }
 }

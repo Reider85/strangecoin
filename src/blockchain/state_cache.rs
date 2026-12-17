@@ -512,6 +512,10 @@ pub(crate) fn open_blockchain(
         persisted_mempool: HashMap::new(),
         pending_state_history: Vec::new(),
         pruning: crate::storage::PruningConfig::default(),
+        encrypted_mode: false,
+        encrypted_decryptor: None,
+        encrypted_pool: crate::mempool::encrypted::EncryptedMempool::new(chain_id),
+        sealed_announcer: None,
     };
     blockchain.storage_health_check();
 

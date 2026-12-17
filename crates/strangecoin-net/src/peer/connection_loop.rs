@@ -295,6 +295,11 @@ fn dispatch_frame(
         #[cfg(feature = "witness")]
         Ok(InboundMessage::GetWitnessV2(request)) => serve_witness_request_v2(ctx, conn, request),
         Ok(InboundMessage::KnownTag(tag)) => {
+            // S5-core-P04 (ADR-0040 §5): sealed-envelope relay tag 0x19.
+            #[cfg(feature = "encrypted")]
+            if tag == crate::protocol::encrypted::MSG_SEALED_TX {
+                return dispatch_sealed_tx(ctx, node_id, payload);
+            }
             // ACP (AI-P03): app-layer messages between agents — the handler
             // owns validation + peer scoring; the session never closes on an
             // ACP refusal (the ADR-0022 ladder lives in scoring).
@@ -361,6 +366,58 @@ fn dispatch_acp(ctx: &ConnectionContext, node_id: NodeId, payload: &[u8]) -> boo
                 error = %err,
                 "acp message rejected"
             );
+        }
+    }
+    true
+}
+
+/// Sealed-envelope relay dispatch (S5-core-P04, ADR-0040 §5): malformed
+/// envelopes fail closed and feed peer scoring; a newly pooled carrier is
+/// relayed once to other connected peers that negotiated the
+/// `EncryptedMempool` capability bit (dedup in the pool prevents loops).
+#[cfg(feature = "encrypted")]
+fn dispatch_sealed_tx(ctx: &ConnectionContext, node_id: NodeId, payload: &[u8]) -> bool {
+    let sealed = match crate::protocol::encrypted::parse_sealed_tx(payload) {
+        Ok(sealed) => sealed,
+        Err(err) => {
+            warn!(
+                target = "net::encrypted",
+                peer = %node_id,
+                error = %err,
+                "malformed SEALED_TX — protocol violation"
+            );
+            ctx.peer_manager.record_protocol_violation(node_id);
+            return true;
+        }
+    };
+    if !ctx.blockchain.insert_sealed_tx(sealed.clone()) {
+        return true;
+    }
+    let frame = match crate::protocol::encrypted::encode_sealed_tx(&sealed) {
+        Ok(frame) => frame,
+        Err(err) => {
+            warn!(target = "net::encrypted", error = %err, "sealed relay re-encode failed");
+            return true;
+        }
+    };
+    let bit = crate::protocol::hello::Capability::EncryptedMempool.bit();
+    for peer in ctx.peer_manager.connected_peers() {
+        if peer == node_id {
+            continue;
+        }
+        let capable = ctx
+            .peer_manager
+            .peer_capabilities(&peer)
+            .is_some_and(|caps| caps & bit != 0);
+        if capable {
+            if let Err(err) = ctx.peer_manager.send_to_peer(&peer, &frame) {
+                debug!(
+                    target = "net::encrypted",
+                    peer = %peer,
+                    error = %err,
+                    "sealed relay send failed"
+                );
+            }
         }
     }
     true
@@ -827,8 +884,10 @@ fn message_type(tag: u8) -> Option<MessageType> {
         crate::protocol::witness::MSG_WITNESS => Some(MessageType::Witness),
         #[cfg(feature = "witness")]
         crate::protocol::witness::MSG_GET_WITNESS_V2 => Some(MessageType::GetWitness),
-        #[cfg(feature = "witness")]
-        crate::protocol::witness::MSG_WITNESS_V2 => Some(MessageType::Witness),
+    #[cfg(feature = "witness")]
+    crate::protocol::witness::MSG_WITNESS_V2 => Some(MessageType::Witness),
+    #[cfg(feature = "encrypted")]
+    crate::protocol::encrypted::MSG_SEALED_TX => Some(MessageType::SealedTx),
         _ => None,
     }
 }

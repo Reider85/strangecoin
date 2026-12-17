@@ -87,6 +87,8 @@ impl InProcessWalletBackend {
                 Transaction::Transfer(_) => "transfer".to_string(),
                 Transaction::Create(_) => "create".to_string(),
                 Transaction::Call(_) => "call".to_string(),
+                Transaction::Sealed(_) => "sealed".to_string(),
+                Transaction::Reveal(_) => "reveal".to_string(),
             },
             from: tx.sender().to_string(),
             to: tx.receiver().map(str::to_string),
@@ -514,9 +516,13 @@ fn parse_txid(txid: &str) -> Result<[u8; 32], WalletError> {
 fn ui_status(status: strangecoin_core::vm::TxStatus) -> strangecoin_ui::TxStatus {
     match status {
         strangecoin_core::vm::TxStatus::Success => strangecoin_ui::TxStatus::Success,
+        // S5-core-P04: sealed-path statuses are non-success in the UI seam
+        // (the agent/explorer surfaces carry the typed detail separately).
         strangecoin_core::vm::TxStatus::Reverted
         | strangecoin_core::vm::TxStatus::OutOfGas
-        | strangecoin_core::vm::TxStatus::Failed => strangecoin_ui::TxStatus::Failed,
+        | strangecoin_core::vm::TxStatus::Failed
+        | strangecoin_core::vm::TxStatus::SealedPending
+        | strangecoin_core::vm::TxStatus::SealedInvalid => strangecoin_ui::TxStatus::Failed,
     }
 }
 
@@ -602,6 +608,8 @@ impl TxDetailBackend for InProcessTxDetailBackend {
             .unwrap_or(0);
         let input = match &transaction {
             CoreTransaction::Call(call) => format!("0x{}", hex::encode(&call.data)),
+            CoreTransaction::Sealed(sealed) => format!("0x{}", hex::encode(&sealed.ciphertext)),
+            CoreTransaction::Reveal(reveal) => format!("0x{}", hex::encode(&reveal.plaintext)),
             _ => "0x".to_string(),
         };
         let overview = TxOverview {
@@ -610,6 +618,8 @@ impl TxDetailBackend for InProcessTxDetailBackend {
                 CoreTransaction::Transfer(_) => "transfer",
                 CoreTransaction::Create(_) => "create",
                 CoreTransaction::Call(_) => "call",
+                CoreTransaction::Sealed(_) => "sealed",
+                CoreTransaction::Reveal(_) => "reveal",
             }
             .to_string(),
             from: transaction.sender().to_string(),

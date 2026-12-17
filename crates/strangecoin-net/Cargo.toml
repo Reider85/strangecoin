@@ -89,6 +89,10 @@ snapshot = []
 # WITNESS tags 0x15/0x16, capability 0x20, witness buckets + violations.
 # No new dependencies — the canonical codec lives in strangecoin-core.
 witness = []
+# Threshold-encryption mempool relay (S5-core-P04, ADR-0040 §5): SEALED_TX
+# tag 0x19, capability 0x80, encrypted_tx bucket. No new dependencies — the
+# envelope codec lives in strangecoin-core.
+encrypted = []
 
 [dev-dependencies]
 # `test-util` powers `#[tokio::test(start_paused = true)]` — the simulated

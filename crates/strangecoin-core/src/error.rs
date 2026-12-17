@@ -85,4 +85,7 @@ pub enum CoreError {
     /// S5-core-P03: invariant #20 violation (burn + tip != total fees).
     #[error("fee invariant #20 violated: burned {burned} + miner {miner} != total {total}")]
     FeeInvariantViolation { burned: u64, miner: u64, total: u64 },
+    /// S5-core-P04: malformed sealed envelope at wire/validation admission.
+    #[error("invalid sealed envelope: {reason}")]
+    InvalidSealedEnvelope { reason: String },
 }

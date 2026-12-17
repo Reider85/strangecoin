@@ -350,22 +350,92 @@ pub struct CallTx {
     pub signature: Vec<u8>,
 }
 
-/// Transaction model (S1.5-P08): three variants — `Transfer` (EOA → EOA),
-/// `Create` (deploy WASM bytecode) and `Call` (invoke a contract method).
-/// Every variant carries `chain_id` (invariant #10 replay protection),
+/// Open part of a threshold-encrypted mempool envelope (S5-core-P04,
+/// ADR-0040, SCIP-0005). Visible to the miner before inclusion: the fee bid,
+/// the declared gas budget/size, the chain id, the nonce commitment, the
+/// commitment salt and the AEAD nonce. The payload itself lives in
+/// [`SealedTx::ciphertext`].
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SealedOpen {
+    #[serde(default)]
+    pub chain_id: u32,
+    #[serde(default)]
+    pub max_fee_per_gas: u64,
+    #[serde(default)]
+    pub max_priority_fee_per_gas: u64,
+    #[serde(default)]
+    pub gas_limit: u64,
+    #[serde(default)]
+    pub payload_size: u32,
+    #[serde(default)]
+    pub nonce_commitment: [u8; 32],
+    #[serde(default)]
+    pub salt: [u8; 32],
+    #[serde(default)]
+    pub aead_nonce: [u8; 12],
+}
+
+/// Sealed transaction carrier (S5-core-P04, ADR-0040). `txid` is the
+/// ciphertext commitment `blake3(ciphertext || salt)` and the block commits
+/// to its contents without the miner seeing the inner transaction.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SealedTx {
+    #[serde(default)]
+    pub open: SealedOpen,
+    #[serde(default)]
+    pub ciphertext: Vec<u8>,
+    /// Canonical signed-wrapper slot for the generic codec; always empty —
+    /// the inner transaction signature is inside the sealed plaintext.
+    #[serde(default)]
+    pub signature: Vec<u8>,
+}
+
+/// Reveal transaction (S5-core-P04, ADR-0040): released by the trusted key
+/// holder at `sealed_height + SEALED_REVEAL_DELAY` to open an included
+/// `SealedTx` carrier. Carries the duplicated ciphertext so the pure core can
+/// verify the commitment and AEAD tag without chain access.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RevealTx {
+    #[serde(default)]
+    pub chain_id: u32,
+    #[serde(default)]
+    pub sealed_txid: [u8; 32],
+    #[serde(default)]
+    pub sealed_height: u64,
+    #[serde(default)]
+    pub open: SealedOpen,
+    #[serde(default)]
+    pub ciphertext: Vec<u8>,
+    #[serde(default)]
+    pub key: [u8; 32],
+    #[serde(default)]
+    pub plaintext: Vec<u8>,
+    /// Canonical signed-wrapper slot for the generic codec; always empty.
+    #[serde(default)]
+    pub signature: Vec<u8>,
+}
+
+/// Transaction model (S1.5-P08): three plain variants — `Transfer`
+/// (EOA → EOA), `Create` (deploy WASM bytecode) and `Call` (invoke a contract
+/// method) — plus the Stage 5 sealed-mempool variants `Sealed` (ciphertext
+/// carrier, S5-core-P04) and `Reveal` (deferred opening at `H + N`).
+/// Every plain variant carries `chain_id` (invariant #10 replay protection),
 /// `nonce` (invariant #11) and a `signature` over the canonical per-variant
 /// encoding; the call/init payload is part of the signed bytes.
 ///
 /// Serde stays compatible with the Stage 0/1 flat JSON: a `Transfer`
 /// serializes to the exact legacy `{sender, receiver, amount, ...}` shape
-/// (plus the new `fee` key, defaulting to 0 on read); `Create`/`Call` use an
-/// internally tagged `{"type":"create"|"call", ...}` form. Deserialization
+/// (plus the `max_fee_per_gas`/`max_priority_fee_per_gas` keys, defaulting to
+/// 0 on read); `Create`/`Call`/`Sealed`/`Reveal` use an internally tagged
+/// `{"type":"create"|"call"|"sealed"|"reveal", ...}` form. Deserialization
 /// accepts the tagged form and falls back to the legacy flat form (→ Transfer).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Transaction {
     Transfer(TransferTx),
     Create(CreateTx),
     Call(CallTx),
+    Sealed(SealedTx),
+    Reveal(RevealTx),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -373,6 +443,8 @@ pub enum Transaction {
 enum TaggedTransaction {
     Create(CreateTx),
     Call(CallTx),
+    Sealed(SealedTx),
+    Reveal(RevealTx),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -398,6 +470,22 @@ struct TaggedCallRef<'a> {
     inner: &'a CallTx,
 }
 
+#[derive(Serialize)]
+struct TaggedSealedRef<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(flatten)]
+    inner: &'a SealedTx,
+}
+
+#[derive(Serialize)]
+struct TaggedRevealRef<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(flatten)]
+    inner: &'a RevealTx,
+}
+
 impl Serialize for Transaction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
@@ -412,6 +500,16 @@ impl Serialize for Transaction {
                 inner: tx,
             }
             .serialize(serializer),
+            Transaction::Sealed(tx) => TaggedSealedRef {
+                kind: "sealed",
+                inner: tx,
+            }
+            .serialize(serializer),
+            Transaction::Reveal(tx) => TaggedRevealRef {
+                kind: "reveal",
+                inner: tx,
+            }
+            .serialize(serializer),
         }
     }
 }
@@ -421,6 +519,8 @@ impl<'de> Deserialize<'de> for Transaction {
         match TransactionRepr::deserialize(deserializer)? {
             TransactionRepr::Tagged(TaggedTransaction::Create(tx)) => Ok(Transaction::Create(tx)),
             TransactionRepr::Tagged(TaggedTransaction::Call(tx)) => Ok(Transaction::Call(tx)),
+            TransactionRepr::Tagged(TaggedTransaction::Sealed(tx)) => Ok(Transaction::Sealed(tx)),
+            TransactionRepr::Tagged(TaggedTransaction::Reveal(tx)) => Ok(Transaction::Reveal(tx)),
             TransactionRepr::LegacyTransfer(tx) => Ok(Transaction::Transfer(tx)),
         }
     }
@@ -532,11 +632,33 @@ impl Transaction {
         })
     }
 
+    /// Construct a sealed carrier from an opened [`SealedTx`] (codec tests).
+    pub fn sealed(sealed: SealedTx) -> Self {
+        Transaction::Sealed(sealed)
+    }
+
+    /// Construct a reveal transaction (S5-core-P04).
+    pub fn reveal(reveal: RevealTx) -> Self {
+        Transaction::Reveal(reveal)
+    }
+
+    pub fn is_sealed(&self) -> bool {
+        matches!(self, Transaction::Sealed(_))
+    }
+
+    pub fn is_reveal(&self) -> bool {
+        matches!(self, Transaction::Reveal(_))
+    }
+
     pub fn sender(&self) -> &str {
         match self {
             Transaction::Transfer(tx) => &tx.from,
             Transaction::Create(tx) => &tx.from,
             Transaction::Call(tx) => &tx.from,
+            // The sealed path has no clear sender by design (payload is
+            // sealed); reveal carries the opened payload in plaintext.
+            Transaction::Sealed(_) => "",
+            Transaction::Reveal(_) => "",
         }
     }
 
@@ -547,6 +669,8 @@ impl Transaction {
             Transaction::Transfer(tx) => Some(&tx.to),
             Transaction::Create(_) => None,
             Transaction::Call(tx) => Some(&tx.to),
+            Transaction::Sealed(_) => None,
+            Transaction::Reveal(_) => None,
         }
     }
 
@@ -555,6 +679,8 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.nonce,
             Transaction::Create(tx) => tx.nonce,
             Transaction::Call(tx) => tx.nonce,
+            Transaction::Sealed(_) => 0,
+            Transaction::Reveal(_) => 0,
         }
     }
 
@@ -563,6 +689,8 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.chain_id,
             Transaction::Create(tx) => tx.chain_id,
             Transaction::Call(tx) => tx.chain_id,
+            Transaction::Sealed(tx) => tx.open.chain_id,
+            Transaction::Reveal(tx) => tx.chain_id,
         }
     }
 
@@ -571,6 +699,8 @@ impl Transaction {
             Transaction::Transfer(tx) => &tx.signature,
             Transaction::Create(tx) => &tx.signature,
             Transaction::Call(tx) => &tx.signature,
+            Transaction::Sealed(tx) => &tx.signature,
+            Transaction::Reveal(tx) => &tx.signature,
         }
     }
 
@@ -579,6 +709,8 @@ impl Transaction {
             Transaction::Transfer(tx) => &mut tx.signature,
             Transaction::Create(tx) => &mut tx.signature,
             Transaction::Call(tx) => &mut tx.signature,
+            Transaction::Sealed(tx) => &mut tx.signature,
+            Transaction::Reveal(tx) => &mut tx.signature,
         }
     }
 
@@ -594,6 +726,8 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.max_fee_per_gas,
             Transaction::Create(tx) => tx.max_fee_per_gas,
             Transaction::Call(tx) => tx.max_fee_per_gas,
+            Transaction::Sealed(tx) => tx.open.max_fee_per_gas,
+            Transaction::Reveal(tx) => tx.open.max_fee_per_gas,
         }
     }
 
@@ -602,6 +736,8 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.max_priority_fee_per_gas,
             Transaction::Create(tx) => tx.max_priority_fee_per_gas,
             Transaction::Call(tx) => tx.max_priority_fee_per_gas,
+            Transaction::Sealed(tx) => tx.open.max_priority_fee_per_gas,
+            Transaction::Reveal(tx) => tx.open.max_priority_fee_per_gas,
         }
     }
 
@@ -612,6 +748,8 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.amount,
             Transaction::Create(tx) => tx.endowment,
             Transaction::Call(tx) => tx.value,
+            Transaction::Sealed(_) => 0,
+            Transaction::Reveal(_) => 0,
         }
     }
 
@@ -620,6 +758,8 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.is_coinbase,
             Transaction::Create(_) => false,
             Transaction::Call(_) => false,
+            Transaction::Sealed(_) => false,
+            Transaction::Reveal(_) => false,
         }
     }
 }

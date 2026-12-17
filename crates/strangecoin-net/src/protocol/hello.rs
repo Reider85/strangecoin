@@ -68,6 +68,10 @@ pub enum Capability {
     /// Negotiated by bit — the HELLO wire layout and `MIN_PROTO_VERSION`
     /// stay unchanged so v1-only peers are never dropped.
     WitnessV2 = 0x40,
+    /// Threshold-encryption mempool relay (S5-core-P04, ADR-0040 §5).
+    /// Advertised only when `[mempool] encrypted_mode` is enabled; the HELLO
+    /// wire layout (20 bytes) and `MIN_PROTO_VERSION` stay unchanged.
+    EncryptedMempool = 0x80,
 }
 
 impl Capability {

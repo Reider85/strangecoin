@@ -186,11 +186,11 @@ pub fn mine_instant(
     let mut mined = Vec::with_capacity(blocks as usize);
     for _ in 0..blocks {
         let height = facade.tip().map(|block| block.index + 1).unwrap_or(1);
-        crate::test_support::craft_block_at(
-            facade,
-            Vec::<Transaction>::new(),
-            devnet_timestamp(height),
-        );
+        // S5-core-P04: devnet instant mining is the encrypted-mempool e2e
+        // path — sealed carriers and released reveals ride the crafted block
+        // (empty when the feature is off / pool is empty).
+        let encrypted_txs = facade.encrypted_block_transactions(height);
+        crate::test_support::craft_block_at(facade, encrypted_txs, devnet_timestamp(height));
         let block = facade
             .tip()
             .ok_or_else(|| StrangecoinError::InvalidBlock("crafted block has no tip".into()))?;

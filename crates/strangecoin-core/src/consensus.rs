@@ -388,6 +388,34 @@ pub fn verify_transaction(tx: &Transaction) -> Result<(), CoreError> {
             }
         }
         Transaction::Transfer(_) => {}
+        // S5-core-P04 (ADR-0040): a sealed carrier has no clear sender or
+        // signature yet — only the open-part caps/fee sanity are checked
+        // here; signature/nonce/balance are post-decryption rules.
+        Transaction::Sealed(sealed) => {
+            crate::mempool::encrypted::validate_sealed_envelope(sealed).map_err(|err| {
+                crate::error::CoreError::InvalidSealedEnvelope {
+                    reason: err.to_string(),
+                }
+            })?;
+            return Ok(());
+        }
+        // A reveal is structural only here: commitment, AEAD tag and delay
+        // are verified inside the state transition (`verify_reveal`), where
+        // a failure yields an honest `SealedInvalid` receipt rather than a
+        // block rejection.
+        Transaction::Reveal(reveal) => {
+            if reveal.ciphertext.len() > crate::mempool::encrypted::MAX_SEALED_CIPHERTEXT {
+                return Err(crate::error::CoreError::InvalidSealedEnvelope {
+                    reason: "reveal ciphertext exceeds the sealed cap".to_string(),
+                });
+            }
+            if reveal.plaintext.len() > crate::mempool::encrypted::MAX_SEALED_PAYLOAD {
+                return Err(crate::error::CoreError::InvalidSealedEnvelope {
+                    reason: "reveal plaintext exceeds the sealed cap".to_string(),
+                });
+            }
+            return Ok(());
+        }
     }
     let pk = recover_pubkey_from_sig(tx.signature(), &serialize::serialize_transaction(tx))?;
     let (sender_pk, _net) = crate::address::decode_address(tx.sender())?;
@@ -409,9 +437,12 @@ pub fn verify_transaction(tx: &Transaction) -> Result<(), CoreError> {
 /// `scip_signals`, ADR-0037).
 /// S5-core-P03: regenerated after the FORMAT_VERSION 9 bump (header gains
 /// `base_fee_per_gas`, tx fee fields replaced; ADR-0039 / SCIP-0003).
+/// S5-core-P04: regenerated after the FORMAT_VERSION 10 bump (transaction
+/// tags 3/4 add the sealed-mempool `Sealed`/`Reveal` carriers; ADR-0040 /
+/// SCIP-0005; header layout unchanged, shared version byte still moves).
 pub const EXPECTED_GENESIS_HASH: [u8; 32] = [
-    0xae, 0xf3, 0x69, 0x9f, 0x63, 0xc8, 0xc1, 0xf2, 0x42, 0xb2, 0xd8, 0x69, 0xe5, 0xa3, 0x9e, 0x23,
-    0x69, 0xdb, 0x18, 0x6a, 0x91, 0x98, 0xa0, 0x13, 0x2b, 0x21, 0xd6, 0xb7, 0xc0, 0x36, 0xfb, 0x00,
+    0xb2, 0x2c, 0x2b, 0x26, 0xb2, 0xc3, 0x76, 0xc5, 0x16, 0x7d, 0x4f, 0x3b, 0x27, 0xec, 0x54, 0xc5,
+    0xce, 0x07, 0x26, 0x1b, 0x59, 0x04, 0x4c, 0x7c, 0x35, 0x03, 0xa3, 0x6e, 0x0e, 0xeb, 0xf2, 0xb3,
 ];
 
 /// Hash of the testnet genesis block built from `genesis-testnet.json`
@@ -422,9 +453,10 @@ pub const EXPECTED_GENESIS_HASH: [u8; 32] = [
 /// S5-core-P01: regenerated after the FORMAT_VERSION 8 bump (header gains
 /// `scip_signals`, ADR-0037).
 /// S5-core-P03: regenerated after the FORMAT_VERSION 9 bump (ADR-0039).
+/// S5-core-P04: regenerated after the FORMAT_VERSION 10 bump (ADR-0040).
 pub const EXPECTED_TESTNET_GENESIS_HASH: [u8; 32] = [
-    0xa6, 0x3b, 0xf5, 0x1b, 0xd4, 0xc0, 0x40, 0x99, 0xa9, 0x0d, 0x79, 0xc9, 0x3f, 0x1f, 0x75, 0xd1,
-    0x7d, 0x68, 0xc7, 0xfe, 0xa6, 0x34, 0xa9, 0xab, 0x00, 0x59, 0xac, 0x0c, 0x13, 0x70, 0x73, 0xfc,
+    0xc0, 0x7d, 0xc5, 0xfc, 0x4e, 0x9c, 0xdb, 0x02, 0x9c, 0x2c, 0xe2, 0x25, 0xf8, 0x73, 0x7a, 0x4f,
+    0x38, 0x79, 0x44, 0x05, 0xdf, 0x27, 0x45, 0x63, 0x8e, 0xa9, 0xb0, 0x5b, 0x0b, 0x90, 0x71, 0xf2,
 ];
 
 pub fn validate_tx_root(block: &Block) -> Result<(), CoreError> {

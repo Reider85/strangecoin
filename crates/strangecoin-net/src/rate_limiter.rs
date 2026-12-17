@@ -96,6 +96,10 @@ pub enum MessageType {
     /// `WITNESS` (S4-res-P02) — dedicated response bucket.
     #[cfg(feature = "witness")]
     Witness,
+    /// `SEALED_TX` (S5-core-P04, ADR-0040 §5) — dedicated sealed-envelope
+    /// bucket, separate from `TX` so sealed spam never displaces plain txs.
+    #[cfg(feature = "encrypted")]
+    SealedTx,
 }
 
 /// Legacy Stage 1 classification, kept as the type-to-sub-bucket mapping
@@ -240,6 +244,9 @@ pub struct RateLimitConfig {
     /// `WITNESS` sub-bucket (ADR-0024 Amendment D).
     #[cfg(feature = "witness")]
     pub witness: BucketSpec,
+    /// `SEALED_TX` sub-bucket (S5-core-P04, ADR-0040 §5).
+    #[cfg(feature = "encrypted")]
+    pub encrypted_tx: BucketSpec,
     /// Violations (inside `ban_window`) that trigger the fast-path ban.
     pub ban_threshold: u32,
     /// Rolling violation window.
@@ -273,6 +280,8 @@ impl Default for RateLimitConfig {
             get_witness: BucketSpec::new(100, 10),
             #[cfg(feature = "witness")]
             witness: BucketSpec::new(200, 20),
+            #[cfg(feature = "encrypted")]
+            encrypted_tx: BucketSpec::new(1000, 100),
             ban_threshold: 5,
             ban_window: Duration::from_secs(60),
             ban_duration: Duration::from_secs(300),
@@ -438,6 +447,13 @@ impl PeerRateLimiter {
             per_type_buckets.insert(
                 MessageType::Witness,
                 TokenBucket::with_spec(config.witness, now),
+            );
+        }
+        #[cfg(feature = "encrypted")]
+        {
+            per_type_buckets.insert(
+                MessageType::SealedTx,
+                TokenBucket::with_spec(config.encrypted_tx, now),
             );
         }
         // ACP sub-buckets (AI-P03, ADR-0030 spec §7 — V-44 spam surfacing).

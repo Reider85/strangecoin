@@ -9,6 +9,7 @@ pub mod error;
 /// handler, the WAT contract example and tests (see the module docs).
 pub mod escrow;
 pub mod governance;
+pub mod mempool;
 pub mod serialize;
 pub mod state;
 pub mod types;
@@ -34,7 +35,7 @@ pub use state::{
 };
 pub use types::{
     Account, AccountState, Block, BlockHeader, CallTx, ChainSnapshot, ContractAccount, CreateTx,
-    EoaAccount, Transaction, TransferTx,
+    EoaAccount, RevealTx, SealedOpen, SealedTx, Transaction, TransferTx,
 };
 pub use vm::{
     BlockContext, ExecutionContext, ExecutionResult, GasCounter, Log, Opcode, Receipt, TxStatus,

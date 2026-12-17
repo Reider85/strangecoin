@@ -255,7 +255,26 @@ fn read_optional_hash32(
     }
 }
 
+/// S5-core-P04: sealed/reveal blocks are outside the stateless witness
+/// surface (the inner transaction is only known at reveal time and its
+/// carrier semantics are state-deferred). Fail closed rather than build a
+/// witness that silently omits them.
+fn reject_encrypted_path_for_witness(block: &Block) -> Result<(), CoreError> {
+    if block
+        .transactions
+        .iter()
+        .any(|tx| tx.is_sealed() || tx.is_reveal())
+    {
+        return Err(CoreError::UnsupportedTxType {
+            reason: "sealed/reveal transactions are not covered by stateless witnesses"
+                .to_string(),
+        });
+    }
+    Ok(())
+}
+
 pub fn build_witness(pre_state: &State, block: &Block) -> Result<StateWitness, CoreError> {
+    reject_encrypted_path_for_witness(block)?;
     let pre_state_root = SparseMerkleTrie::compute_root(&pre_state.balances);
     let trie = build_trie(pre_state);
 
@@ -305,11 +324,12 @@ pub fn verify_block_stateless(
     chain_id: u32,
     witness: &StateWitness,
 ) -> Result<(), CoreError> {
-    if block
-        .transactions
-        .iter()
-        .any(|tx| matches!(tx, Transaction::Create(_) | Transaction::Call(_)))
-    {
+    if block.transactions.iter().any(|tx| {
+        matches!(
+            tx,
+            Transaction::Create(_) | Transaction::Call(_) | Transaction::Sealed(_) | Transaction::Reveal(_)
+        )
+    }) {
         return Err(CoreError::ContractBlockUnsupported);
     }
 
@@ -741,6 +761,7 @@ pub fn build_witness_v2(
     chain_id: u32,
     codes: &HashMap<String, Vec<u8>>,
 ) -> Result<StateWitnessV2, CoreError> {
+    reject_encrypted_path_for_witness(block)?;
     let pre_state_root = SparseMerkleTrie::compute_root(&pre_state.balances);
     let trie = build_trie(pre_state);
 
@@ -815,6 +836,7 @@ pub fn verify_block_stateless_with_vm<V: VmExecutor>(
     witness: &StateWitnessV2,
     vm: &mut V,
 ) -> Result<(), CoreError> {
+    reject_encrypted_path_for_witness(block)?;
     if witness.pre_state_root != *parent_state_root {
         return Err(CoreError::WitnessVerificationFailed);
     }

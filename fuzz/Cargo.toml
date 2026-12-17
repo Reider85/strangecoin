@@ -187,4 +187,13 @@ test = false
 doc = false
 bench = false
 
+# S5-core-P04: sealed-envelope (threshold-encryption mempool) decoder —
+# ADR-0040, SCIP-0005; pure core codec, no new fuzz dependencies.
+[[bin]]
+name = "encrypted_envelope_decode"
+path = "fuzz_targets/encrypted_envelope_decode.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

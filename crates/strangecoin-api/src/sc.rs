@@ -186,6 +186,63 @@ pub fn dispatch(
             );
             Ok(Value::Object(object))
         }
+        "sc_sendSealedTransaction" => {
+            // S5-core-P04 (ADR-0040 §6): raw canonical signed-transaction
+            // wire bytes of a `Sealed` carrier. Decode and pre-decryption
+            // admission happen before any decrypt work; errors are typed.
+            let raw = args
+                .first()
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::InvalidParams("missing sealed envelope hex".into()))?;
+            let stripped = raw.strip_prefix("0x").unwrap_or(raw);
+            let bytes = hex::decode(stripped)
+                .map_err(|_| RpcError::InvalidParams("sealed envelope is not hex".into()))?;
+            let sealed = strangecoin_core::mempool::encrypted::decode_sealed_envelope(&bytes)
+                .map_err(|err| RpcError::InvalidTransaction(format!("{err}")))?;
+            let txid = backend.submit_sealed(sealed)?;
+            Ok(json!(data(&txid)))
+        }
+        "sc_getSealedTransaction" => {
+            let raw = args
+                .first()
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::InvalidParams("missing sealed txid".into()))?;
+            let stripped = raw.strip_prefix("0x").unwrap_or(raw);
+            let bytes = hex::decode(stripped)
+                .map_err(|_| RpcError::InvalidParams("sealed txid is not hex".into()))?;
+            let txid: [u8; 32] = bytes
+                .try_into()
+                .map_err(|_| RpcError::InvalidParams("sealed txid must be 32 bytes".into()))?;
+            let status = backend
+                .sealed_status(&txid)
+                .ok_or_else(|| RpcError::NotFound("sealed transaction not found".into()))?;
+            // BTreeMap-backed object: repeated calls serialize identically.
+            let mut object = serde_json::Map::new();
+            object.insert(
+                "gasUsed".into(),
+                status
+                    .gas_used
+                    .map(|g| Value::String(quantity(g)))
+                    .unwrap_or(Value::Null),
+            );
+            object.insert(
+                "revealHeight".into(),
+                status
+                    .reveal_height
+                    .map(|h| Value::String(quantity(h)))
+                    .unwrap_or(Value::Null),
+            );
+            object.insert(
+                "sealedHeight".into(),
+                status
+                    .sealed_height
+                    .map(|h| Value::String(quantity(h)))
+                    .unwrap_or(Value::Null),
+            );
+            object.insert("sealedTxid".into(), Value::String(data(&status.sealed_txid)));
+            object.insert("state".into(), Value::String(status.state));
+            Ok(Value::Object(object))
+        }
         other => Err(RpcError::MethodNotFound(format!(
             "unknown sc method `{other}`"
         ))),

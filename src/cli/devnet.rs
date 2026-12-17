@@ -39,6 +39,9 @@ pub struct DevnetArgs {
     /// `devnet scip activate <id> --at <height>` (S5-core-P01).
     pub scip_id: u32,
     pub activation_height: u64,
+    /// S5-core-P04: enable the opt-in encrypted mempool with a deterministic
+    /// DEVNET ONLY trusted key holder and force SCIP-5 at the next height.
+    pub encrypted_mode: bool,
 }
 
 fn flag(args: &[String], name: &str) -> Result<Option<String>, String> {
@@ -106,6 +109,7 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
                     | "deploy-escrow"
                     | "explorer-port"
                     | "at"
+                    | "encrypted"
             ) {
                 return Err(format!("unknown devnet flag `--{name}`"));
             }
@@ -197,6 +201,17 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         }
     }
 
+    let encrypted = rest
+        .iter()
+        .filter(|arg| arg.as_str() == "--encrypted")
+        .count();
+    if encrypted > 1 {
+        return Err("duplicate flag `--encrypted`".into());
+    }
+    if encrypted == 1 && action != DevnetAction::Start {
+        return Err("--encrypted is only valid with `devnet start`".into());
+    }
+
     Ok(DevnetArgs {
         action,
         data_dir,
@@ -208,6 +223,7 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         explorer_port,
         scip_id,
         activation_height,
+        encrypted_mode: encrypted == 1,
     })
 }
 
@@ -396,6 +412,13 @@ async fn command_start(args: &DevnetArgs) -> Result<(), String> {
         .set_devnet_enabled(true)
         .map_err(|err| err.to_string())?;
 
+    if args.encrypted_mode {
+        // S5-core-P04: DEVNET ONLY deterministic key holder (devnet key, not
+        // real funds) + forced SCIP-5 activation on the next crafted block.
+        let holder = crate::mempool::encrypted::TrustedKeyHolder::from_seed(&[0xE0; 32]);
+        facade.set_encrypted_mode(true, Some(Arc::new(holder)));
+    }
+
     if args.snapshot.is_none() {
         crate::devnet_core::prefund_devnet(&facade).map_err(|err| err.to_string())?;
         let accounts = dev_account_addresses().map_err(|err| err.to_string())?;
@@ -404,6 +427,12 @@ async fn command_start(args: &DevnetArgs) -> Result<(), String> {
             each = DEVNET_PREFUND_AMOUNT,
             "devnet pre-funded (DEVNET ONLY — not for real funds)"
         );
+    }
+    if args.encrypted_mode {
+        let activation_height = facade.tip().map(|b| b.index + 1).unwrap_or(1);
+        facade
+            .force_scip_activation(5, activation_height)
+            .map_err(|err| format!("encrypted devnet SCIP-5 activation failed: {err}"))?;
     }
     if args.deploy_escrow {
         #[cfg(feature = "vm-wasm")]
@@ -503,6 +532,12 @@ mod tests {
         assert!(with_vault.deploy_escrow);
         let with_explorer = parse_args(&args(&["start", "--explorer-port", "18547"])).unwrap();
         assert_eq!(with_explorer.explorer_port, Some(18547));
+        // S5-core-P04: opt-in encrypted mempool flag, start-only.
+        assert!(!parsed.encrypted_mode);
+        let encrypted = parse_args(&args(&["start", "--encrypted"])).unwrap();
+        assert!(encrypted.encrypted_mode);
+        assert!(parse_args(&args(&["mine", "1", "--encrypted"])).is_err());
+        assert!(parse_args(&args(&["start", "--encrypted", "--encrypted"])).is_err());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! consensus rule is touched here.
 
 use strangecoin_api::backend::{
-    BackendError, ChainBackend, ChainEvent, ConfirmedTx, EmissionInfo, ScipStatus,
+    BackendError, ChainBackend, ChainEvent, ConfirmedTx, EmissionInfo, ScipStatus, SealedStatus,
 };
 use strangecoin_core::consensus::{u256_div, u256_from_u64, u256_mul_sat};
 use strangecoin_core::economics::emission::{
@@ -137,6 +137,35 @@ impl ChainBackend for BlockchainFacade {
         self.apply_tx(tx)
             .map_err(|err| BackendError::Rejected(err.to_string()))?;
         Ok(id)
+    }
+
+    fn submit_sealed(
+        &self,
+        sealed: strangecoin_core::types::SealedTx,
+    ) -> Result<[u8; 32], BackendError> {
+        BlockchainFacade::submit_sealed_transaction(self, sealed).map_err(|err| match err {
+            crate::error::StrangecoinError::EncryptedMempoolDisabled => {
+                BackendError::Unsupported(err.to_string())
+            }
+            other => BackendError::Rejected(other.to_string()),
+        })
+    }
+
+    fn sealed_envelope(
+        &self,
+        id: &[u8; 32],
+    ) -> Option<strangecoin_core::types::SealedTx> {
+        BlockchainFacade::sealed_envelope(self, id)
+    }
+
+    fn sealed_status(&self, sealed_txid: &[u8; 32]) -> Option<SealedStatus> {
+        BlockchainFacade::sealed_status(self, sealed_txid).map(|lifecycle| SealedStatus {
+            sealed_txid: *sealed_txid,
+            state: lifecycle.state,
+            sealed_height: lifecycle.sealed_height,
+            reveal_height: lifecycle.reveal_height,
+            gas_used: lifecycle.gas_used,
+        })
     }
 
     fn call(

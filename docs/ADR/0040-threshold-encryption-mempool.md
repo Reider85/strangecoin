@@ -56,8 +56,10 @@ Facts that constrain the design:
 - Regtest/devnet use the P01 registry override at small heights
   (`sc devnet scip activate 5 --at <height>` or the devnet start flag);
   mainnet/testnet activation height is TBD until the mainnet freeze.
-- `[mempool] encrypted_mode` is opt-in, default `false`; it is rejected on
-  mainnet/testnet unless the chain can signal SCIP-5 (fail-closed config).
+- `[mempool] encrypted_mode` is opt-in, default `false`; `Config::validate`
+  rejects it on mainnet (fail-closed until DKG/SCIP-5); testnet/regtest may
+  opt in (activation still requires the registry gate at `consensus_version
+  >= 4`).
 
 ### 2. Envelope (open part + sealed payload)
 
@@ -85,16 +87,19 @@ Facts that constrain the design:
   (`serialize_sealed_open`), binding the fee bid, `chain_id`, size and
   nonce-commitment to the ciphertext. The encrypted inner signature is part of
   the plaintext, so signature validity is a post-decryption check only.
-- Caps: `MAX_SEALED_PAYLOAD = 256 KiB` (matches `MAX_TX_SIZE`), sealed
-  envelope overhead bounded; `payload_size` must equal the opened plaintext
-  length.
+- Caps: `MAX_SEALED_PAYLOAD = 128 KiB - 256 B` so both the sealed carrier
+  (payload + 134 B envelope overhead) and the reveal (2 × payload + 210 B, the
+  ciphertext is duplicated) stay within the network `MAX_TX_SIZE` cap
+  (256 KiB); `payload_size` must equal the opened plaintext length.
 
 ### 3. Key holder (v1) and AEAD
 
-- v1 key holder = node keystore subkey, derived deterministically from the
-  node seed: `key = blake3(node_seed || "encrypted_mempool_v1")` (same domain
-  separation pattern as `escrow_submitter_v1`). The key never appears in
-  `config.toml`; the seed stays in the keystore.
+- v1 key holder = node keystore-derived subkey, derived deterministically
+  from the node identity: `key = blake3(seed || "encrypted_mempool_v1")` where
+  `seed` is the node identity's deterministic subkey seed
+  (`NodeKeypair::agent_subkey_seed()`, itself derived from the long-term seed
+  — same domain-separation pattern as `escrow_submitter_v1`). The key never
+  appears in `config.toml`; the long-term seed stays in the keystore.
 - `seal(plaintext, open_fields, key, aead_nonce) -> ciphertext` and
   `open(ciphertext, open_fields, key, aead_nonce) -> plaintext` are pure core
   functions over `chacha20poly1305::ChaCha20Poly1305` (32-byte key, 12-byte

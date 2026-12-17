@@ -26,6 +26,7 @@ deterministic value is a pass.**
 | `acp_settlement_decoder` | all four EscrowVault calldata codecs incl. the AI-P08 signature-free `refund_timeout` frame (ADR-0030 Amendment A) | no panic; decode or typed `EscrowCodecError`; trailing bytes never accepted |
 | `acp_lifecycle` | all five ACP lifecycle transitions over fuzzed records/events (AI-P08, ADR-0030 Amendment A) | no panic; legal advance or typed `LifecycleError`; state tags round-trip |
 | `state_witness_decode` | canonical state-witness v1 decoder on arbitrary bytes (S4-res-P02, ADR-0024 Amendment D) | no panic; decode or typed error; on success `serialize_state_witness` returns the input byte-for-byte |
+| `encrypted_envelope_decode` | sealed-envelope (threshold-encryption mempool) decoder, caps and AEAD tamper paths on arbitrary + byte-mutated envelopes (S5-core-P04, ADR-0040, SCIP-0005) | no panic; decode or typed `EncryptedError`; on success the canonical re-encode is byte-identical and the ciphertext cap holds; tampered envelopes fail closed |
 
 ### Differential methodology
 

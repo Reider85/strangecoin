@@ -7,6 +7,10 @@ description = "Pure core of Strangecoin: serialization, types, consensus rules, 
 
 [dependencies]
 blake3 = "1"
+# S5-core-P04 (ADR-0040, SCIP-0005): threshold-encryption envelope AEAD. Same
+# audited RustCrypto primitive and version already in the lock graph via
+# `snow =0.10.2` (`chacha20poly1305 0.11.0`) — exact pin, no new C build.
+chacha20poly1305 = "=0.11.0"
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2"

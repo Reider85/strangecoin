@@ -30,6 +30,10 @@ pub mod snapshot;
 #[cfg(feature = "witness")]
 pub mod witness;
 
+/// Sealed-transaction relay (`SEALED_TX`, tag 0x19; S5-core-P04, ADR-0040).
+#[cfg(feature = "encrypted")]
+pub mod encrypted;
+
 /// Framing/parse size violation, folded into the Stage 2 `NetError`
 /// taxonomy (S2-P06 migration): a malformed or over-sized peer message is a
 /// protocol violation. Keeps the legacy `size limit exceeded: {0}` payload
@@ -72,11 +76,14 @@ pub const MAX_BLOCKS_BATCH: usize = 128;
 const ACP_TAG_COUNT: usize = if cfg!(feature = "acp") { 4 } else { 0 };
 const SNAPSHOT_TAG_COUNT: usize = if cfg!(feature = "snapshot") { 3 } else { 0 };
 const WITNESS_TAG_COUNT: usize = if cfg!(feature = "witness") { 4 } else { 0 };
+const ENCRYPTED_TAG_COUNT: usize = if cfg!(feature = "encrypted") { 1 } else { 0 };
 
 /// Size of [`KNOWN_TAGS`] — 13 Stage 2 tags + 4 ACP tags under the
 /// `acp` feature + 3 snapshot tags under the `snapshot` feature + 4 witness
-/// tags (v1 + v2) under the `witness` feature.
-pub const KNOWN_TAGS_LEN: usize = 13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT + WITNESS_TAG_COUNT;
+/// tags (v1 + v2) under the `witness` feature + 1 sealed-tx tag under the
+/// `encrypted` feature.
+pub const KNOWN_TAGS_LEN: usize =
+    13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT + WITNESS_TAG_COUNT + ENCRYPTED_TAG_COUNT;
 
 /// Every known first-byte tag (see [`ACP_TAG_COUNT`] for the gated tail).
 pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
@@ -115,6 +122,8 @@ pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
     witness::MSG_GET_WITNESS_V2,
     #[cfg(feature = "witness")]
     witness::MSG_WITNESS_V2,
+    #[cfg(feature = "encrypted")]
+    encrypted::MSG_SEALED_TX,
 ];
 
 /// Whether `tag` is a message type this build knows ([`KNOWN_TAGS`]).

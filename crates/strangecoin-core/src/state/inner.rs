@@ -10,6 +10,9 @@ use crate::economics::fee_market::{
     TRANSFER_GAS_COST,
 };
 use crate::error::CoreError;
+use crate::mempool::encrypted::{
+    verify_reveal, ENCRYPTED_MEMPOOL_CONSENSUS_VERSION,
+};
 use crate::serialize::txid;
 use crate::state::contract_storage::{ContractStorageOverlay, SharedContractStorage};
 use crate::state::sparse_merkle::contract_storage_root;
@@ -274,9 +277,13 @@ fn apply_genesis(
                 // — no value-transfer trail (S1.5-FBP05).
                 receipts.push(transfer_receipt(tx, block, tx_index as u32, 0, Vec::new()));
             }
-            Transaction::Create(_) | Transaction::Call(_) => {
+            Transaction::Create(_)
+            | Transaction::Call(_)
+            | Transaction::Sealed(_)
+            | Transaction::Reveal(_) => {
                 return Err(CoreError::UnsupportedTxType {
-                    reason: "create/call transactions are not supported at genesis".to_string(),
+                    reason: "create/call/sealed/reveal transactions are not supported at genesis"
+                        .to_string(),
                 })
             }
         }
@@ -301,6 +308,10 @@ fn fee_reservation_gas(tx: &Transaction) -> u64 {
         Transaction::Transfer(_) => TRANSFER_GAS_COST,
         Transaction::Create(create) => create.gas_limit,
         Transaction::Call(call) => call.gas_limit,
+        // Sealed carriers reserve nothing (no fee is charged at inclusion,
+        // ADR-0040 §4); a reveal reserves its declared open budget.
+        Transaction::Sealed(_) => 0,
+        Transaction::Reveal(reveal) => reveal.open.gas_limit,
     }
 }
 
@@ -392,8 +403,19 @@ fn apply_non_genesis<V: VmExecutor>(
     mut vm: Option<&mut V>,
     receipts: &mut Vec<Receipt>,
 ) -> Result<(), CoreError> {
+    // S5-core-P04 (ADR-0040 §1): the hash-committed consensus version gates
+    // the sealed path (SCIP-5 → version 4); before activation the new tx
+    // types are rejected as unknown.
+    let encrypted_active = block.consensus_version >= ENCRYPTED_MEMPOOL_CONSENSUS_VERSION;
     for tx in &block.transactions {
         validate_tx_chain_id(tx, chain_id)?;
+        if (tx.is_sealed() || tx.is_reveal()) && !encrypted_active {
+            return Err(CoreError::UnsupportedTxType {
+                reason:
+                    "sealed/reveal transactions require SCIP-5 activation (consensus_version >= 4)"
+                        .to_string(),
+            });
+        }
     }
 
     // S5-core-P03: the hash-committed consensus version carries the SCIP-3
@@ -449,6 +471,39 @@ fn apply_non_genesis<V: VmExecutor>(
         if tx.is_coinbase() {
             continue;
         }
+        // S5-core-P04 (ADR-0040 §4): a sealed carrier only records an honest
+        // `SealedPending` receipt — no balances/nonces/fees change before the
+        // payload is opened at H + SEALED_REVEAL_DELAY.
+        if let Transaction::Sealed(sealed) = tx {
+            receipts.push(Receipt {
+                txid: txid(&Transaction::Sealed(sealed.clone())),
+                gas_used: 0,
+                logs: Vec::new(),
+                status: TxStatus::SealedPending,
+                block_height: block.index,
+                tx_index: tx_index as u32,
+                value_transfers: Vec::new(),
+            });
+            continue;
+        }
+        // A reveal opens the included carrier and executes the inner
+        // transaction under normal fee/gas rules, or yields an honest
+        // `SealedInvalid` receipt when the commitment/decryption/timing
+        // checks fail (the inner transaction never executes).
+        if let Transaction::Reveal(reveal) = tx {
+            apply_reveal(
+                state,
+                block,
+                chain_id,
+                reveal,
+                tx_index as u32,
+                vm.as_deref_mut(),
+                fee_active,
+                &miner_address,
+                receipts,
+            )?;
+            continue;
+        }
         if fee_active {
             reserve_fee(state, tx)?;
         }
@@ -492,6 +547,8 @@ fn apply_non_genesis<V: VmExecutor>(
                     receipts.push(receipt);
                 }
             },
+            // Handled by the early `continue` branches above (ADR-0040).
+            Transaction::Sealed(_) | Transaction::Reveal(_) => unreachable!(),
         }
         if fee_active {
             let gas_used = receipts.last().map(|receipt| receipt.gas_used).unwrap_or(0);
@@ -500,6 +557,135 @@ fn apply_non_genesis<V: VmExecutor>(
         }
     }
 
+    Ok(())
+}
+
+/// Move the inner-execution undo records from the inner transaction id to the
+/// sealed ciphertext commitment, so reorg rollback keys match the reveal's
+/// receipt identity (ADR-0040 §4).
+fn rekey_undo(state: &mut State, from: [u8; 32], to: [u8; 32]) {
+    if from == to {
+        return;
+    }
+    if let Some(entries) = state.storage_undo.remove(&from) {
+        state.storage_undo.insert(to, entries);
+    }
+    if let Some(transfers) = state.value_transfers_undo.remove(&from) {
+        state.value_transfers_undo.insert(to, transfers);
+    }
+}
+
+/// S5-core-P04 (ADR-0040 §4): open an included sealed carrier at reveal
+/// height and execute the inner transaction, or record an honest
+/// `SealedInvalid`/`Failed` receipt without any state change.
+#[allow(clippy::too_many_arguments)]
+fn apply_reveal<V: VmExecutor>(
+    state: &mut State,
+    block: &Block,
+    chain_id: u32,
+    reveal: &crate::types::RevealTx,
+    tx_index: u32,
+    vm: Option<&mut V>,
+    fee_active: bool,
+    miner_address: &str,
+    receipts: &mut Vec<Receipt>,
+) -> Result<(), CoreError> {
+    let inner = match verify_reveal(reveal, block.index) {
+        Ok(inner) => inner,
+        Err(_) => {
+            receipts.push(Receipt {
+                txid: reveal.sealed_txid,
+                gas_used: 0,
+                logs: Vec::new(),
+                status: TxStatus::SealedInvalid,
+                block_height: block.index,
+                tx_index,
+                value_transfers: Vec::new(),
+            });
+            return Ok(());
+        }
+    };
+    if inner.chain_id() != chain_id {
+        return Err(CoreError::InvalidChainId {
+            expected: chain_id,
+            got: inner.chain_id(),
+        });
+    }
+    // Balance/inclusion check on the opened sender. A reveal that cannot pay
+    // is recorded as an honest `Failed` receipt (no state change, no fee);
+    // it must not invalidate the block that carries it.
+    if fee_active && reserve_fee(state, &inner).is_err() {
+        receipts.push(Receipt {
+            txid: reveal.sealed_txid,
+            gas_used: 0,
+            logs: Vec::new(),
+            status: TxStatus::Failed,
+            block_height: block.index,
+            tx_index,
+            value_transfers: Vec::new(),
+        });
+        return Ok(());
+    }
+    let inner_for_receipt = &inner;
+    let inner_fee = Transaction::clone(&inner);
+    let receipt_txid = reveal.sealed_txid;
+    let mut receipt = match &inner {
+        Transaction::Transfer(transfer) => {
+            deduct_sender(state, transfer)?;
+            credit_receiver(state, transfer)?;
+            increment_nonce(state, transfer)?;
+            let mut receipt = transfer_receipt(
+                inner_for_receipt,
+                block,
+                tx_index,
+                if fee_active { TRANSFER_GAS_COST } else { 0 },
+                vec![ValueTransfer {
+                    from: transfer.from.clone(),
+                    to: transfer.to.clone(),
+                    amount: transfer.amount,
+                }],
+            );
+            receipt.txid = receipt_txid;
+            receipt
+        }
+        Transaction::Create(create) => match vm {
+            None => {
+                return Err(CoreError::UnsupportedTxType {
+                    reason: "create transactions require a VM executor (S1.5-P14)".to_string(),
+                })
+            }
+            Some(vm) => {
+                let mut receipt = apply_create(state, create, chain_id, vm, block, tx_index)?;
+                rekey_undo(state, txid(&inner), receipt_txid);
+                receipt.txid = receipt_txid;
+                receipt
+            }
+        },
+        Transaction::Call(call) => match vm {
+            None => {
+                return Err(CoreError::UnsupportedTxType {
+                    reason: "call transactions require a VM executor (S1.5-P14)".to_string(),
+                })
+            }
+            Some(vm) => {
+                let mut receipt = apply_call(state, block, call, vm, tx_index)?;
+                rekey_undo(state, txid(&inner), receipt_txid);
+                receipt.txid = receipt_txid;
+                receipt
+            }
+        },
+        Transaction::Sealed(_) | Transaction::Reveal(_) => unreachable!("verify_reveal rejects nesting"),
+    };
+    if fee_active {
+        let gas_used = receipt.gas_used;
+        let (total, _burned, miner_tip) = fee_paid(&inner_fee, block.base_fee_per_gas, gas_used);
+        charge_fee(state, inner_fee.sender(), miner_address, total, miner_tip)?;
+    }
+    // The reveal's own receipt identity is the sealed ciphertext commitment.
+    if receipt.txid != receipt_txid {
+        receipt.txid = receipt_txid;
+    }
+    receipts.push(receipt);
     Ok(())
 }
 
@@ -921,9 +1107,13 @@ fn unapply_genesis(state: &mut State, block: &Block) -> Result<(), CoreError> {
     for tx in block.transactions.iter().rev() {
         match tx {
             Transaction::Transfer(transfer) => debit_receiver(state, transfer)?,
-            Transaction::Create(_) | Transaction::Call(_) => {
+            Transaction::Create(_)
+            | Transaction::Call(_)
+            | Transaction::Sealed(_)
+            | Transaction::Reveal(_) => {
                 return Err(CoreError::UnsupportedTxType {
-                    reason: "create/call transactions are not supported at genesis".to_string(),
+                    reason: "create/call/sealed/reveal transactions are not supported at genesis"
+                        .to_string(),
                 })
             }
         }
@@ -943,6 +1133,105 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
         .unwrap_or("")
         .to_string();
     for tx in block.transactions.iter().rev() {
+        // S5-core-P04 (ADR-0040 §4): a sealed carrier had no state effect; a
+        // reveal reverses the inner transaction's effects (keyed by the
+        // sealed commitment) or nothing for `SealedInvalid`/`Failed`.
+        if let Transaction::Sealed(_) = tx {
+            continue;
+        }
+        if let Transaction::Reveal(reveal) = tx {
+            let Some(inner) = verify_reveal(reveal, block.index).ok() else {
+                continue;
+            };
+            let sealed_txid = reveal.sealed_txid;
+            match &inner {
+                Transaction::Transfer(transfer) => {
+                    decrement_nonce(state, transfer)?;
+                    debit_receiver(state, transfer)?;
+                    credit_sender(state, transfer)?;
+                }
+                Transaction::Create(create) => {
+                    let sender_nonce = state.get_nonce(&create.from);
+                    let nonce = sender_nonce
+                        .checked_sub(1)
+                        .ok_or(CoreError::StateOverflow)?;
+                    let address = derive_contract_address(&create.from, nonce, chain_id)?;
+                    let was_success = state
+                        .receipts
+                        .iter()
+                        .find(|r| r.txid == sealed_txid)
+                        .map(|r| r.status == TxStatus::Success)
+                        .unwrap_or(true);
+                    unapply_call_storage(state, sealed_txid);
+                    if was_success {
+                        if let Some(transfers) =
+                            state.value_transfers_undo.remove(&sealed_txid)
+                        {
+                            reverse_value_transfers(state, &transfers)?;
+                        }
+                        let receiver_balance = state.get_balance(&create.from);
+                        let new_balance = receiver_balance
+                            .checked_add(create.endowment)
+                            .ok_or(CoreError::StateOverflow)?;
+                        state.set_balance(&create.from, new_balance);
+                    } else {
+                        state.value_transfers_undo.remove(&sealed_txid);
+                    }
+                    state.set_account(&address, Account::default());
+                    state
+                        .contract_storage
+                        .write()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&address);
+                    state.set_nonce(&create.from, nonce);
+                }
+                Transaction::Call(call) => {
+                    let nonce = state
+                        .get_nonce(&call.from)
+                        .checked_sub(1)
+                        .ok_or(CoreError::StateOverflow)?;
+                    state.set_nonce(&call.from, nonce);
+                    let reverse_value = state
+                        .receipts
+                        .iter()
+                        .find(|r| r.txid == sealed_txid)
+                        .map(|r| r.status == TxStatus::Success)
+                        .unwrap_or(true);
+                    if reverse_value {
+                        if let Some(transfers) =
+                            state.value_transfers_undo.remove(&sealed_txid)
+                        {
+                            reverse_value_transfers(state, &transfers)?;
+                        } else if call.value > 0 {
+                            reverse_value_transfers(
+                                state,
+                                &[ValueTransfer {
+                                    from: call.from.clone(),
+                                    to: call.to.clone(),
+                                    amount: call.value,
+                                }],
+                            )?;
+                        }
+                    }
+                    unapply_call_storage(state, sealed_txid);
+                }
+                Transaction::Sealed(_) | Transaction::Reveal(_) => {
+                    unreachable!("verify_reveal rejects nesting")
+                }
+            }
+            if fee_active {
+                let gas_used = state
+                    .receipts
+                    .iter()
+                    .find(|receipt| receipt.txid == sealed_txid)
+                    .map(|receipt| receipt.gas_used)
+                    .unwrap_or(0);
+                let (total, _burned, miner_tip) =
+                    fee_paid(&inner, block.base_fee_per_gas, gas_used);
+                refund_fee(state, inner.sender(), &miner_address, total, miner_tip)?;
+            }
+            continue;
+        }
         match tx {
             Transaction::Transfer(transfer) => {
                 if transfer.is_coinbase {
@@ -1025,6 +1314,7 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
                 }
                 unapply_call_storage(state, txid(tx));
             }
+            Transaction::Sealed(_) | Transaction::Reveal(_) => unreachable!("handled above"),
         }
         if fee_active {
             let gas_used = state

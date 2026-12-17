@@ -150,6 +150,7 @@ jobs:
           - acp_settlement_decoder
           - acp_lifecycle
           - state_witness_decode
+          - encrypted_envelope_decode
     steps:
       - uses: actions/checkout@v7
 

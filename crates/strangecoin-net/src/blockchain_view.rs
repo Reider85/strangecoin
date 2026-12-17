@@ -75,4 +75,17 @@ pub trait BlockchainView: Send + Sync {
     fn get_tx(&self, _txid: &[u8; 32]) -> Option<Transaction> {
         None
     }
+
+    /// S5-core-P04 (ADR-0040 §5): admit a sealed carrier relayed by a peer.
+    /// `true` = newly pooled and should be relayed onward; `false` = disabled
+    /// or duplicate (ciphertext commitment already pending/included/revealed).
+    /// Default `false` keeps test/fuzz views compiling.
+    fn insert_sealed_tx(&self, _sealed: strangecoin_core::types::SealedTx) -> bool {
+        false
+    }
+
+    /// S5-core-P04: pending sealed envelope by ciphertext commitment.
+    fn sealed_tx(&self, _txid: &[u8; 32]) -> Option<strangecoin_core::types::SealedTx> {
+        None
+    }
 }

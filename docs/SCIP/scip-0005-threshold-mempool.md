@@ -37,9 +37,10 @@ semantics; implementation lands in `S5-core-P04` (ADR-0040).
    `Transfer`/`Create`/`Call`; the inner fee fields and `chain_id` must match
    the open part and `blake3(sender || nonce_be) == nonce_commitment`.
 2. Validation before decryption (unchanged strictness): size caps
-   (`MAX_SEALED_PAYLOAD = 256 KiB`), dedup / replay by ciphertext-txid, fee
-   floor from SCIP-0003, `chain_id`. Signature, nonce and balance are
-   validated after decryption only.
+   (`MAX_SEALED_PAYLOAD = 128 KiB - 256 B` so carrier and reveal both stay
+   within `MAX_TX_SIZE`), dedup / replay by ciphertext-txid, fee floor from
+   SCIP-0003, `chain_id`. Signature, nonce and balance are validated after
+   decryption only.
 3. Deferred execution (ADR-0040 §4): a block at height `H` includes a
    `Sealed` carrier (no fee charged; receipt `SealedPending`); at
    `height >= H + SEALED_REVEAL_DELAY (2)` a `Reveal` transaction may be
@@ -56,12 +57,14 @@ semantics; implementation lands in `S5-core-P04` (ADR-0040).
    capability bit `0x80` (`EncryptedMempool`); a separate rate-limit bucket
    (`encrypted_tx`, default `"1000/10s"`) and peer penalty for malformed
    ciphertext.
-5. `[mempool] encrypted_mode` is opt-in and default off (mainnet/testnet
-   fail-closed); consensus activation via the `S5-core-P01` registry at
-   `activation_height` under `consensus_version >= 4`. Before activation the
-   new transaction types are rejected as unknown.
+5. `[mempool] encrypted_mode` is opt-in and default off (mainnet fail-closed
+   at config validation; testnet/regtest opt-in); consensus activation via
+   the `S5-core-P01` registry at `activation_height` under
+   `consensus_version >= 4`. Before activation the new transaction types are
+   rejected as unknown.
 6. Key holder v1 is a deterministic node keystore subkey
-   (`blake3(node_seed || "encrypted_mempool_v1")`); the key never enters
+   (`blake3(node_identity_subkey_seed || "encrypted_mempool_v1")`, the seed
+   derived from the long-term node identity); the key never enters
    `config.toml`. DKG threshold keys are explicitly Stage 6+ residual (V-61).
 7. The pending-reveal queue is chain-derived: no new `State` field and no
    snapshot format change; deviations from the initial outline (FBP) are

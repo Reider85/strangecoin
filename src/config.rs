@@ -486,6 +486,15 @@ impl Default for UiConfig {
     }
 }
 
+/// Threshold-encryption mempool surface (S5-core-P04, ADR-0040 `[mempool]`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MempoolConfig {
+    /// Opt-in sealed path; default off. Consensus activation still requires
+    /// SCIP-5 (`consensus_version >= 4`); mainnet fails closed at load time.
+    #[serde(default)]
+    pub encrypted_mode: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     // Scalar keys first, tables last: TOML emission (and therefore the
@@ -537,6 +546,10 @@ pub struct Config {
     pub indexer: IndexerConfig,
     #[serde(default)]
     pub metrics: MetricsConfig,
+    /// Threshold-encryption mempool surface (S5-core-P04, ADR-0040
+    /// `[mempool]`). Table — grouped with the trailing sub-tables.
+    #[serde(default)]
+    pub mempool: MempoolConfig,
     /// Wire snapshot bootstrap surface (S4-res-P01, ADR-0026 Amendment B).
     #[serde(default)]
     pub sync: SyncConfig,
@@ -705,6 +718,10 @@ pub struct RateLimitPerTypeConfig {
     /// `WITNESS` sub-bucket (S4-res-P02).
     #[serde(default = "default_rl_witness")]
     pub witness: String,
+    /// `SEALED_TX` sub-bucket (S5-core-P04, ADR-0040 §5: separate bucket so
+    /// sealed-envelope spam never displaces plain transaction traffic).
+    #[serde(default = "default_rl_encrypted_tx")]
+    pub encrypted_tx: String,
 }
 
 fn default_rl_inv() -> String {
@@ -760,6 +777,10 @@ fn default_rl_get_witness() -> String {
 
 fn default_rl_witness() -> String {
     "200/10s".into()
+}
+
+fn default_rl_encrypted_tx() -> String {
+    "1000/10s".into()
 }
 
 // S2-P17 peer-scoring defaults — mirrors of strangecoin_net::peer::scoring
@@ -821,6 +842,7 @@ impl Default for RateLimitPerTypeConfig {
             snapshot_chunk: default_rl_snapshot_chunk(),
             get_witness: default_rl_get_witness(),
             witness: default_rl_witness(),
+            encrypted_tx: default_rl_encrypted_tx(),
         }
     }
 }
@@ -1095,6 +1117,7 @@ impl Config {
                 ("snapshot_chunk", &pt.snapshot_chunk),
                 ("get_witness", &pt.get_witness),
                 ("witness", &pt.witness),
+                ("encrypted_tx", &pt.encrypted_tx),
             ] {
                 if let Err(err) = strangecoin_net::rate_limiter::parse_rate_spec(spec) {
                     return Err(StrangecoinError::ConfigError(format!(
@@ -1102,6 +1125,18 @@ impl Config {
                     )));
                 }
             }
+        }
+        // S5-core-P04 (ADR-0040): the v1 threshold-encryption mempool uses a
+        // trusted key holder; mainnet stays fail-closed until DKG/SCIP-5
+        // activation. Testnet/regtest may opt in (activation is still gated
+        // by the consensus registry at `consensus_version >= 4`).
+        if self.mempool.encrypted_mode
+            && self.network_id == strangecoin_core::consensus::CHAIN_ID_MAINNET
+        {
+            return Err(StrangecoinError::ConfigError(
+                "mempool.encrypted_mode is not available on mainnet (trusted key holder v1; ADR-0040)"
+                    .into(),
+            ));
         }
         if self.data_dir.as_os_str().is_empty() {
             return Err(StrangecoinError::ConfigError(
@@ -1385,6 +1420,7 @@ impl Config {
             snapshot_chunk: spec(&pt.snapshot_chunk, defaults.snapshot_chunk),
             get_witness: spec(&pt.get_witness, defaults.get_witness),
             witness: spec(&pt.witness, defaults.witness),
+            encrypted_tx: spec(&pt.encrypted_tx, defaults.encrypted_tx),
             ban_threshold: self.network.rate_limit_ban_threshold,
             ban_window: Duration::from_secs(self.network.rate_limit_ban_window_sec),
             ban_duration: Duration::from_secs(self.network.rate_limit_ban_duration_sec),
@@ -1407,6 +1443,7 @@ impl Default for Config {
             explorer: ExplorerConfig::default(),
             indexer: IndexerConfig::default(),
             metrics: MetricsConfig::default(),
+            mempool: MempoolConfig::default(),
             sync: SyncConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
@@ -2477,5 +2514,75 @@ max_page = 128
             let err = cfg.validate().expect_err("max_page must be bounded");
             assert!(err.to_string().contains("mcp.max_page"), "{err:?}");
         }
+    }
+
+    #[test]
+    fn mempool_encrypted_mode_defaults_off_parses_and_mainnet_fails_closed() {
+        // S5-core-P04 (ADR-0040): opt-in, default off.
+        let cfg = Config::default();
+        assert!(!cfg.mempool.encrypted_mode);
+
+        let parsed: Config = toml::from_str(
+            r#"
+network_id = 3
+log_level = "info"
+data_dir = "./data"
+
+[network]
+listen_addr = "127.0.0.1:8081"
+seeds = []
+max_peers = 50
+
+[storage]
+path = "./data/rocksdb"
+
+[mempool]
+encrypted_mode = true
+"#,
+        )
+        .expect("[mempool] table");
+        assert!(parsed.mempool.encrypted_mode);
+        parsed.validate().expect("regtest encrypted mode is allowed");
+
+        let mainnet = Config {
+            network_id: 1,
+            mempool: MempoolConfig {
+                encrypted_mode: true,
+            },
+            ..Default::default()
+        };
+        let err = mainnet
+            .validate()
+            .expect_err("mainnet encrypted mode must fail closed");
+        assert!(err.to_string().contains("mempool.encrypted_mode"), "{err:?}");
+
+        let testnet = Config {
+            network_id: 2,
+            mempool: MempoolConfig {
+                encrypted_mode: true,
+            },
+            ..Default::default()
+        };
+        assert!(
+            testnet.validate().is_ok(),
+            "testnet/regtest may opt in (activation still SCIP-gated)"
+        );
+    }
+
+    #[test]
+    fn rate_limit_encrypted_tx_bucket_defaults_and_validates() {
+        let cfg = Config::default();
+        assert_eq!(cfg.network.rate_limit_per_type.encrypted_tx, "1000/10s");
+        let resolved = cfg.rate_limit_config();
+        assert_eq!(resolved.encrypted_tx.capacity, 1000);
+        assert_eq!(resolved.encrypted_tx.refill, 100);
+
+        let mut bad = Config::default();
+        bad.network.rate_limit_per_type.encrypted_tx = "nope".into();
+        let err = bad.validate().expect_err("malformed spec must fail");
+        assert!(
+            err.to_string().contains("rate_limit_per_type.encrypted_tx"),
+            "{err:?}"
+        );
     }
 }

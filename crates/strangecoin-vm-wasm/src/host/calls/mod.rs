@@ -246,7 +246,12 @@ pub(crate) fn nested_call(
                         let status = match result.status {
                             TxStatus::Success => STATUS_OK,
                             TxStatus::Reverted => STATUS_REVERTED,
-                            TxStatus::OutOfGas | TxStatus::Failed => STATUS_FAILED,
+                            // Sealed-path statuses never originate inside a
+                            // VM frame (ADR-0040); fail closed if surfaced.
+                            TxStatus::OutOfGas
+                            | TxStatus::Failed
+                            | TxStatus::SealedPending
+                            | TxStatus::SealedInvalid => STATUS_FAILED,
                         };
                         (
                             status,

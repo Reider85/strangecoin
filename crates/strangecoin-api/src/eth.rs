@@ -182,7 +182,14 @@ pub fn fee_history(backend: &dyn ChainBackend, count: u64, percentiles: &[u64]) 
 fn status_hex(status: TxStatus) -> &'static str {
     match status {
         TxStatus::Success => "0x1",
-        TxStatus::Reverted | TxStatus::OutOfGas | TxStatus::Failed => "0x0",
+        // S5-core-P04: sealed carriers are not terminal success; pending
+        // inclusion-open and invalid decrypt both map to the non-success
+        // status (the typed `sc_getSealedTransaction` reports the detail).
+        TxStatus::Reverted
+        | TxStatus::OutOfGas
+        | TxStatus::Failed
+        | TxStatus::SealedPending
+        | TxStatus::SealedInvalid => "0x0",
     }
 }
 
@@ -209,6 +216,10 @@ pub fn transaction_json(
             data(&[create.init_code.clone(), create.init_args.clone()].concat())
         }
         Transaction::Call(call) => data(&call.data),
+        // Honest view: sealed bytes stay opaque; a reveal shows its public
+        // plaintext (ADR-0040 §5).
+        Transaction::Sealed(sealed) => data(&sealed.ciphertext),
+        Transaction::Reveal(reveal) => data(&reveal.plaintext),
     };
     json!({
         "hash": hash,
@@ -223,10 +234,16 @@ pub fn transaction_json(
             Transaction::Transfer(_) => 21_000,
             Transaction::Create(create) => create.gas_limit,
             Transaction::Call(call) => call.gas_limit,
+            Transaction::Sealed(sealed) => sealed.open.gas_limit,
+            Transaction::Reveal(reveal) => reveal.open.gas_limit,
         }),
         "gasPrice": quantity(tx.fee()),
         "input": input,
-        "type": "0x0",
+        "type": if tx.is_sealed() || tx.is_reveal() {
+            "0x7e"
+        } else {
+            "0x0"
+        },
         "v": v,
         "r": r,
         "s": s,

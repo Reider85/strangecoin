@@ -1,6 +1,7 @@
 use crate::abi::AbiParam;
 use crate::types::{
-    Account, Block, BlockHeader, CallTx, ContractAccount, CreateTx, Transaction, TransferTx,
+    Account, Block, BlockHeader, CallTx, ContractAccount, CreateTx, RevealTx, SealedOpen, SealedTx,
+    Transaction, TransferTx,
 };
 use blake3;
 use hex;
@@ -19,11 +20,20 @@ use hex;
 /// locks the receipts-domain encoding deferred in [`serialize_receipt`]
 /// (S1.5-FBP05) — so header/genesis hashes are recomputed on the bump
 /// (BUG-S1-007).
-pub const FORMAT_VERSION: u8 = 9;
+/// v10 (S5-core-P04, ADR-0040, SCIP-0005): transaction tags 3 and 4 add the
+/// threshold-encryption mempool carriers `Sealed` (open part + sealed AEAD
+/// ciphertext) and `Reveal` (deferred opening at `H + SEALED_REVEAL_DELAY`).
+/// The header layout is unchanged; the shared version byte still moves every
+/// domain, so genesis hashes and golden vectors are regenerated on the bump.
+pub const FORMAT_VERSION: u8 = 10;
 
 pub const TX_TAG_TRANSFER: u8 = 0;
 pub const TX_TAG_CREATE: u8 = 1;
 pub const TX_TAG_CALL: u8 = 2;
+/// S5-core-P04: sealed transaction carrier (ADR-0040).
+pub const TX_TAG_SEALED: u8 = 3;
+/// S5-core-P04: reveal transaction opening an included carrier (ADR-0040).
+pub const TX_TAG_REVEAL: u8 = 4;
 
 /// Canonical value-format version for stored/snapshotted `Account` values
 /// (BF-S3-P02, ADR-0024 Amendment A). Independent of [`FORMAT_VERSION`]:
@@ -76,8 +86,76 @@ pub fn serialize_transaction(tx: &Transaction) -> Vec<u8> {
             out.extend_from_slice(&t.nonce.to_be_bytes());
             out.extend_from_slice(&t.chain_id.to_be_bytes());
         }
+        Transaction::Sealed(t) => {
+            out.push(TX_TAG_SEALED);
+            out.extend_from_slice(&serialize_sealed_open(&t.open));
+            write_bytes(&mut out, &t.ciphertext);
+        }
+        Transaction::Reveal(t) => {
+            out.push(TX_TAG_REVEAL);
+            out.extend_from_slice(&t.chain_id.to_be_bytes());
+            out.extend_from_slice(&t.sealed_txid);
+            out.extend_from_slice(&t.sealed_height.to_be_bytes());
+            out.extend_from_slice(&serialize_sealed_open(&t.open));
+            write_bytes(&mut out, &t.ciphertext);
+            out.extend_from_slice(&t.key);
+            write_bytes(&mut out, &t.plaintext);
+        }
     }
     out
+}
+
+/// Canonical encoding of the open part of a sealed envelope (ADR-0040 §2).
+/// Fixed 108 bytes: `[chain_id u32][max_fee u64][priority u64][gas_limit
+/// u64][payload_size u32][nonce_commitment 32][salt 32][aead_nonce 12]`.
+/// Serves as the AEAD AAD, so every open field is authenticated.
+pub const SEALED_OPEN_WIRE_LEN: usize = 4 + 8 + 8 + 8 + 4 + 32 + 32 + 12;
+
+pub fn serialize_sealed_open(open: &SealedOpen) -> Vec<u8> {
+    let mut out = Vec::with_capacity(SEALED_OPEN_WIRE_LEN);
+    out.extend_from_slice(&open.chain_id.to_be_bytes());
+    out.extend_from_slice(&open.max_fee_per_gas.to_be_bytes());
+    out.extend_from_slice(&open.max_priority_fee_per_gas.to_be_bytes());
+    out.extend_from_slice(&open.gas_limit.to_be_bytes());
+    out.extend_from_slice(&open.payload_size.to_be_bytes());
+    out.extend_from_slice(&open.nonce_commitment);
+    out.extend_from_slice(&open.salt);
+    out.extend_from_slice(&open.aead_nonce);
+    debug_assert_eq!(out.len(), SEALED_OPEN_WIRE_LEN);
+    out
+}
+
+pub fn deserialize_sealed_open(
+    bytes: &[u8],
+    offset: &mut usize,
+) -> Result<SealedOpen, &'static str> {
+    if *offset + SEALED_OPEN_WIRE_LEN > bytes.len() {
+        return Err("Buffer too short for sealed open part");
+    }
+    let chain_id = read_u32_be(bytes, offset)?;
+    let max_fee_per_gas = read_u64_be(bytes, offset)?;
+    let max_priority_fee_per_gas = read_u64_be(bytes, offset)?;
+    let gas_limit = read_u64_be(bytes, offset)?;
+    let payload_size = read_u32_be(bytes, offset)?;
+    let mut nonce_commitment = [0u8; 32];
+    nonce_commitment.copy_from_slice(&bytes[*offset..*offset + 32]);
+    *offset += 32;
+    let mut salt = [0u8; 32];
+    salt.copy_from_slice(&bytes[*offset..*offset + 32]);
+    *offset += 32;
+    let mut aead_nonce = [0u8; 12];
+    aead_nonce.copy_from_slice(&bytes[*offset..*offset + 12]);
+    *offset += 12;
+    Ok(SealedOpen {
+        chain_id,
+        max_fee_per_gas,
+        max_priority_fee_per_gas,
+        gas_limit,
+        payload_size,
+        nonce_commitment,
+        salt,
+        aead_nonce,
+    })
 }
 
 pub fn serialize_transaction_signed(tx: &Transaction) -> Vec<u8> {
@@ -89,6 +167,15 @@ pub fn serialize_transaction_signed(tx: &Transaction) -> Vec<u8> {
 }
 
 pub fn txid(tx: &Transaction) -> [u8; 32] {
+    // S5-core-P04 (ADR-0040, SCIP-0005): invariant #12 extends to the sealed
+    // path — the identity is the ciphertext commitment `blake3(ciphertext ||
+    // salt)`, not a hash over the public envelope bytes.
+    if let Transaction::Sealed(sealed) = tx {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&sealed.ciphertext);
+        hasher.update(&sealed.open.salt);
+        return *hasher.finalize().as_bytes();
+    }
     *blake3::hash(&serialize_transaction_signed(tx)).as_bytes()
 }
 
@@ -417,7 +504,7 @@ fn read_tx_tag(bytes: &[u8], offset: &mut usize) -> Result<u8, &'static str> {
     let tag = bytes[*offset];
     *offset += 1;
     match tag {
-        TX_TAG_TRANSFER | TX_TAG_CREATE | TX_TAG_CALL => Ok(tag),
+        TX_TAG_TRANSFER | TX_TAG_CREATE | TX_TAG_CALL | TX_TAG_SEALED | TX_TAG_REVEAL => Ok(tag),
         _ => Err("Unknown transaction tag"),
     }
 }
@@ -499,6 +586,44 @@ fn deserialize_unsigned_body(
                 max_priority_fee_per_gas,
                 nonce,
                 chain_id,
+                signature: Vec::new(),
+            }))
+        }
+        TX_TAG_SEALED => {
+            let open = deserialize_sealed_open(bytes, offset)?;
+            let ciphertext = read_bytes(bytes, offset)?;
+            Ok(Transaction::Sealed(SealedTx {
+                open,
+                ciphertext,
+                signature: Vec::new(),
+            }))
+        }
+        TX_TAG_REVEAL => {
+            let chain_id = read_u32_be(bytes, offset)?;
+            if *offset + 32 > bytes.len() {
+                return Err("Buffer too short for sealed_txid");
+            }
+            let mut sealed_txid = [0u8; 32];
+            sealed_txid.copy_from_slice(&bytes[*offset..*offset + 32]);
+            *offset += 32;
+            let sealed_height = read_u64_be(bytes, offset)?;
+            let open = deserialize_sealed_open(bytes, offset)?;
+            let ciphertext = read_bytes(bytes, offset)?;
+            if *offset + 32 > bytes.len() {
+                return Err("Buffer too short for reveal key");
+            }
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&bytes[*offset..*offset + 32]);
+            *offset += 32;
+            let plaintext = read_bytes(bytes, offset)?;
+            Ok(Transaction::Reveal(RevealTx {
+                chain_id,
+                sealed_txid,
+                sealed_height,
+                open,
+                ciphertext,
+                key,
+                plaintext,
                 signature: Vec::new(),
             }))
         }

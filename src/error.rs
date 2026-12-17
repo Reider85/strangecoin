@@ -92,6 +92,14 @@ pub enum StrangecoinError {
     /// the CLI boundary (`--mcp-stdio`) or the HTTP listener task.
     #[error("mcp error: {0}")]
     Mcp(String),
+    /// S5-core-P04: the encrypted mempool path is disabled
+    /// (`[mempool] encrypted_mode = false`, the default).
+    #[error("encrypted mempool mode is disabled ([mempool] encrypted_mode = false)")]
+    EncryptedMempoolDisabled,
+    /// S5-core-P04: sealed-envelope admission rejected (caps, duplicate
+    /// ciphertext commitment, fee floor, chain id).
+    #[error("sealed transaction rejected: {0}")]
+    SealedRejected(String),
 }
 
 // S4-res-P04: the wallet implementation now lives in `strangecoin-wallet`.
@@ -242,6 +250,9 @@ impl From<strangecoin_core::CoreError> for StrangecoinError {
                 "fee invariant #20 violated: {} + {} != {}",
                 burned, miner, total
             )),
+            strangecoin_core::CoreError::InvalidSealedEnvelope { reason } => {
+                StrangecoinError::InvalidBlock(format!("invalid sealed envelope: {}", reason))
+            }
         }
     }
 }

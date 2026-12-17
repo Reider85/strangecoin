@@ -75,6 +75,8 @@ fn tx_kind(tx: &Transaction) -> &'static str {
         Transaction::Transfer(_) => "transfer",
         Transaction::Create(_) => "create",
         Transaction::Call(_) => "call",
+        Transaction::Sealed(_) => "sealed",
+        Transaction::Reveal(_) => "reveal",
     }
 }
 
@@ -98,6 +100,8 @@ fn tx_input(tx: &Transaction) -> String {
             hex_data(&[create.init_code.clone(), create.init_args.clone()].concat())
         }
         Transaction::Call(call) => hex_data(&call.data),
+        Transaction::Sealed(sealed) => hex_data(&sealed.ciphertext),
+        Transaction::Reveal(reveal) => hex_data(&reveal.plaintext),
     }
 }
 
@@ -106,6 +110,8 @@ fn tx_gas_limit(tx: &Transaction) -> u64 {
         Transaction::Transfer(_) => 21_000,
         Transaction::Create(create) => create.gas_limit,
         Transaction::Call(call) => call.gas_limit,
+        Transaction::Sealed(sealed) => sealed.open.gas_limit,
+        Transaction::Reveal(reveal) => reveal.open.gas_limit,
     }
 }
 
@@ -115,6 +121,9 @@ fn status_str(status: TxStatus) -> &'static str {
         TxStatus::Reverted => "reverted",
         TxStatus::OutOfGas => "out_of_gas",
         TxStatus::Failed => "failed",
+        // S5-core-P04 (ADR-0040 §4): honest sealed-path statuses.
+        TxStatus::SealedPending => "sealed_pending",
+        TxStatus::SealedInvalid => "sealed_invalid",
     }
 }
 
