@@ -335,7 +335,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # ADR-0036 pin policy: exact Node version + committed package-lock.json.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.23.5'
           cache: npm
@@ -394,7 +394,7 @@ jobs:
         with:
           shared-key: ci-ubuntu-stable-nodebug
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.23.5'
           cache: npm
@@ -446,7 +446,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.23.5'
           cache: npm
@@ -496,7 +496,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # ADR-0036 Amendment B: same exact pins / Node version as the other SPAs.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.23.5'
           cache: npm
