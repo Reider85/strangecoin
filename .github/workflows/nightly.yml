@@ -49,7 +49,15 @@ name: Nightly
 #      a. Spec says the x86_64-apple-darwin cell should move to `macos-13`;
 #         that runner label was retired (Dec 2025) and is no longer offered by
 #         GitHub -> replaced with `macos-15-intel` (current Intel label).
-#         The aarch64 cell stays `macos-latest` (native arm64), per spec.
+#         The aarch64 cell stayed on `macos-latest` (native arm64) until
+#         [NIGHTLY-2026-12-16]: hosted macOS arm64 runners were repeatedly
+#         NOT acquired ("The job was not acquired by Runner of type hosted
+#         even after multiple attempts"), e.g. Nightly #44 / run 49826228510
+#         and #42 / 49381531939 - ~15 min in queue, then cancelled with zero
+#         steps and no `nightly-macos-aarch64` artifact. Both macOS cells now
+#         run on `macos-15-intel` with an explicit `--target`; cross-arch
+#         macOS builds are already proven by release run 48315202454
+#         (x86_64-apple-darwin built on arm64 `macos-latest`).
 #      b. Spec says to move the Linux-aarch64 cross-tool install into a
 #         SEPARATE job. Not possible: `$GITHUB_ENV` and installed apt packages
 #         do not propagate across jobs (each job gets a fresh runner). The
@@ -195,7 +203,14 @@ jobs:
         # GitHub-hosted; RUNS_ON set -> only the windows-x86_64 cell (host
         # gnu triple, no MSVC on the dev machine; linux/macos cells cannot
         # run on the local Windows runner).
-        include: ${{ vars.RUNS_ON && fromJSON('[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","target_local":"x86_64-pc-windows-gnu","artifact":"nightly-windows-x86_64"}]') || fromJSON('[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","artifact":"nightly-linux-x86_64"},{"os":"ubuntu-latest","target":"aarch64-unknown-linux-gnu","artifact":"nightly-linux-aarch64","cross":true},{"os":"macos-15-intel","target":"x86_64-apple-darwin","artifact":"nightly-macos-x86_64"},{"os":"macos-latest","target":"aarch64-apple-darwin","artifact":"nightly-macos-aarch64"},{"os":"windows-latest","target":"x86_64-pc-windows-msvc","target_local":"x86_64-pc-windows-gnu","artifact":"nightly-windows-x86_64"},{"os":"windows-latest","target":"aarch64-pc-windows-msvc","artifact":"nightly-windows-aarch64","cross":true,"allow_failure":true}]') }}
+        # [NIGHTLY-2026-12-16] Both macOS cells use `macos-15-intel`: the
+        # `macos-latest` (arm64) pool timed out on runner acquisition and the
+        # job was cancelled before any step ran (run 49826228510). The
+        # aarch64-apple-darwin std is installed via the `targets:` input of
+        # dtolnay/rust-toolchain below, so `cargo build --target` cross-builds
+        # the arm64 binary on the Intel host (precedent: release run
+        # 48315202454 built x86_64-apple-darwin on arm64 `macos-latest`).
+        include: ${{ vars.RUNS_ON && fromJSON('[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","target_local":"x86_64-pc-windows-gnu","artifact":"nightly-windows-x86_64"}]') || fromJSON('[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","artifact":"nightly-linux-x86_64"},{"os":"ubuntu-latest","target":"aarch64-unknown-linux-gnu","artifact":"nightly-linux-aarch64","cross":true},{"os":"macos-15-intel","target":"x86_64-apple-darwin","artifact":"nightly-macos-x86_64"},{"os":"macos-15-intel","target":"aarch64-apple-darwin","artifact":"nightly-macos-aarch64"},{"os":"windows-latest","target":"x86_64-pc-windows-msvc","target_local":"x86_64-pc-windows-gnu","artifact":"nightly-windows-x86_64"},{"os":"windows-latest","target":"aarch64-pc-windows-msvc","artifact":"nightly-windows-aarch64","cross":true,"allow_failure":true}]') }}
     steps:
       - uses: actions/checkout@v7
 
