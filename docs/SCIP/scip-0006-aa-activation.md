@@ -2,11 +2,12 @@
 scip: 6
 title: Account Abstraction (UserOperation + EntryPoint) activation
 status: Draft
-consensus_version: TBD (allocated by SCIP activation registry)
-activation_height: TBD (signaled via S5-core-P01 mechanism)
+consensus_version: 5 (pre-mainnet allocation in STAGE5_SCIP_VERSIONS; SCIP activation registry is authoritative)
+activation_height: TBD (signaled via the S5-core-P01 mechanism; regtest/devnet override via `sc devnet scip activate 6 --at <height>`)
 author: strangecoin team
 discussions: https://github.com/Reider85/strangecoin/issues
 created: 2026-12-13
+updated: 2026-12-18
 ---
 
 # SCIP-0006: Account Abstraction activation
@@ -37,14 +38,17 @@ in `S5-core-P05` / `S5-core-P06`.
    `gasLimits {validation, execution}`, `maxFeePerGas`,
    `maxPriorityFeePerGas` (aligned with SCIP-0003), `paymasterAndData`,
    `signature`; canonical serialization with its own `format_version`.
-2. `EntryPoint`: precompile `0x08` vs system contract — decision fixed by gas
-   determinism and audit surface in ADR-0041; either way its dispatch is a
-   consensus change gated by `activation_height`.
+2. `EntryPoint`: **precompile `0x08`** (ADR-0041 decision). Native dispatch
+   gives deterministic gas and a small audit surface; a system contract was
+   rejected because it adds storage-root churn to every validation path. The
+   dispatch is a consensus change gated by `activation_height`
+   (`consensus_version >= 5`).
 3. Validation: delegated signature check via `staticcall` to the account
-   contract, bounded gas for `validateUserOp` (anti-DoS), paymaster deposit ≥
-   gas limit (solvency before inclusion), separate mempool with its own caps.
-4. Bundler is opt-in (`[aa] bundler_enabled`, default off); batch semantics of
-   `agent_signAndSubmitBatch` remain intact.
+   contract, gas bounded by `VALIDATE_USER_OP_GAS_LIMIT` (anti-DoS), paymaster
+   deposit ≥ declared gas limit (solvency before inclusion, candidate invariant
+   #33), separate mempool with its own caps (candidate invariant #32).
+4. Bundler is opt-in (`[aa] bundler_enabled`, default off, config.toml +
+   restart); batch semantics of `agent_signAndSubmitBatch` remain intact.
 5. `sc_getValidatorSet` and sponsor RPC surfaces report honest live state;
    staking types (S5-core-P07) activate through SCIP-0002 if that slot is
    reassigned, otherwise through a dedicated SCIP (decided in ADR-0042).
@@ -66,6 +70,26 @@ only apply after activation. Existing batch contract path is not removed.
 
 ## Reference Implementation
 
-`crates/strangecoin-core/src/abi`/`vm` (EntryPoint dispatch),
+`crates/strangecoin-core/src/aa` (UserOperation codec),
+`crates/strangecoin-core/src/mempool` (`MempoolTrait` + UserOp rules),
+`crates/strangecoin-vm-wasm/src/precompiles/entry_point.rs` (`0x08`),
 `UserOperationMempool`, bundler, ADR-0041, ADR-0032 (paymaster),
 `S5-core-P05` / `S5-core-P06`.
+
+## Implementation notes (S5-core-P05)
+
+- `USER_OP_FORMAT_VERSION = 1` is an independent codec version; the shared
+  `FORMAT_VERSION` (currently 10 after ADR-0040) and genesis hashes do **not**
+  change. `user_op_hash = blake3(canonical user op bytes)` is a separate
+  namespace from `txid`; a bundled UserOp is carried by an ordinary
+  `Transaction::Call` to `0x08`.
+- SCIP-6 is allocated consensus version 5 by `STAGE5_SCIP_VERSIONS` in
+  `src/governance/mod.rs`. Activation flows through the S5-core-P01 registry;
+  `consensus_version >= 5` gates `0x08` dispatch, UserOp admission and bundling.
+  Ordering (`validate_version_order`) requires SCIP-4 (version 3) and SCIP-5
+  (version 4) to activate before version 5.
+- Bundler is off by default (`[aa] bundler_enabled = false`); enabling is a
+  config.toml + restart operation, never a live toggle.
+- Honest gaps left for S5-core-P06 / later: the token-paymaster example is a
+  v1 hook stub; `agent_sponsorTx` remains a typed stub until ADR-0032; bundler
+  reputation is local and height-based with no slashing (V-62 residual).
