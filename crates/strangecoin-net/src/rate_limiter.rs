@@ -59,6 +59,8 @@ pub enum MessageType {
     Block,
     /// `MSG_TX` transaction announce (1000 burst / 100 per s).
     Tx,
+    /// `MSG_SEALED_TX` sealed envelope (200 burst / 20 per s, ADR-0040).
+    SealedTx,
     /// `HELLO` handshake — main bucket only.
     Hello,
     /// `MSG_GET_DATA` — main bucket only.
@@ -218,6 +220,10 @@ pub struct RateLimitConfig {
     pub block: BucketSpec,
     /// `TX` sub-bucket.
     pub tx: BucketSpec,
+    /// `MSG_SEALED_TX` sub-bucket (ADR-0040, S5-core-P04): dedicated so a
+    /// ciphertext flood cannot starve the plaintext tx path. Fixed at 200/20s
+    /// in v1 (not operator-tunable — FBP).
+    pub sealed_tx: BucketSpec,
     /// `ACP_NEGOTIATE` sub-bucket (AI-P03, ADR-0030 spec §7: 100/10s).
     #[cfg(feature = "acp")]
     pub acp_negotiate: BucketSpec,
@@ -257,6 +263,7 @@ impl Default for RateLimitConfig {
             inv: BucketSpec::new(100, 10),
             block: BucketSpec::new(30, 3),
             tx: BucketSpec::new(1000, 100),
+            sealed_tx: BucketSpec::new(200, 20),
             #[cfg(feature = "acp")]
             acp_negotiate: BucketSpec::new(100, 10),
             #[cfg(feature = "acp")]
@@ -418,6 +425,10 @@ impl PeerRateLimiter {
             TokenBucket::with_spec(config.block, now),
         );
         per_type_buckets.insert(MessageType::Tx, TokenBucket::with_spec(config.tx, now));
+        per_type_buckets.insert(
+            MessageType::SealedTx,
+            TokenBucket::with_spec(config.sealed_tx, now),
+        );
         #[cfg(feature = "snapshot")]
         {
             per_type_buckets.insert(

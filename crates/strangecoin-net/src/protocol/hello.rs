@@ -68,6 +68,8 @@ pub enum Capability {
     /// Negotiated by bit — the HELLO wire layout and `MIN_PROTO_VERSION`
     /// stay unchanged so v1-only peers are never dropped.
     WitnessV2 = 0x40,
+    /// Sealed-envelope gossip (S5-core-P04, ADR-0040 / SCIP-0005).
+    EncryptedMempool = 0x80,
 }
 
 impl Capability {

@@ -58,11 +58,37 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
 - **Wire/genesis**: `genesis.json` / `genesis-testnet.json` gain
   `base_fee_per_gas_initial` and `base_fee_floor` (integer atomic units).
 
+### Breaking (sealed mempool, S5-core-P04 / ADR-0040 / SCIP-0005)
+
+- **Transactions**: new `Transaction::Sealed` variant (`TX_TAG_SEALED = 3`),
+  canonical envelope codec (`format_version = 1`, open fee-bid prefix +
+  ChaCha20-Poly1305 ciphertext), `txid = blake3(ciphertext || salt)` extending
+  invariant #12. `FORMAT_VERSION` 9 → 10; genesis hashes regenerated; all
+  golden vectors and signed fixtures change.
+- **Receipts**: new honest `TxStatus::SealedInvalid` (canonical byte 4) for a
+  failed reveal — never reported as success; `receipts_root` semantics change.
+- **Wire**: `MSG_SEALED_TX = 0x19` + HELLO capability `EncryptedMempool = 0x80`
+  + a dedicated `MessageType::SealedTx` rate bucket. Independent of ACP tags.
+- **Node**: opt-in `[mempool] encrypted_mode` (default off), `confirmations`
+  (default 8), shared holder seed in `keystore/node/sealed_holder_seed` (or
+  the deterministic DEVNET-ONLY seed on regtest); fail-closed if absent.
+  Deferred execution changes state at `H + N`; all validators must share the
+  holder key and the `confirmations` value until a SCIP fixes them.
+- **Honesty**: no bid fee is collectible on invalid decrypt in v1 (sender is
+  concealed); DKG threshold keys/slashing remain Stage 6+ residuals
+  (ADR-0040 Amendments A/B, V-61).
+
 ### Already landed in this cycle
 
 - `S5-core-P01`: SCIP on-chain signaling + activation registry (ADR-0037).
 - `S5-core-P02`: tail emission activation (ADR-0038, SCIP-0004), integer
   genesis tail-rate fields, `sc_getEmissionInfo`, WS activation events.
+- `S5-core-P03`: EIP-1559 fee market (ADR-0039, SCIP-0003, invariant #20).
+- `S5-core-P04`: sealed-envelope mempool + deferred reveal (ADR-0040 + Amendments
+  A/B, SCIP-0005), `tests/sealed_mempool.rs`, sealed-reveal differential and
+  three fuzz targets. Pre-mainnet genesis hashes regenerated for
+  `FORMAT_VERSION 10`; the shared test helper is now fee-aware (S5-core-P03
+  regression repair). Fuzz runs are CI-only — not locally verifiable.
 
 ---
 

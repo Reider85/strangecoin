@@ -9,6 +9,7 @@ pub mod error;
 /// handler, the WAT contract example and tests (see the module docs).
 pub mod escrow;
 pub mod governance;
+pub mod mempool;
 pub mod serialize;
 pub mod state;
 pub mod types;
@@ -27,10 +28,10 @@ pub use state::witness::{
     StateWitnessV2, StorageProof, WITNESS_FORMAT_VERSION, WITNESS_FORMAT_VERSION_V2,
 };
 pub use state::{
-    apply_block, apply_block_with_vm, compute_state_root, contract_storage_root, prove_receipt,
-    prove_storage, receipts_root, receipts_subroot, root_after, root_after_with_vm, unapply_block,
-    verify_receipt_proof, verify_storage_proof, ContractStorage, ContractStorageMap,
-    ContractStorageOverlay, SharedContractStorage, State,
+    apply_block, apply_block_with_sealed, apply_block_with_vm, compute_state_root,
+    contract_storage_root, prove_receipt, prove_storage, receipts_root, receipts_subroot,
+    root_after, root_after_with_vm, unapply_block, verify_receipt_proof, verify_storage_proof,
+    ContractStorage, ContractStorageMap, ContractStorageOverlay, SharedContractStorage, State,
 };
 pub use types::{
     Account, AccountState, Block, BlockHeader, CallTx, ChainSnapshot, ContractAccount, CreateTx,

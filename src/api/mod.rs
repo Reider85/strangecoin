@@ -87,6 +87,7 @@ impl InProcessWalletBackend {
                 Transaction::Transfer(_) => "transfer".to_string(),
                 Transaction::Create(_) => "create".to_string(),
                 Transaction::Call(_) => "call".to_string(),
+                Transaction::Sealed(_) => "sealed".to_string(),
             },
             from: tx.sender().to_string(),
             to: tx.receiver().map(str::to_string),
@@ -516,7 +517,8 @@ fn ui_status(status: strangecoin_core::vm::TxStatus) -> strangecoin_ui::TxStatus
         strangecoin_core::vm::TxStatus::Success => strangecoin_ui::TxStatus::Success,
         strangecoin_core::vm::TxStatus::Reverted
         | strangecoin_core::vm::TxStatus::OutOfGas
-        | strangecoin_core::vm::TxStatus::Failed => strangecoin_ui::TxStatus::Failed,
+        | strangecoin_core::vm::TxStatus::Failed
+        | strangecoin_core::vm::TxStatus::SealedInvalid => strangecoin_ui::TxStatus::Failed,
     }
 }
 
@@ -610,6 +612,7 @@ impl TxDetailBackend for InProcessTxDetailBackend {
                 CoreTransaction::Transfer(_) => "transfer",
                 CoreTransaction::Create(_) => "create",
                 CoreTransaction::Call(_) => "call",
+                CoreTransaction::Sealed(_) => "sealed",
             }
             .to_string(),
             from: transaction.sender().to_string(),

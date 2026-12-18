@@ -6,7 +6,7 @@ pub mod witness;
 pub use contract_storage::{
     ContractStorage, ContractStorageMap, ContractStorageOverlay, SharedContractStorage,
 };
-pub use inner::{apply_block, apply_block_with_vm, unapply_block, State};
+pub use inner::{apply_block, apply_block_with_sealed, apply_block_with_vm, unapply_block, State};
 pub use sparse_merkle::{
     contract_storage_root, prove_receipt, prove_storage, receipts_subroot, verify_receipt_proof,
     verify_storage_proof,

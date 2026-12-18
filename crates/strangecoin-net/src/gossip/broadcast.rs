@@ -79,6 +79,50 @@ pub fn announce_tx(txid: [u8; 32], peer_manager: &PeerManager, state: &GossipSta
     announce(peer_manager, state, InventoryItem::tx(txid))
 }
 
+/// S5-core-P04 (ADR-0040 §6): relay a sealed ciphertext envelope to peers that
+/// negotiated `Capability::EncryptedMempool`. The envelope is the only payload
+/// sent — no plaintext, no GET_DATA round-trip. Dedup uses the sealed txid.
+pub fn announce_sealed_tx(
+    txid: [u8; 32],
+    sealed: &strangecoin_core::mempool::encrypted::SealedTx,
+    peer_manager: &PeerManager,
+    state: &mut GossipState,
+) -> usize {
+    let item = InventoryItem::tx(txid);
+    let payload = match GossipMessage::SealedTx(sealed.clone()).encode() {
+        Ok(payload) => payload,
+        Err(err) => {
+            tracing::warn!(target = "net::gossip", error = %err, "sealed envelope encode failed");
+            return 0;
+        }
+    };
+    let mut sent = 0usize;
+    for peer in peer_manager.connected_peers() {
+        if peer_manager.is_banned(&peer) || state.knows(&peer, &item) {
+            continue;
+        }
+        if peer_manager.peer_capabilities(&peer).unwrap_or(0)
+            & crate::protocol::hello::Capability::EncryptedMempool.bit()
+            == 0
+        {
+            continue;
+        }
+        match peer_manager.send_to_peer(&peer, &payload) {
+            Ok(()) => {
+                state.mark_known(peer, item);
+                sent += 1;
+            }
+            Err(err) => tracing::warn!(
+                target = "net::gossip",
+                peer = %peer,
+                error = %err,
+                "sealed envelope broadcast failed, continuing"
+            ),
+        }
+    }
+    sent
+}
+
 /// `announce_block` — broadcast `INV(block)` to every connected, non-banned
 /// peer that does not already know `block_hash`. Returns the peer count.
 pub fn announce_block(

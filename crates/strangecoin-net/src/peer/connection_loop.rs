@@ -422,6 +422,33 @@ fn dispatch_gossip(
                     .note_new_tx(txid);
             }
         }
+        GossipMessage::SealedTx(sealed) => {
+            // ADR-0040 §6: only peers that negotiated the capability may send
+            // sealed envelopes. Unsolicited ones are protocol violations.
+            if conn.capabilities() & Capability::EncryptedMempool.bit() == 0 {
+                warn!(
+                    target = "net::conn",
+                    peer = %node_id,
+                    "sealed envelope from peer without EncryptedMempool capability"
+                );
+                ctx.peer_manager.record_protocol_violation(node_id);
+                return true;
+            }
+            // ADR-0040: queue through the same tx funnel; the facade routes
+            // sealed envelopes into the encrypted pool, never into plaintext.
+            let sealed_tx = strangecoin_core::Transaction::Sealed(sealed);
+            let txid = strangecoin_core::serialize::txid(&sealed_tx);
+            let queued = ctx.inbox.push_inbound(Incoming::NewTx {
+                tx: sealed_tx,
+                from: Some(peer_addr),
+            });
+            if queued {
+                ctx.reconciliation
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .note_new_tx(txid);
+            }
+        }
         GossipMessage::Block(block) => {
             ctx.inbox.push_inbound(Incoming::NewBlock {
                 block,
@@ -798,10 +825,12 @@ fn message_type(tag: u8) -> Option<MessageType> {
     use crate::gossip::erlay::MSG_ERLAY_RECONCILE;
     use crate::gossip::get_data::MSG_GET_DATA;
     use crate::gossip::inv::{MSG_INV, MSG_TX};
+    use crate::gossip::sealed::MSG_SEALED_TX;
     use crate::protocol::MSG_BLOCKS;
     match tag {
         MSG_INV => Some(MessageType::Inv),
         MSG_TX => Some(MessageType::Tx),
+        MSG_SEALED_TX => Some(MessageType::SealedTx),
         MSG_BLOCKS => Some(MessageType::Block),
         MSG_GET_DATA => Some(MessageType::GetData),
         MSG_COMPACT_BLOCK => Some(MessageType::CompactBlock),

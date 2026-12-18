@@ -72,11 +72,17 @@ pub const MAX_BLOCKS_BATCH: usize = 128;
 const ACP_TAG_COUNT: usize = if cfg!(feature = "acp") { 4 } else { 0 };
 const SNAPSHOT_TAG_COUNT: usize = if cfg!(feature = "snapshot") { 3 } else { 0 };
 const WITNESS_TAG_COUNT: usize = if cfg!(feature = "witness") { 4 } else { 0 };
+/// S5-core-P04 (ADR-0040): one sealed-envelope tag, independent of ACP.
+const SEALED_TAG_COUNT: usize = 1;
+
+/// `SEALED_TX [0x19]` — one sealed-envelope transaction (ADR-0040).
+pub const MSG_SEALED_TX: u8 = 0x19;
 
 /// Size of [`KNOWN_TAGS`] — 13 Stage 2 tags + 4 ACP tags under the
 /// `acp` feature + 3 snapshot tags under the `snapshot` feature + 4 witness
 /// tags (v1 + v2) under the `witness` feature.
-pub const KNOWN_TAGS_LEN: usize = 13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT + WITNESS_TAG_COUNT;
+pub const KNOWN_TAGS_LEN: usize =
+    13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT + WITNESS_TAG_COUNT + SEALED_TAG_COUNT;
 
 /// Every known first-byte tag (see [`ACP_TAG_COUNT`] for the gated tail).
 pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
@@ -115,6 +121,7 @@ pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
     witness::MSG_GET_WITNESS_V2,
     #[cfg(feature = "witness")]
     witness::MSG_WITNESS_V2,
+    MSG_SEALED_TX,
 ];
 
 /// Whether `tag` is a message type this build knows ([`KNOWN_TAGS`]).

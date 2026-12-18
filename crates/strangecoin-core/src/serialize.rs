@@ -19,11 +19,15 @@ use hex;
 /// locks the receipts-domain encoding deferred in [`serialize_receipt`]
 /// (S1.5-FBP05) — so header/genesis hashes are recomputed on the bump
 /// (BUG-S1-007).
-pub const FORMAT_VERSION: u8 = 9;
+/// v10 (S5-core-P04, ADR-0040, SCIP-0005): a sealed ciphertext transaction
+/// (`Transaction::Sealed`, tag 3) and a new terminal receipt status
+/// `SealedInvalid` (canonical byte 4) join the consensus encoding.
+pub const FORMAT_VERSION: u8 = 10;
 
 pub const TX_TAG_TRANSFER: u8 = 0;
 pub const TX_TAG_CREATE: u8 = 1;
 pub const TX_TAG_CALL: u8 = 2;
+pub const TX_TAG_SEALED: u8 = 3;
 
 /// Canonical value-format version for stored/snapshotted `Account` values
 /// (BF-S3-P02, ADR-0024 Amendment A). Independent of [`FORMAT_VERSION`]:
@@ -76,6 +80,12 @@ pub fn serialize_transaction(tx: &Transaction) -> Vec<u8> {
             out.extend_from_slice(&t.nonce.to_be_bytes());
             out.extend_from_slice(&t.chain_id.to_be_bytes());
         }
+        Transaction::Sealed(sealed) => {
+            out.push(TX_TAG_SEALED);
+            out.extend_from_slice(&crate::mempool::encrypted::serialize_sealed_envelope(
+                sealed,
+            ));
+        }
     }
     out
 }
@@ -89,7 +99,14 @@ pub fn serialize_transaction_signed(tx: &Transaction) -> Vec<u8> {
 }
 
 pub fn txid(tx: &Transaction) -> [u8; 32] {
-    *blake3::hash(&serialize_transaction_signed(tx)).as_bytes()
+    match tx {
+        // ADR-0040 §2: the commitment binds ciphertext || salt, never the
+        // concealed plaintext.
+        Transaction::Sealed(sealed) => {
+            crate::mempool::encrypted::sealed_txid(&sealed.ciphertext, &sealed.salt)
+        }
+        _ => *blake3::hash(&serialize_transaction_signed(tx)).as_bytes(),
+    }
 }
 
 /// Canonical receipt encoding (S1.5-P14): the leaf preimage of the receipts
@@ -501,6 +518,12 @@ fn deserialize_unsigned_body(
                 chain_id,
                 signature: Vec::new(),
             }))
+        }
+        TX_TAG_SEALED => {
+            let sealed = crate::mempool::encrypted::deserialize_sealed_envelope(&bytes[*offset..])
+                .map_err(|_| "Invalid sealed envelope")?;
+            *offset = bytes.len();
+            Ok(Transaction::Sealed(sealed))
         }
         _ => Err("Unknown transaction tag"),
     }

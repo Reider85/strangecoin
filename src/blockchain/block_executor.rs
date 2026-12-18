@@ -47,6 +47,14 @@ use super::consensus_manager::ConsensusPhase;
 use crate::error::StrangecoinError;
 use crate::GRANT_BLOCK_INDEX;
 
+/// Trusted key-holder parameters for deferred sealed-payload reveal
+/// (ADR-0040). Held by the node only — never on the mining selection path.
+#[derive(Clone, Copy)]
+pub struct SealedReveal {
+    pub confirmations: u64,
+    pub key: [u8; 32],
+}
+
 /// Everything a block is validated against besides its parent state.
 pub struct BlockView<'a> {
     pub chain: &'a [Block],
@@ -64,6 +72,10 @@ pub struct BlockView<'a> {
     /// Contract code registry available to `Create`/`Call` execution
     /// (S1.5-P14): address в†’ WASM bytecode, reconstructed from the chain.
     pub codes: Option<&'a HashMap<String, Vec<u8>>>,
+    /// S5-core-P04: optional reveal boundary. `None` (default) means sealed
+    /// payloads are never executed — the honest behaviour on nodes without
+    /// an encrypted-mode key holder.
+    pub sealed_reveal: Option<SealedReveal>,
 }
 
 impl<'a> BlockView<'a> {
@@ -83,6 +95,7 @@ impl<'a> BlockView<'a> {
             phase: ConsensusPhase::Pow,
             chain_id,
             codes: None,
+            sealed_reveal: None,
         }
     }
 
@@ -98,6 +111,11 @@ impl<'a> BlockView<'a> {
 
     pub fn with_codes(mut self, codes: &'a HashMap<String, Vec<u8>>) -> Self {
         self.codes = Some(codes);
+        self
+    }
+
+    pub fn with_sealed_reveal(mut self, reveal: SealedReveal) -> Self {
+        self.sealed_reveal = Some(reveal);
         self
     }
 
@@ -203,6 +221,9 @@ pub fn validate_and_apply(
     }
 
     let is_opt_in_grant_block = view.allow_grant_blocks && block.index == GRANT_BLOCK_INDEX;
+    let sealed_active = view.expected_consensus_version
+        >= strangecoin_core::consensus::SEALED_MEMPOOL_CONSENSUS_VERSION;
+    let fee_active_at_adoption = view.expected_consensus_version >= FEE_MARKET_CONSENSUS_VERSION;
     if !is_opt_in_grant_block {
         for tx in &block.transactions {
             // Invariant #10 / BUG-S1-004: a block may only carry transactions
@@ -213,6 +234,30 @@ pub fn validate_and_apply(
                     expected: view.chain_id,
                     got: tx.chain_id(),
                 });
+            }
+            // S5-core-P04 / ADR-0040 §3: sealed envelopes keep the same
+            // pre-decrypt strictness as the mempool path (open bid, size,
+            // chain id, version). A key-less node must fail closed rather
+            // than compute a different receipts_root at reveal height.
+            if let Transaction::Sealed(sealed) = tx {
+                if !sealed_active {
+                    return Err(invalid(
+                        block,
+                        "sealed transaction before SCIP-0005 activation",
+                    ));
+                }
+                if view.sealed_reveal.is_none() {
+                    return Err(invalid(
+                        block,
+                        "sealed transaction requires the shared holder key (encrypted_mode)",
+                    ));
+                }
+                strangecoin_core::mempool::encrypted::validate_sealed_admission(
+                    sealed,
+                    block.base_fee_per_gas,
+                    fee_active_at_adoption,
+                )
+                .map_err(|err| invalid(block, format!("sealed admission: {err}")))?;
             }
             strangecoin_core::consensus::verify_transaction(tx)?;
         }
@@ -332,6 +377,8 @@ pub(crate) fn enforce_block_gas_limit(
                     0
                 }
             }
+            // Deferred payload: no gas at inclusion (ADR-0040 §4).
+            Transaction::Sealed(_) => 0,
         })
         .sum();
     if total > strangecoin_core::vm::BLOCK_GAS_LIMIT {
@@ -373,6 +420,33 @@ fn apply_and_execute(
         if let Some(codes) = view.codes {
             for (address, wasm) in codes {
                 executor.insert_code(address, wasm.clone());
+            }
+        }
+        if view.expected_consensus_version
+            >= strangecoin_core::consensus::SEALED_MEMPOOL_CONSENSUS_VERSION
+        {
+            if let Some(reveal) = view.sealed_reveal {
+                let codes = view.codes;
+                return Ok(strangecoin_core::state::apply_block_with_sealed(
+                    parent_state,
+                    block,
+                    view.chain,
+                    view.chain_id,
+                    &mut executor,
+                    reveal.confirmations,
+                    |sealed| {
+                        strangecoin_core::mempool::encrypted::open_sealed(sealed, &reveal.key).ok()
+                    },
+                    || {
+                        let mut trial = strangecoin_vm_wasm::WasmiExecutor::new();
+                        if let Some(codes) = codes {
+                            for (address, wasm) in codes {
+                                trial.insert_code(address, wasm.clone());
+                            }
+                        }
+                        trial
+                    },
+                )?);
             }
         }
         Ok(strangecoin_core::state::apply_block_with_vm(
@@ -792,7 +866,9 @@ impl Blockchain {
         collect_block_codes(block, self.chain_id, &mut self.codes);
         for tx in &block.transactions {
             if !tx.is_coinbase() {
-                self.mempool.remove(&strangecoin_core::serialize::txid(tx));
+                let txid = strangecoin_core::serialize::txid(tx);
+                self.mempool.remove(&txid);
+                self.sealed_mempool.remove(&txid);
             }
         }
         self.chain.push(block.clone());
@@ -818,7 +894,7 @@ impl Blockchain {
         shutdown: &Arc<AtomicBool>,
     ) -> Option<Block> {
         info!("РќР°С‡Р°Р»Рѕ РјР°Р№РЅРёРЅРіР°");
-        if self.mempool.is_empty() {
+        if self.mempool.is_empty() && self.sealed_mempool.is_empty() {
             warn!("РќРµС‚ С‚СЂР°РЅР·Р°РєС†РёР№ РґР»СЏ РјР°Р№РЅРёРЅРіР°");
             let _ =
                 progress_tx.send("РќРµС‚ С‚СЂР°РЅР·Р°РєС†РёР№ РґР»СЏ РјР°Р№РЅРёРЅРіР°".to_string());
@@ -828,7 +904,15 @@ impl Blockchain {
         let previous_block = self.chain.last().unwrap().clone();
         // Keep the ordering/floor input aligned with the header being built.
         self.mempool.set_base_fee(previous_block.base_fee_per_gas);
-        let transactions: Vec<Transaction> = self.mempool.get_pending(1000);
+        let mut transactions: Vec<Transaction> = self.mempool.get_pending(1000);
+        if self.sealed_mode {
+            // ADR-0040: the mining path sees sealed envelopes only — the
+            // decryptor is never reachable from selection or block building.
+            transactions.extend(
+                self.sealed_mempool
+                    .get_pending(1000, previous_block.base_fee_per_gas),
+            );
+        }
         if transactions.is_empty() {
             warn!("Р’СЃРµ pending_transactions СѓР¶Рµ РІРєР»СЋС‡РµРЅС‹ РІ Р±Р»РѕРєРё");
             let _ = progress_tx.send(

@@ -187,4 +187,26 @@ test = false
 doc = false
 bench = false
 
+# S5-core-P04 (ADR-0040): sealed-envelope codec, size caps and AEAD tag.
+[[bin]]
+name = "sealed_envelope_decode"
+path = "fuzz_targets/sealed_envelope_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sealed_oversize"
+path = "fuzz_targets/sealed_oversize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sealed_bad_tag"
+path = "fuzz_targets/sealed_bad_tag.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

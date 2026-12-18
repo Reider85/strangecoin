@@ -26,6 +26,9 @@ deterministic value is a pass.**
 | `acp_settlement_decoder` | all four EscrowVault calldata codecs incl. the AI-P08 signature-free `refund_timeout` frame (ADR-0030 Amendment A) | no panic; decode or typed `EscrowCodecError`; trailing bytes never accepted |
 | `acp_lifecycle` | all five ACP lifecycle transitions over fuzzed records/events (AI-P08, ADR-0030 Amendment A) | no panic; legal advance or typed `LifecycleError`; state tags round-trip |
 | `state_witness_decode` | canonical state-witness v1 decoder on arbitrary bytes (S4-res-P02, ADR-0024 Amendment D) | no panic; decode or typed error; on success `serialize_state_witness` returns the input byte-for-byte |
+| `sealed_envelope_decode` | canonical sealed-envelope decoder on arbitrary bytes (S5-core-P04, ADR-0040) | no panic; decode or typed error; on success re-serialization is byte-identical |
+| `sealed_oversize` | sealed envelopes with fuzzed ciphertext length (S5-core-P04, ADR-0040 §3) | no panic; whole envelope over 256 KiB always rejected with `EnvelopeOversize` |
+| `sealed_bad_tag` | arbitrary ciphertext opened with a fixed holder key (S5-core-P04, ADR-0040) | no panic; tag failure is a typed error; any successful reveal keeps the sealed commitment canonical |
 
 ### Differential methodology
 
@@ -75,6 +78,9 @@ cargo fuzz run gossip_inv -- -max_total_time=600
 cargo fuzz run compact_blocks_fill_up -- -max_total_time=600
 cargo fuzz run erlay_reconciliation -- -max_total_time=600
 cargo fuzz run state_witness_decode -- -max_total_time=600
+cargo fuzz run sealed_envelope_decode -- -max_total_time=600
+cargo fuzz run sealed_oversize -- -max_total_time=600
+cargo fuzz run sealed_bad_tag -- -max_total_time=600
 ```
 
 Requires a nightly toolchain; libFuzzer + ASan provide coverage guidance and

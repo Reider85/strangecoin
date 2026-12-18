@@ -686,16 +686,38 @@ impl Node {
             let chain = Arc::clone(&self.blockchain);
             let gossip = Arc::clone(&self.gossip_state);
             let recon = Arc::clone(&self.reconciliation_state);
+            let sealed_chain = Arc::clone(&self.blockchain);
             let announce_task = tokio::spawn(
                 async move {
                     let mut shutdown_tick = tokio::time::interval(SYNC_TICK);
                     shutdown_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    // S5-core-P04: sealed envelopes are relayed by polling the
+                    // isolated pool; the payload is never opened here.
+                    let mut announced_sealed: std::collections::HashSet<[u8; 32]> =
+                        std::collections::HashSet::new();
                     loop {
                         tokio::select! {
                             biased;
                             _ = shutdown_tick.tick() => {
                                 if sd.load(Ordering::Relaxed) {
                                     break;
+                                }
+                                for tx in sealed_chain.sealed_pending(64) {
+                                    let Transaction::Sealed(envelope) = tx else {
+                                        continue;
+                                    };
+                                    let id = strangecoin_core::serialize::txid(&Transaction::Sealed(envelope.clone()));
+                                    if announced_sealed.contains(&id) {
+                                        continue;
+                                    }
+                                    let mut gossip = gossip.lock().expect("gossip state poisoned");
+                                    let sent = strangecoin_net::announce_sealed_tx(
+                                        id, &envelope, &pm, &mut gossip,
+                                    );
+                                    drop(gossip);
+                                    if sent > 0 || announced_sealed.len() < 4096 {
+                                        announced_sealed.insert(id);
+                                    }
                                 }
                             }
                             event = events_rx.recv() => match event {
@@ -1430,6 +1452,8 @@ pub async fn run_async() {
             indexer: Default::default(),
             metrics: Default::default(),
             sync: Default::default(),
+            // S5-core-P04: `[mempool]` absent in the migrated config → off.
+            mempool: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
             allow_grant_blocks: false,
@@ -1552,6 +1576,11 @@ pub async fn run_async() {
     let snapshot_identity = node_identity.clone();
     let mut peer_manager_config = config.peer_manager_config();
     #[cfg(feature = "net")]
+    if config.mempool.encrypted_mode {
+        // S5-core-P04 / ADR-0040 §6: sealed-envelope gossip is negotiated.
+        peer_manager_config.local_capabilities |=
+            strangecoin_net::protocol::hello::Capability::EncryptedMempool.bit();
+    }
     if config.sync.enabled {
         peer_manager_config.local_capabilities |=
             strangecoin_net::protocol::hello::Capability::Snapshot.bit()
@@ -1625,6 +1654,27 @@ pub async fn run_async() {
         .set_allow_zero_state_root(config.zero_state_root_allowed());
     // S3-P12 (ADR-0025): `[pruning]` + `[node] mode` → sweep config.
     node.blockchain.set_pruning(config.pruning_config());
+    // S5-core-P04 / ADR-0040 Amendment A: encrypted mode is opt-in, but when
+    // enabled the shared holder seed MUST be available — fail closed instead
+    // of silently running a key-less node that would reject sealed blocks.
+    if config.mempool.encrypted_mode {
+        let holder_seed =
+            crate::mempool::sealed::load_holder_seed(&config.data_dir, config.network_id).expect(
+                "encrypted_mode requires a shared sealed holder seed (ADR-0040 Amendment A)",
+            );
+        let key = strangecoin_core::mempool::encrypted::derive_key(&holder_seed);
+        crate::mempool::sealed::install_holder(crate::mempool::sealed::SealedHolder {
+            key,
+            confirmations: config.mempool.confirmations.max(1),
+        })
+        .expect("sealed holder must be installed exactly once at startup");
+        node.blockchain
+            .set_sealed_mode(true, config.mempool.confirmations, Some(key));
+        info!(
+            target = "net::sealed",
+            "sealed mempool enabled (SCIP-0005, shared holder key)"
+        );
+    }
     node.start_server(port, sync_tx.clone()).await;
     node.discover_peers();
 
@@ -2370,12 +2420,46 @@ pub mod test_support {
                 for (address, wasm) in &inner.codes {
                     vm.insert_code(address, wasm.clone());
                 }
-                strangecoin_core::state::apply_block_with_vm(
-                    &parent_state,
-                    &block,
-                    inner.chain_id,
-                    &mut vm,
-                )
+                // S5-core-P04: craft roots with the same sealed-reveal path
+                // validation uses, or a deferred receipt changes receipts_root
+                // and the crafted block fails its own header check.
+                let sealed_key = if inner.sealed_mode
+                    && inner.rules.expected_version(height)
+                        >= strangecoin_core::consensus::SEALED_MEMPOOL_CONSENSUS_VERSION
+                {
+                    inner.sealed_key
+                } else {
+                    None
+                };
+                if let Some(key) = sealed_key {
+                    let codes = inner.codes.clone();
+                    let fresh = || {
+                        let mut trial = strangecoin_vm_wasm::WasmiExecutor::new();
+                        for (address, wasm) in &codes {
+                            trial.insert_code(address, wasm.clone());
+                        }
+                        trial
+                    };
+                    strangecoin_core::state::apply_block_with_sealed(
+                        &parent_state,
+                        &block,
+                        &inner.chain,
+                        inner.chain_id,
+                        &mut vm,
+                        inner.sealed_confirmations,
+                        |sealed| {
+                            strangecoin_core::mempool::encrypted::open_sealed(sealed, &key).ok()
+                        },
+                        fresh,
+                    )
+                } else {
+                    strangecoin_core::state::apply_block_with_vm(
+                        &parent_state,
+                        &block,
+                        inner.chain_id,
+                        &mut vm,
+                    )
+                }
             };
             #[cfg(not(feature = "vm-wasm"))]
             let post = strangecoin_core::state::apply_block(&parent_state, &block, inner.chain_id);
@@ -2635,7 +2719,8 @@ pub mod test_support {
             bc.chain_id(),
         );
         sign_transaction(&mut tx, secret_key);
-        assert!(bc.apply_tx(tx).is_ok(), "Transaction rejected");
+        bc.apply_tx(tx)
+            .unwrap_or_else(|err| panic!("Transaction rejected: {err:?}"));
         mine_current(bc);
     }
 }

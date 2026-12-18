@@ -366,6 +366,9 @@ pub enum Transaction {
     Transfer(TransferTx),
     Create(CreateTx),
     Call(CallTx),
+    /// Sealed ciphertext envelope (ADR-0040 / SCIP-0005). The payload is
+    /// hidden from the miner at inclusion; only the open fee bid is visible.
+    Sealed(crate::mempool::encrypted::SealedTx),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -380,6 +383,7 @@ enum TaggedTransaction {
 enum TransactionRepr {
     Tagged(TaggedTransaction),
     LegacyTransfer(TransferTx),
+    Sealed(crate::mempool::encrypted::SealedTx),
 }
 
 #[derive(Serialize)]
@@ -412,6 +416,7 @@ impl Serialize for Transaction {
                 inner: tx,
             }
             .serialize(serializer),
+            Transaction::Sealed(tx) => tx.serialize(serializer),
         }
     }
 }
@@ -422,6 +427,7 @@ impl<'de> Deserialize<'de> for Transaction {
             TransactionRepr::Tagged(TaggedTransaction::Create(tx)) => Ok(Transaction::Create(tx)),
             TransactionRepr::Tagged(TaggedTransaction::Call(tx)) => Ok(Transaction::Call(tx)),
             TransactionRepr::LegacyTransfer(tx) => Ok(Transaction::Transfer(tx)),
+            TransactionRepr::Sealed(tx) => Ok(Transaction::Sealed(tx)),
         }
     }
 }
@@ -532,11 +538,19 @@ impl Transaction {
         })
     }
 
+    /// Construct a sealed-envelope transaction (ADR-0040).
+    pub fn sealed(sealed: crate::mempool::encrypted::SealedTx) -> Self {
+        Transaction::Sealed(sealed)
+    }
+
     pub fn sender(&self) -> &str {
         match self {
             Transaction::Transfer(tx) => &tx.from,
             Transaction::Create(tx) => &tx.from,
             Transaction::Call(tx) => &tx.from,
+            // The sender is sealed: generic pre-decrypt helpers must never
+            // mistake the empty string for a real account.
+            Transaction::Sealed(_) => "",
         }
     }
 
@@ -547,6 +561,7 @@ impl Transaction {
             Transaction::Transfer(tx) => Some(&tx.to),
             Transaction::Create(_) => None,
             Transaction::Call(tx) => Some(&tx.to),
+            Transaction::Sealed(_) => None,
         }
     }
 
@@ -555,6 +570,9 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.nonce,
             Transaction::Create(tx) => tx.nonce,
             Transaction::Call(tx) => tx.nonce,
+            // Hidden until reveal; the open nonce_commitment is the only
+            // observable anti-replay handle.
+            Transaction::Sealed(_) => 0,
         }
     }
 
@@ -563,6 +581,7 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.chain_id,
             Transaction::Create(tx) => tx.chain_id,
             Transaction::Call(tx) => tx.chain_id,
+            Transaction::Sealed(tx) => tx.chain_id,
         }
     }
 
@@ -571,6 +590,7 @@ impl Transaction {
             Transaction::Transfer(tx) => &tx.signature,
             Transaction::Create(tx) => &tx.signature,
             Transaction::Call(tx) => &tx.signature,
+            Transaction::Sealed(tx) => &tx.signature,
         }
     }
 
@@ -579,6 +599,7 @@ impl Transaction {
             Transaction::Transfer(tx) => &mut tx.signature,
             Transaction::Create(tx) => &mut tx.signature,
             Transaction::Call(tx) => &mut tx.signature,
+            Transaction::Sealed(tx) => &mut tx.signature,
         }
     }
 
@@ -594,6 +615,7 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.max_fee_per_gas,
             Transaction::Create(tx) => tx.max_fee_per_gas,
             Transaction::Call(tx) => tx.max_fee_per_gas,
+            Transaction::Sealed(tx) => tx.max_fee_per_gas,
         }
     }
 
@@ -602,6 +624,7 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.max_priority_fee_per_gas,
             Transaction::Create(tx) => tx.max_priority_fee_per_gas,
             Transaction::Call(tx) => tx.max_priority_fee_per_gas,
+            Transaction::Sealed(tx) => tx.max_priority_fee_per_gas,
         }
     }
 
@@ -612,6 +635,8 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.amount,
             Transaction::Create(tx) => tx.endowment,
             Transaction::Call(tx) => tx.value,
+            // Hidden until reveal.
+            Transaction::Sealed(_) => 0,
         }
     }
 
@@ -620,6 +645,7 @@ impl Transaction {
             Transaction::Transfer(tx) => tx.is_coinbase,
             Transaction::Create(_) => false,
             Transaction::Call(_) => false,
+            Transaction::Sealed(_) => false,
         }
     }
 }

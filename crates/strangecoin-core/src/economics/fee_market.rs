@@ -149,6 +149,9 @@ pub fn tx_gas_limit(tx: &Transaction) -> u64 {
         Transaction::Transfer(_) => TRANSFER_GAS_COST,
         Transaction::Create(create) => create.gas_limit,
         Transaction::Call(call) => call.gas_limit,
+        // No gas is reserved at inclusion: the sealed payload executes at
+        // inclusion + N under its own revealed gas limit (ADR-0040 §4).
+        Transaction::Sealed(_) => 0,
     }
 }
 

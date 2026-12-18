@@ -246,7 +246,9 @@ pub(crate) fn nested_call(
                         let status = match result.status {
                             TxStatus::Success => STATUS_OK,
                             TxStatus::Reverted => STATUS_REVERTED,
-                            TxStatus::OutOfGas | TxStatus::Failed => STATUS_FAILED,
+                            TxStatus::OutOfGas | TxStatus::Failed | TxStatus::SealedInvalid => {
+                                STATUS_FAILED
+                            }
                         };
                         (
                             status,

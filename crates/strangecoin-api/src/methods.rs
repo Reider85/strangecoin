@@ -537,6 +537,9 @@ impl AgentMethodImpl {
                 Transaction::Create(_) => Err(AgentError::invalid_parameters(
                     "Create transactions are not batchable",
                 )),
+                Transaction::Sealed(_) => Err(AgentError::invalid_parameters(
+                    "Sealed transactions are not batchable (payload is concealed)",
+                )),
             })
             .collect::<AgentResult<Vec<_>>>()?;
         let calldata = encode_execute(&entries)

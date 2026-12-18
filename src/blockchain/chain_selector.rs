@@ -155,6 +155,10 @@ impl<'de> Deserialize<'de> for Blockchain {
             persisted_mempool: HashMap::new(),
             pending_state_history: Vec::new(),
             pruning: crate::storage::PruningConfig::default(),
+            sealed_mempool: crate::mempool::sealed::SealedMempool::new(),
+            sealed_mode: false,
+            sealed_confirmations: 8,
+            sealed_key: None,
         })
     }
 }

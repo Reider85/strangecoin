@@ -182,7 +182,9 @@ pub fn fee_history(backend: &dyn ChainBackend, count: u64, percentiles: &[u64]) 
 fn status_hex(status: TxStatus) -> &'static str {
     match status {
         TxStatus::Success => "0x1",
-        TxStatus::Reverted | TxStatus::OutOfGas | TxStatus::Failed => "0x0",
+        TxStatus::Reverted | TxStatus::OutOfGas | TxStatus::Failed | TxStatus::SealedInvalid => {
+            "0x0"
+        }
     }
 }
 
@@ -209,8 +211,12 @@ pub fn transaction_json(
             data(&[create.init_code.clone(), create.init_args.clone()].concat())
         }
         Transaction::Call(call) => data(&call.data),
+        // ADR-0040: only the sealed envelope is observable before reveal.
+        Transaction::Sealed(sealed) => {
+            data(&strangecoin_core::mempool::encrypted::serialize_sealed_envelope(sealed))
+        }
     };
-    json!({
+    let mut result = json!({
         "hash": hash,
         "nonce": quantity(tx.nonce()),
         "blockHash": block_hash.map(str::to_string),
@@ -223,6 +229,7 @@ pub fn transaction_json(
             Transaction::Transfer(_) => 21_000,
             Transaction::Create(create) => create.gas_limit,
             Transaction::Call(call) => call.gas_limit,
+            Transaction::Sealed(_) => 0,
         }),
         "gasPrice": quantity(tx.fee()),
         "input": input,
@@ -230,7 +237,11 @@ pub fn transaction_json(
         "v": v,
         "r": r,
         "s": s,
-    })
+    });
+    if matches!(tx, Transaction::Sealed(_)) {
+        result["sealed"] = json!(true);
+    }
+    result
 }
 
 /// Serialize a block. Fields Strangecoin does not persist are `null`.

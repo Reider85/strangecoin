@@ -95,6 +95,10 @@ impl TxRecord {
             }
             Transaction::Create(c) => ("create", c.from.clone(), String::new(), c.endowment),
             Transaction::Call(c) => ("call", c.from.clone(), c.to.clone(), c.value),
+            // Honest placeholder: the sender/value are concealed until
+            // inclusion + N (ADR-0040); the index still carries the sealed
+            // txid commitment.
+            Transaction::Sealed(_) => ("sealed", String::new(), String::new(), 0),
         };
         TxRecord {
             height,

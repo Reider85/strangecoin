@@ -29,8 +29,11 @@ pub mod compact_blocks;
 pub mod erlay;
 pub mod get_data;
 pub mod inv;
+pub mod sealed;
 
-pub use broadcast::{announce_block, announce_tx, handle_get_data, handle_inv, GossipState};
+pub use broadcast::{
+    announce_block, announce_sealed_tx, announce_tx, handle_get_data, handle_inv, GossipState,
+};
 pub use compact_blocks::{
     apply_block_txn, fill_up, handle_get_block_txn, BlockTxn, CompactBlock, FillOutcome,
     GetBlockTxn,
@@ -71,6 +74,9 @@ pub enum GossipMessage {
     /// `ERLAY_RECONCILE [0x0D]` — one reconciliation sketch envelope (S2-P15
     /// library, S2-P19 wire carriage).
     ErlayReconcile(erlay::ErlayReconcile),
+    /// `SEALED_TX [0x19]` — sealed envelope whose payload stays concealed
+    /// until inclusion + N (S5-core-P04, ADR-0040).
+    SealedTx(sealed::SealedTx),
 }
 
 impl GossipMessage {
@@ -88,6 +94,7 @@ impl GossipMessage {
             GossipMessage::GetBlockTxn(msg) => msg.encode(),
             GossipMessage::BlockTxn(msg) => msg.encode(),
             GossipMessage::ErlayReconcile(msg) => msg.encode(),
+            GossipMessage::SealedTx(sealed) => Ok(sealed::encode_sealed_tx(sealed)),
         }
     }
 
@@ -123,6 +130,7 @@ impl GossipMessage {
             erlay::MSG_ERLAY_RECONCILE => Ok(GossipMessage::ErlayReconcile(
                 erlay::ErlayReconcile::parse(bytes)?,
             )),
+            sealed::MSG_SEALED_TX => Ok(GossipMessage::SealedTx(sealed::parse_sealed_tx(bytes)?)),
             other => Err(NetError::Protocol(format!(
                 "gossip: unknown message tag {other:#04x}"
             ))),

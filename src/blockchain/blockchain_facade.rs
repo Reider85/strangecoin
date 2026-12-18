@@ -81,6 +81,14 @@ pub struct Blockchain {
     /// under the default window first, which is harmless: the trigger is
     /// idempotent and re-fires on the next boundary).
     pub(crate) pruning: crate::storage::PruningConfig,
+    /// S5-core-P04 (ADR-0040): sealed-envelope pool, isolated from the
+    /// plaintext pool — the mining path sees the open fee bid only.
+    pub(crate) sealed_mempool: crate::mempool::sealed::SealedMempool,
+    /// Opt-in `[mempool] encrypted_mode` plus height-based reveal delay.
+    pub(crate) sealed_mode: bool,
+    pub(crate) sealed_confirmations: u64,
+    /// Trusted key-holder AEAD key, installed only when encrypted mode is on.
+    pub(crate) sealed_key: Option<[u8; 32]>,
 }
 
 impl Blockchain {
@@ -90,7 +98,7 @@ impl Blockchain {
     }
 
     pub(crate) fn view_for(&self, height: u64) -> BlockView<'_> {
-        BlockView::new(
+        let mut view = BlockView::new(
             &self.chain,
             block_executor::now_secs(),
             self.allow_grant_blocks,
@@ -99,7 +107,16 @@ impl Blockchain {
         )
         .with_phase(self.rules.phase_at(height))
         .with_allow_zero_state_root(self.allow_zero_state_root)
-        .with_codes(&self.codes)
+        .with_codes(&self.codes);
+        if self.sealed_mode {
+            if let Some(key) = self.sealed_key {
+                view.sealed_reveal = Some(block_executor::SealedReveal {
+                    confirmations: self.sealed_confirmations,
+                    key,
+                });
+            }
+        }
+        view
     }
 
     pub(crate) fn calculate_hash(&self, block: &Block) -> String {
@@ -220,6 +237,10 @@ impl BlockchainFacade {
             persisted_mempool: HashMap::new(),
             pending_state_history: Vec::new(),
             pruning: crate::storage::PruningConfig::default(),
+            sealed_mempool: crate::mempool::sealed::SealedMempool::new(),
+            sealed_mode: false,
+            sealed_confirmations: 8,
+            sealed_key: None,
         };
 
         // Load-if-present (S3-P07): fresh databases take the historical
@@ -846,7 +867,93 @@ impl BlockchainFacade {
             .transactions()
     }
 
+    /// Deterministic devnet/test-only balance top-up (no mining, no clock).
+    pub fn credit_balance(&self, address: &str, amount: u64) {
+        self.inner
+            .write()
+            .expect(BLOCKCHAIN_LOCK)
+            .balances
+            .credit(address, amount);
+    }
+
+    /// Install the opt-in sealed-mempool key holder (ADR-0040). Called from
+    /// devnet/node startup with the node-keystore-derived subkey; never from
+    /// `config.toml` (V-61 compensation).
+    pub fn set_sealed_mode(&self, enabled: bool, confirmations: u64, key: Option<[u8; 32]>) {
+        let mut inner = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        inner.sealed_mode = enabled;
+        inner.sealed_confirmations = confirmations.max(1);
+        inner.sealed_key = if enabled { key } else { None };
+    }
+
+    /// Sealed envelopes ordered by open fee bid (the only view the miner sees).
+    pub fn sealed_pending(&self, max_count: usize) -> Vec<Transaction> {
+        let inner = self.inner.read().expect(BLOCKCHAIN_LOCK);
+        let base_fee = inner.chain.last().map_or(0, |block| block.base_fee_per_gas);
+        inner.sealed_mempool.get_pending(max_count, base_fee)
+    }
+
+    pub fn sealed_len(&self) -> usize {
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .sealed_mempool
+            .len()
+    }
+
+    /// Public sealed envelope for gossip relay (ADR-0040 §6). The payload is
+    /// ciphertext: requesting this never opens the transaction.
+    pub fn sealed_envelope(
+        &self,
+        id: &[u8; 32],
+    ) -> Option<strangecoin_core::mempool::encrypted::SealedTx> {
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .sealed_mempool
+            .get(id)
+            .cloned()
+    }
+
     pub fn apply_tx(&self, transaction: Transaction) -> Result<(), StrangecoinError> {
+        if let Transaction::Sealed(sealed) = &transaction {
+            let mut inner = self.inner.write().expect(BLOCKCHAIN_LOCK);
+            if !inner.sealed_mode {
+                return Err(StrangecoinError::ConfigError(
+                    "sealed transactions require [mempool] encrypted_mode (S5-core-P04)".into(),
+                ));
+            }
+            let next_height = inner.chain.last().map_or(0, |block| block.index + 1);
+            if inner.rules.expected_version(next_height)
+                < strangecoin_core::consensus::SEALED_MEMPOOL_CONSENSUS_VERSION
+            {
+                return Err(StrangecoinError::ConfigError(
+                    "sealed transactions require SCIP-0005 activation (consensus_version >= 4)"
+                        .into(),
+                ));
+            }
+            // ADR-0040 §3: replay protection covers sealed txids already in
+            // the canonical chain (extension of invariant #12), not just the
+            // pending pool. O(1) point-get via the S3-P09 txid index.
+            let sealed_id = strangecoin_core::serialize::txid(&Transaction::Sealed(sealed.clone()));
+            if inner
+                .storage
+                .engine()
+                .get(Cf::Transactions, &tx_index_key(&sealed_id))
+                .ok()
+                .flatten()
+                .is_some_and(|raw| decode_tx_index_value(&raw).is_some())
+            {
+                return Err(StrangecoinError::DuplicateTx);
+            }
+            let base_fee = inner.chain.last().map_or(0, |block| block.base_fee_per_gas);
+            let chain_id = inner.chain_id;
+            let fee_active = inner.rules.expected_version(next_height)
+                >= strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
+            return inner
+                .sealed_mempool
+                .insert(sealed.clone(), chain_id, base_fee, fee_active);
+        }
         let outcome = self
             .inner
             .write()

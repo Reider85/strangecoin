@@ -1,3 +1,5 @@
+pub mod sealed;
+
 use crate::consensus::verify_transaction;
 use crate::error::StrangecoinError;
 use crate::{AccountState, Transaction};

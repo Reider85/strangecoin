@@ -379,6 +379,43 @@ pub struct SyncConfig {
     pub witness_v2_enabled: bool,
 }
 
+/// Sealed (threshold-encrypted) mempool surface — S5-core-P04, ADR-0040,
+/// SCIP-0005. Opt-in: the default node never sees sealed envelopes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MempoolConfig {
+    /// Accept and relay sealed envelopes. Consensus activation (SCIP-5)
+    /// is still required before a block may include one.
+    #[serde(default)]
+    pub encrypted_mode: bool,
+    /// Confirmations after inclusion before the payload is revealed/executed.
+    #[serde(default = "default_sealed_confirmations")]
+    pub confirmations: u64,
+    /// v1 key source (ADR-0040 Amendment A): `"holder_seed"` — the shared
+    /// holder secret installed in `keystore/node/sealed_holder_seed` (or the
+    /// deterministic DEV seed on regtest). `"node_seed"` is accepted as a
+    /// deprecated alias. Any other value fails config validation.
+    #[serde(default = "default_sealed_key_source")]
+    pub key_source: String,
+}
+
+fn default_sealed_confirmations() -> u64 {
+    8
+}
+
+fn default_sealed_key_source() -> String {
+    "holder_seed".to_string()
+}
+
+impl Default for MempoolConfig {
+    fn default() -> Self {
+        Self {
+            encrypted_mode: false,
+            confirmations: default_sealed_confirmations(),
+            key_source: default_sealed_key_source(),
+        }
+    }
+}
+
 fn default_snapshot_max_age_blocks() -> u64 {
     1000
 }
@@ -540,6 +577,10 @@ pub struct Config {
     /// Wire snapshot bootstrap surface (S4-res-P01, ADR-0026 Amendment B).
     #[serde(default)]
     pub sync: SyncConfig,
+    /// Sealed mempool surface (S5-core-P04, ADR-0040). Table — stays last
+    /// (TOML `ValueAfterTable` rule above).
+    #[serde(default)]
+    pub mempool: MempoolConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -966,6 +1007,28 @@ impl Config {
                 "allow_zero_state_root is only permitted on regtest (network_id = 3)".into(),
             ));
         }
+        if self.mempool.encrypted_mode {
+            if self.mempool.confirmations == 0 {
+                return Err(StrangecoinError::ConfigError(
+                    "[mempool] confirmations must be > 0 when encrypted_mode is on".into(),
+                ));
+            }
+            if !matches!(
+                self.mempool.key_source.as_str(),
+                "holder_seed" | "node_seed"
+            ) {
+                return Err(StrangecoinError::ConfigError(format!(
+                    "[mempool] key_source `{}` is not implemented (v1 supports only holder_seed)",
+                    self.mempool.key_source
+                )));
+            }
+            if self.mempool.key_source == "node_seed" {
+                tracing::warn!(
+                    target = "config",
+                    "[mempool] key_source=node_seed is a deprecated alias for holder_seed"
+                );
+            }
+        }
         if self.sync.enabled
             && (self.sync.snapshot_peers.is_empty() || self.sync.max_age_blocks == 0)
         {
@@ -1374,6 +1437,9 @@ impl Config {
             inv: spec(&pt.inv, defaults.inv),
             block: spec(&pt.block, defaults.block),
             tx: spec(&pt.tx, defaults.tx),
+            // S5-core-P04 / ADR-0040: fixed dedicated sealed bucket (v1 FBP —
+            // no operator surface until the mainnet freeze).
+            sealed_tx: defaults.sealed_tx,
             // AI-P03 (ADR-0030 spec §7): ACP sub-buckets — the root `net`
             // feature always enables `strangecoin-net/acp`, so the fields
             // are unconditionally present on this path.
@@ -1408,6 +1474,7 @@ impl Default for Config {
             indexer: IndexerConfig::default(),
             metrics: MetricsConfig::default(),
             sync: SyncConfig::default(),
+            mempool: MempoolConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
             allow_grant_blocks: false,

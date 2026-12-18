@@ -263,7 +263,7 @@ impl StateCache {
             // so the vector position is not the height. The parent prefix
             // passed to `validate_position` is still `chain[..pos]`.
             let height = block.index;
-            let view = BlockView::new(
+            let mut view = BlockView::new(
                 &chain[..pos],
                 now,
                 allow_grant_blocks,
@@ -273,6 +273,14 @@ impl StateCache {
             .with_phase(rules.phase_at(height))
             .with_allow_zero_state_root(allow_zero_state_root)
             .with_codes(&codes);
+            // S5-core-P04 / ADR-0040: replay must apply the same deferred
+            // reveals as live adoption or the restarted node diverges at H+N.
+            if let Some(holder) = crate::mempool::sealed::holder() {
+                view.sealed_reveal = Some(block_executor::SealedReveal {
+                    confirmations: holder.confirmations,
+                    key: holder.key,
+                });
+            }
             if record_history {
                 // Pre-apply values: `state` still holds the parent block's
                 // post-state at this point of the replay.
@@ -511,6 +519,10 @@ pub(crate) fn open_blockchain(
         persisted_mempool: HashMap::new(),
         pending_state_history: Vec::new(),
         pruning: crate::storage::PruningConfig::default(),
+        sealed_mempool: crate::mempool::sealed::SealedMempool::new(),
+        sealed_mode: false,
+        sealed_confirmations: 8,
+        sealed_key: None,
     };
     blockchain.storage_health_check();
 

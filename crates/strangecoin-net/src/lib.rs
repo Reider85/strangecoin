@@ -68,10 +68,10 @@ pub use acp::{
 pub use blockchain_view::BlockchainView;
 pub use error::NetError;
 pub use gossip::{
-    announce_block, announce_tx, apply_block_txn, create_sketch, decode_difference,
-    fallback_full_relay, fill_up, handle_get_block_txn, BlockTxn, CompactBlock, ErlayReconcile,
-    FillOutcome, GetBlockTxn, GetData, GossipMessage, GossipState, Inv, InvKind, InventoryItem,
-    NotFound, PeerReconciliation, ReconciliationConfig, ReconciliationState,
+    announce_block, announce_sealed_tx, announce_tx, apply_block_txn, create_sketch,
+    decode_difference, fallback_full_relay, fill_up, handle_get_block_txn, BlockTxn, CompactBlock,
+    ErlayReconcile, FillOutcome, GetBlockTxn, GetData, GossipMessage, GossipState, Inv, InvKind,
+    InventoryItem, NotFound, PeerReconciliation, ReconciliationConfig, ReconciliationState,
 };
 pub use noise::{
     verify_node_id, NodeId, NodeKeypair, NodeKeystore, NoiseError, NoiseHandshake, NoiseRole,

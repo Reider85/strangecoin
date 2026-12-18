@@ -10,6 +10,10 @@ pub enum TxStatus {
     Reverted,
     OutOfGas,
     Failed,
+    /// Sealed transaction whose ciphertext could not be authenticated or
+    /// whose decrypted payload failed full validation (ADR-0040 §4). The bid
+    /// fee is forfeited; the receipt never reports success.
+    SealedInvalid,
 }
 
 impl TxStatus {
@@ -19,6 +23,7 @@ impl TxStatus {
             TxStatus::Reverted => 1,
             TxStatus::OutOfGas => 2,
             TxStatus::Failed => 3,
+            TxStatus::SealedInvalid => 4,
         }
     }
 }
