@@ -409,10 +409,7 @@ pub trait ChainBackend: Send + Sync {
     }
 
     /// S5-core-P04: look up a pending sealed envelope by commitment.
-    fn sealed_envelope(
-        &self,
-        _txid: &[u8; 32],
-    ) -> Option<strangecoin_core::types::SealedTx> {
+    fn sealed_envelope(&self, _txid: &[u8; 32]) -> Option<strangecoin_core::types::SealedTx> {
         None
     }
 

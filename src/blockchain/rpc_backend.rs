@@ -151,10 +151,7 @@ impl ChainBackend for BlockchainFacade {
         })
     }
 
-    fn sealed_envelope(
-        &self,
-        id: &[u8; 32],
-    ) -> Option<strangecoin_core::types::SealedTx> {
+    fn sealed_envelope(&self, id: &[u8; 32]) -> Option<strangecoin_core::types::SealedTx> {
         BlockchainFacade::sealed_envelope(self, id)
     }
 

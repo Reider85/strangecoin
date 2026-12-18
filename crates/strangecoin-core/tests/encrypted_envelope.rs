@@ -158,7 +158,12 @@ fn nested_sealed_or_reveal_inner_is_rejected() {
     let sealed = seal_transaction(&inner_transfer(5), &key(2), [2u8; 32]).unwrap();
     let reveal = build_reveal(&sealed, &key(2), 1).unwrap();
     assert!(matches!(
-        seal_transaction_with_nonce(&Transaction::Sealed(sealed.clone()), &key(2), [3; 32], [0; 12]),
+        seal_transaction_with_nonce(
+            &Transaction::Sealed(sealed.clone()),
+            &key(2),
+            [3; 32],
+            [0; 12]
+        ),
         Err(EncryptedError::InvalidInner(_))
     ));
     assert!(matches!(
@@ -171,7 +176,10 @@ fn nested_sealed_or_reveal_inner_is_rejected() {
 fn reveal_verifies_only_after_delay_and_bound_to_commitment() {
     let sealed = seal_transaction(&inner_transfer(6), &key(8), [6u8; 32]).unwrap();
     let reveal = build_reveal(&sealed, &key(8), 10).unwrap();
-    assert_eq!(reveal.sealed_txid, txid_of_sealed(&sealed.ciphertext, &sealed.open.salt));
+    assert_eq!(
+        reveal.sealed_txid,
+        txid_of_sealed(&sealed.ciphertext, &sealed.open.salt)
+    );
     assert!(matches!(
         verify_reveal(&reveal, 10 + SEALED_REVEAL_DELAY - 1),
         Err(EncryptedError::RevealTooEarly { .. })
@@ -189,7 +197,10 @@ fn reveal_verifies_only_after_delay_and_bound_to_commitment() {
     );
     let mut bad_key = reveal.clone();
     bad_key.key[0] ^= 1;
-    assert_eq!(verify_reveal(&bad_key, 100), Err(EncryptedError::AeadFailed));
+    assert_eq!(
+        verify_reveal(&bad_key, 100),
+        Err(EncryptedError::AeadFailed)
+    );
     let mut bad_plain = reveal.clone();
     bad_plain.plaintext[3] ^= 1;
     assert!(matches!(

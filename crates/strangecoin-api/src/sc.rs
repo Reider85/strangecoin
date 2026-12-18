@@ -246,7 +246,10 @@ pub fn dispatch(
                     .map(|h| Value::String(quantity(h)))
                     .unwrap_or(Value::Null),
             );
-            object.insert("sealedTxid".into(), Value::String(data(&status.sealed_txid)));
+            object.insert(
+                "sealedTxid".into(),
+                Value::String(data(&status.sealed_txid)),
+            );
             object.insert("state".into(), Value::String(status.state));
             Ok(Value::Object(object))
         }

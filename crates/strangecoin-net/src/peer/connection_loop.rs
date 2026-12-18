@@ -884,10 +884,10 @@ fn message_type(tag: u8) -> Option<MessageType> {
         crate::protocol::witness::MSG_WITNESS => Some(MessageType::Witness),
         #[cfg(feature = "witness")]
         crate::protocol::witness::MSG_GET_WITNESS_V2 => Some(MessageType::GetWitness),
-    #[cfg(feature = "witness")]
-    crate::protocol::witness::MSG_WITNESS_V2 => Some(MessageType::Witness),
-    #[cfg(feature = "encrypted")]
-    crate::protocol::encrypted::MSG_SEALED_TX => Some(MessageType::SealedTx),
+        #[cfg(feature = "witness")]
+        crate::protocol::witness::MSG_WITNESS_V2 => Some(MessageType::Witness),
+        #[cfg(feature = "encrypted")]
+        crate::protocol::encrypted::MSG_SEALED_TX => Some(MessageType::SealedTx),
         _ => None,
     }
 }

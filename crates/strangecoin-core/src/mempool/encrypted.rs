@@ -335,8 +335,7 @@ pub fn open_sealed_payload(sealed: &SealedTx, key: &[u8; 32]) -> Result<Vec<u8>,
 }
 
 fn parse_inner_checked(payload: &[u8], open: &SealedOpen) -> Result<Transaction, EncryptedError> {
-    let inner =
-        deserialize_transaction_signed(payload).map_err(EncryptedError::InvalidInner)?;
+    let inner = deserialize_transaction_signed(payload).map_err(EncryptedError::InvalidInner)?;
     match inner {
         Transaction::Transfer(_) | Transaction::Create(_) | Transaction::Call(_) => {}
         _ => {
@@ -450,7 +449,10 @@ mod tests {
     fn seal_open_roundtrip_and_commitment() {
         let salt = [7u8; 32];
         let sealed = seal_transaction(&inner(), &key(), salt).unwrap();
-        assert_eq!(sealed.open.payload_size as usize, serialize_transaction_signed(&inner()).len());
+        assert_eq!(
+            sealed.open.payload_size as usize,
+            serialize_transaction_signed(&inner()).len()
+        );
         assert_eq!(
             txid(&Transaction::Sealed(sealed.clone())),
             txid_of_sealed(&sealed.ciphertext, &salt)

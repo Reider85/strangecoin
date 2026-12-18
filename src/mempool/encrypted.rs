@@ -188,12 +188,7 @@ impl EncryptedMempool {
         let mut ready: Vec<&RevealTx> = self
             .reveals
             .values()
-            .filter(|reveal| {
-                reveal
-                    .sealed_height
-                    .saturating_add(SEALED_REVEAL_DELAY)
-                    <= height
-            })
+            .filter(|reveal| reveal.sealed_height.saturating_add(SEALED_REVEAL_DELAY) <= height)
             .collect();
         ready.sort_by_key(|reveal| reveal.sealed_txid);
         ready.into_iter().take(max_count).cloned().collect()
@@ -248,7 +243,10 @@ mod tests {
         let sealed = h.seal(&inner(), [7u8; 32]).unwrap();
         let txid = pool.insert_sealed(sealed.clone()).unwrap();
         assert_eq!(txid, carrier_txid(&sealed));
-        assert_eq!(pool.insert_sealed(sealed.clone()), Err(EncryptedError::DuplicateSealed));
+        assert_eq!(
+            pool.insert_sealed(sealed.clone()),
+            Err(EncryptedError::DuplicateSealed)
+        );
         // The pool only exposes envelopes before the reveal boundary.
         let carriers = pool.pending_carriers(10);
         assert_eq!(carriers.len(), 1);

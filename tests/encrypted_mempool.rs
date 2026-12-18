@@ -199,13 +199,19 @@ fn isolation_and_deferred_execution_at_height_plus_n() {
 
     // Replay of the same ciphertext commitment (peer path + RPC path).
     assert!(!fx.facade.insert_sealed_from_peer(fx.sealed.clone()));
-    assert!(fx.facade.submit_sealed_transaction(fx.sealed.clone()).is_err());
+    assert!(fx
+        .facade
+        .submit_sealed_transaction(fx.sealed.clone())
+        .is_err());
 }
 
 #[test]
 fn duplicate_and_replay_are_rejected_by_ciphertext_commitment() {
     let fx = encrypted_fixture("encrypted_dup");
-    let first = fx.facade.submit_sealed_transaction(fx.sealed.clone()).unwrap();
+    let first = fx
+        .facade
+        .submit_sealed_transaction(fx.sealed.clone())
+        .unwrap();
     assert_eq!(first, fx.sealed_id);
     let err = fx
         .facade
@@ -226,14 +232,18 @@ fn duplicate_and_replay_are_rejected_by_ciphertext_commitment() {
     // Tampering the ciphertext changes the commitment -> distinct admission,
     // but AEAD fails at reveal (covered separately); cap checks happen first.
     let mut oversize = fx.sealed.clone();
-    oversize.ciphertext = vec![0u8; strangecoin_core::mempool::encrypted::MAX_SEALED_CIPHERTEXT + 1];
+    oversize.ciphertext =
+        vec![0u8; strangecoin_core::mempool::encrypted::MAX_SEALED_CIPHERTEXT + 1];
     assert!(fx.facade.submit_sealed_transaction(oversize).is_err());
 }
 
 #[test]
 fn invalid_reveal_yields_sealed_invalid_receipt_and_executes_nothing() {
     let fx = encrypted_fixture("encrypted_invalid");
-    let _ = fx.facade.submit_sealed_transaction(fx.sealed.clone()).unwrap();
+    let _ = fx
+        .facade
+        .submit_sealed_transaction(fx.sealed.clone())
+        .unwrap();
     let _ = mine_encrypted(&fx.facade, 1); // height 1: carrier
     let _ = mine_encrypted(&fx.facade, 1); // height 2: empty (no reveal due yet)
     assert_eq!(fx.facade.get_balance(&fx.recipient), 0);
@@ -294,15 +304,9 @@ fn validate_child(fx: &Fixture, transactions: Vec<Transaction>) -> Result<(), St
     block.hash = hex::encode(strangecoin_core::serialize::block_hash(&block));
     let parent_state = fx.facade.state_snapshot().to_state();
     let codes = std::collections::HashMap::new();
-    let view = BlockView::new(
-        &chain,
-        now_secs(),
-        fx.facade.allow_grant_blocks(),
-        4,
-        3,
-    )
-    .with_allow_zero_state_root(true)
-    .with_codes(&codes);
+    let view = BlockView::new(&chain, now_secs(), fx.facade.allow_grant_blocks(), 4, 3)
+        .with_allow_zero_state_root(true)
+        .with_codes(&codes);
     validate_and_apply(&parent_state, &block, &view)
         .map(|_| ())
         .map_err(|err| err.to_string())
@@ -311,10 +315,17 @@ fn validate_child(fx: &Fixture, transactions: Vec<Transaction>) -> Result<(), St
 #[test]
 fn reveal_before_delay_is_rejected_by_consensus_and_no_double_reveal() {
     let fx = encrypted_fixture("encrypted_timing");
-    let _ = fx.facade.submit_sealed_transaction(fx.sealed.clone()).unwrap();
+    let _ = fx
+        .facade
+        .submit_sealed_transaction(fx.sealed.clone())
+        .unwrap();
     let _ = mine_encrypted(&fx.facade, 1); // height 1 carrier
-    let reveal =
-        build_reveal(&fx.sealed, TrustedKeyHolder::from_seed(&HOLDER_SEED).key(), 1).unwrap();
+    let reveal = build_reveal(
+        &fx.sealed,
+        TrustedKeyHolder::from_seed(&HOLDER_SEED).key(),
+        1,
+    )
+    .unwrap();
 
     // Reveal at H+1 (height 2) is rejected by validate_and_apply.
     let early = validate_child(&fx, vec![Transaction::Reveal(reveal.clone())]);
@@ -354,10 +365,7 @@ fn encrypted_mode_is_off_by_default_and_rejects_sealed_submit() {
     let sealed = holder.seal(&inner, SALT).unwrap();
     let err = facade.submit_sealed_transaction(sealed).unwrap_err();
     assert!(err.to_string().contains("disabled"), "{err}");
-    assert!(matches!(
-        err,
-        StrangecoinError::EncryptedMempoolDisabled
-    ));
+    assert!(matches!(err, StrangecoinError::EncryptedMempoolDisabled));
 }
 
 #[tokio::test]
@@ -468,12 +476,9 @@ async fn rpc_sc_send_and_get_sealed_transaction() {
 #[test]
 fn rpc_surface_is_honestly_unsupported_on_a_plain_backend() {
     let backend = MockChainBackend::default();
-    let error = strangecoin_api::sc::dispatch(
-        "sc_sendSealedTransaction",
-        Some(&json!(["0x00"])),
-        &backend,
-    )
-    .unwrap_err();
+    let error =
+        strangecoin_api::sc::dispatch("sc_sendSealedTransaction", Some(&json!(["0x00"])), &backend)
+            .unwrap_err();
     // Malformed envelope is caught first (-32041).
     assert_eq!(error.code(), -32041);
     let valid = serialize_transaction_signed(&Transaction::Sealed({
@@ -488,7 +493,9 @@ fn rpc_surface_is_honestly_unsupported_on_a_plain_backend() {
         &backend,
     )
     .unwrap_err();
-    assert_eq!(error.code(), -32044, "plain backends report unsupported: {error}");
+    assert_eq!(
+        error.code(),
+        -32044,
+        "plain backends report unsupported: {error}"
+    );
 }
-
-

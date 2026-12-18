@@ -2556,7 +2556,9 @@ encrypted_mode = true
         )
         .expect("[mempool] table");
         assert!(parsed.mempool.encrypted_mode);
-        parsed.validate().expect("regtest encrypted mode is allowed");
+        parsed
+            .validate()
+            .expect("regtest encrypted mode is allowed");
 
         let mainnet = Config {
             network_id: 1,
@@ -2568,7 +2570,10 @@ encrypted_mode = true
         let err = mainnet
             .validate()
             .expect_err("mainnet encrypted mode must fail closed");
-        assert!(err.to_string().contains("mempool.encrypted_mode"), "{err:?}");
+        assert!(
+            err.to_string().contains("mempool.encrypted_mode"),
+            "{err:?}"
+        );
 
         let testnet = Config {
             network_id: 2,

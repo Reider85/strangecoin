@@ -686,10 +686,7 @@ impl BlockchainFacade {
     /// Admit a sealed carrier relayed by a peer. Returns `true` only when
     /// newly pooled (drives relay-without-loops); duplicates, replays of
     /// committed carriers/reveals and a disabled mode all return `false`.
-    pub fn insert_sealed_from_peer(
-        &self,
-        sealed: strangecoin_core::types::SealedTx,
-    ) -> bool {
+    pub fn insert_sealed_from_peer(&self, sealed: strangecoin_core::types::SealedTx) -> bool {
         let mut bc = self.inner.write().expect(BLOCKCHAIN_LOCK);
         if !bc.encrypted_mode {
             return false;
@@ -702,11 +699,7 @@ impl BlockchainFacade {
             return false;
         }
         let next_height = bc.chain.last().map(|tip| tip.index + 1).unwrap_or(0);
-        let base_fee = bc
-            .chain
-            .last()
-            .map(|tip| tip.base_fee_per_gas)
-            .unwrap_or(0);
+        let base_fee = bc.chain.last().map(|tip| tip.base_fee_per_gas).unwrap_or(0);
         bc.encrypted_pool.set_base_fee(base_fee);
         let fee_active = bc.rules.expected_version(next_height)
             >= strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
@@ -895,11 +888,7 @@ impl BlockchainFacade {
             return Err(StrangecoinError::EncryptedMempoolDisabled);
         }
         let next_height = bc.chain.last().map(|tip| tip.index + 1).unwrap_or(0);
-        let base_fee = bc
-            .chain
-            .last()
-            .map(|tip| tip.base_fee_per_gas)
-            .unwrap_or(0);
+        let base_fee = bc.chain.last().map(|tip| tip.base_fee_per_gas).unwrap_or(0);
         bc.encrypted_pool.set_base_fee(base_fee);
         let fee_active = bc.rules.expected_version(next_height)
             >= strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
@@ -977,10 +966,7 @@ impl BlockchainFacade {
                         continue;
                     }
                     let receipt = if tip_height == Some(block.index) {
-                        bc.receipts
-                            .iter()
-                            .find(|r| r.txid == *sealed_txid)
-                            .cloned()
+                        bc.receipts.iter().find(|r| r.txid == *sealed_txid).cloned()
                     } else {
                         None
                     };

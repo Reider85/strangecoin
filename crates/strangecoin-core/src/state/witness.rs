@@ -266,8 +266,7 @@ fn reject_encrypted_path_for_witness(block: &Block) -> Result<(), CoreError> {
         .any(|tx| tx.is_sealed() || tx.is_reveal())
     {
         return Err(CoreError::UnsupportedTxType {
-            reason: "sealed/reveal transactions are not covered by stateless witnesses"
-                .to_string(),
+            reason: "sealed/reveal transactions are not covered by stateless witnesses".to_string(),
         });
     }
     Ok(())
@@ -327,7 +326,10 @@ pub fn verify_block_stateless(
     if block.transactions.iter().any(|tx| {
         matches!(
             tx,
-            Transaction::Create(_) | Transaction::Call(_) | Transaction::Sealed(_) | Transaction::Reveal(_)
+            Transaction::Create(_)
+                | Transaction::Call(_)
+                | Transaction::Sealed(_)
+                | Transaction::Reveal(_)
         )
     }) {
         return Err(CoreError::ContractBlockUnsupported);

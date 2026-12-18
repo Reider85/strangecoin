@@ -126,7 +126,9 @@ mod tests {
         assert!(rl
             .check_rate(crate::rate_limiter::MessageType::SealedTx)
             .is_ok());
-        assert!(rl.check_rate_at(now, crate::rate_limiter::MessageType::Tx).is_ok());
+        assert!(rl
+            .check_rate_at(now, crate::rate_limiter::MessageType::Tx)
+            .is_ok());
         // A sealed-envelope flood exhausts the dedicated sealed sub-bucket
         // without consuming the plain TX sub-bucket (main bucket kept large
         // for the check; ADR-0023 keeps the shared main bucket by design).

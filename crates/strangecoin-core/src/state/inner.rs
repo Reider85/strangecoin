@@ -11,9 +11,7 @@ use crate::economics::fee_market::{
     TRANSFER_GAS_COST,
 };
 use crate::error::CoreError;
-use crate::mempool::encrypted::{
-    verify_reveal, ENCRYPTED_MEMPOOL_CONSENSUS_VERSION,
-};
+use crate::mempool::encrypted::{verify_reveal, ENCRYPTED_MEMPOOL_CONSENSUS_VERSION};
 use crate::serialize::txid;
 use crate::state::contract_storage::{ContractStorageOverlay, SharedContractStorage};
 use crate::state::sparse_merkle::contract_storage_root;
@@ -675,7 +673,9 @@ fn apply_reveal<V: VmExecutor>(
                 receipt
             }
         },
-        Transaction::Sealed(_) | Transaction::Reveal(_) => unreachable!("verify_reveal rejects nesting"),
+        Transaction::Sealed(_) | Transaction::Reveal(_) => {
+            unreachable!("verify_reveal rejects nesting")
+        }
     };
     if fee_active {
         let gas_used = receipt.gas_used;
@@ -1175,9 +1175,7 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
                         .unwrap_or(true);
                     unapply_call_storage(state, sealed_txid);
                     if was_success {
-                        if let Some(transfers) =
-                            state.value_transfers_undo.remove(&sealed_txid)
-                        {
+                        if let Some(transfers) = state.value_transfers_undo.remove(&sealed_txid) {
                             reverse_value_transfers(state, &transfers)?;
                         }
                         let receiver_balance = state.get_balance(&create.from);
@@ -1209,9 +1207,7 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
                         .map(|r| r.status == TxStatus::Success)
                         .unwrap_or(true);
                     if reverse_value {
-                        if let Some(transfers) =
-                            state.value_transfers_undo.remove(&sealed_txid)
-                        {
+                        if let Some(transfers) = state.value_transfers_undo.remove(&sealed_txid) {
                             reverse_value_transfers(state, &transfers)?;
                         } else if call.value > 0 {
                             reverse_value_transfers(

@@ -1082,11 +1082,9 @@ impl Blockchain {
                 match tx {
                     Transaction::Sealed(sealed) => {
                         let id = strangecoin_core::serialize::txid(tx);
-                        if block.index
-                            .saturating_add(
-                                strangecoin_core::mempool::encrypted::SEALED_REVEAL_DELAY,
-                            )
-                            <= next_height
+                        if block.index.saturating_add(
+                            strangecoin_core::mempool::encrypted::SEALED_REVEAL_DELAY,
+                        ) <= next_height
                         {
                             pending.push((id, block.index, sealed.clone()));
                         }
