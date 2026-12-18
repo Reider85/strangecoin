@@ -7,7 +7,7 @@ activation_height: TBD (signaled via S5-core-P01; regtest override force_scip_ac
 author: strangecoin team
 discussions: https://github.com/Reider85/strangecoin/issues
 created: 2026-12-13
-updated: 2026-12-14 (S5-core-P04 / ADR-0040 design decisions)
+updated: 2026-12-14 (S5-core-P04 / ADR-0040 design decisions + Amendment A: shared holder seed)
 ---
 
 # SCIP-0005: Threshold encryption mempool activation
@@ -51,9 +51,14 @@ semantics; implementation lands in `S5-core-P04`.
 5. `[mempool] encrypted_mode` is opt-in and default off; consensus activation
    requires `consensus_version >= 4` from the `S5-core-P01` registry
    (SCIP-5), regtest/devnet-only override via `force_scip_activation(5, H)`.
-6. Trusted key holder v1 = HKDF-style node seed subkey
-   `blake3(node_seed || "encrypted_mempool_v1")` — compromise is V-61.
-   DKG threshold keys and slashing are explicitly Stage 6+ residuals.
+6. Trusted key holder v1 = shared holder seed subkey
+   `blake3(holder_seed || "encrypted_mempool_v1")` (ADR-0040 Amendment A).
+   The same holder secret is installed on every validating node: deterministic
+   `blake3(DEVNET_ONLY_MNEMONIC)` on regtest/devnet, an out-of-band
+   `keystore/node/sealed_holder_seed` on testnet/mainnet, fail-closed if
+   unavailable in encrypted mode. It is not the per-node P2P identity seed.
+   Compromise or public exposure (devnet) is V-61; DKG threshold keys and
+   slashing are explicitly Stage 6+ residuals.
 
 ## Rationale
 

@@ -165,9 +165,43 @@ canonical byte `4` (this changes `receipts_root` — pre-mainnet breaking).
 - **Reuse `Failed` for invalid decrypt** — rejected: KГ requires an honest
   distinct `SealedInvalid` receipt, never an implicit success.
 
+## Amendment A — shared holder key (2026-12-14)
+
+**Problem.** §7 derives the AEAD key from each node's own long-term seed.
+Two validators with different seeds compute different keys: only one can
+decrypt at `H + N`, and a key-less validator computes a different
+`receipts_root` and rejects the block. A per-node identity key is therefore
+incompatible with a single canonical chain after SCIP-5 activation.
+
+**Decision.** The v1 AEAD key is `derive_key(holder_seed) =
+blake3(holder_seed || "encrypted_mempool_v1")`, where `holder_seed` is a
+**shared 32-byte holder secret**, identical on every validating node while
+SCIP-5 is active. It is not the P2P identity seed and is never written to
+`config.toml`, never logged, and never derived from the P2P `node_seed`:
+
+- `chain_id == 3` (regtest/devnet): `holder_seed = blake3(DEVNET_ONLY_MNEMONIC)`
+  (`src/devnet_core.rs`). The seed is public **DEVNET ONLY** — devnet nodes
+  share it deterministically, so no ceremony is required.
+- testnet/mainnet: `holder_seed` is read from the operator-provisioned
+  keystore file `keystore/node/sealed_holder_seed` (hex), distributed
+  out-of-band to all validators. Absence of the file with
+  `[mempool] encrypted_mode = true` is a **fail-closed startup error**, never
+  a silently disabled or per-node-derived key.
+
+All validators must hold the same key; a node that cannot load it refuses to
+start in encrypted mode. Before SCIP-5 activation the key is unused and sealed
+transactions are rejected as unknown type. The public devnet seed means a
+devnet observer can decrypt (v1 DEVNET ONLY honesty note); the economic
+mitigation is for the *mining path*, which sees only the open bid. Mainnet
+confidentiality requires the Stage 6+ DKG threshold scheme and is not claimed
+here. V-61 is extended to "compromise (or public exposure) of the shared
+holder seed retroactively reveals all sealed payloads". DKG/slashing remain
+Stage 6+ residuals. The net `sealed_mempool_seed()` HKDF helper is replaced by
+the core `derive_key` function so there is one derivation path.
+
 ## Related
 
-- `docs/SCIP/scip-0005-threshold-mempool.md` (Draft → design fixed here)
+- `docs/SCIP/scip-0005-threshold-mempool.md` (Draft → design fixed here + Amendment A)
 - `docs/ADR/0037-scip-signaling-and-activation-registry.md`
 - `docs/ADR/0039-eip1559-fee-market.md` (fee bid fields, SCIP-3)
 - `analytics/prompt-stage5.md` §S5-core-P04, §3 #2, §5
