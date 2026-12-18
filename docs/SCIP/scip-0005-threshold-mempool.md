@@ -42,9 +42,12 @@ semantics; implementation lands in `S5-core-P04`.
    `FORMAT_VERSION` 9 → 10); the payload is not decrypted at inclusion height.
    Decryption is height-based: at `inclusion + N` confirmations (N from
    `[mempool] confirmations`, default 8) the inner tx executes with a receipt
-   keyed by the sealed txid. Invalid decrypt → `TxStatus::SealedInvalid`
-   (canonical byte 4, never success), no state change, bid fee forfeited; v1
-   PoW has no slashing — documented limitation.
+    keyed by the sealed txid. Invalid decrypt → `TxStatus::SealedInvalid`
+    (canonical byte 4, never success), no state change; no fee is collected
+    (the sender is unknown before decryption — ADR-0040 Amendment B; a
+    sender-funded deposit belongs to Stage 6+). v1 PoW has no slashing.
+    Validators must share the same `confirmations` value until a SCIP fixes it
+    as a consensus constant.
 4. Independent wire tag `MSG_SEALED_TX = 0x19`, capability `EncryptedMempool`
    = `0x80`, `MessageType::SealedTx` dedicated rate bucket and peer penalty
    for malformed ciphertext; no ACP wire/bucket reuse.

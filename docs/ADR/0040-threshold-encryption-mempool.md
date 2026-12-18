@@ -199,9 +199,29 @@ holder seed retroactively reveals all sealed payloads". DKG/slashing remain
 Stage 6+ residuals. The net `sealed_mempool_seed()` HKDF helper is replaced by
 the core `derive_key` function so there is one derivation path.
 
+## Amendment B — v1 reveal honesty notes (2026-12-14)
+
+Two details of the reference implementation are recorded explicitly rather
+than silently papered over:
+
+1. **Bid-fee forfeiture is not collectible in v1.** The open envelope carries
+   a fee *bid* but no sender; at inclusion no fee is reserved (the payload is
+   unseen), and on invalid decrypt the sender remains unknown. Therefore an
+   invalid reveal produces an honest `SealedInvalid` receipt with **no state
+   change and no fee charged**. The previously claimed "bid fee is forfeited"
+   is deferred to a v2 deposit mechanism (Stage 6+): a sender-funded deposit
+   in the open prefix would be needed, but balance checks before decryption
+   contradict §3. The economic penalty in v1 is exclusion plus the wasted
+   inclusion slot — documented, not a guarantee.
+2. **`confirmations` is a node parameter that must match across validators.**
+   Deferred execution changes receipts and state at `H + N`, so two validators
+   with different `[mempool] confirmations` would diverge. Regtest/devnet uses
+   the shared default (8); testnet/mainnet operators must agree on the value
+   out-of-band until a SCIP fixes it as a consensus constant (Stage 6+).
+
 ## Related
 
-- `docs/SCIP/scip-0005-threshold-mempool.md` (Draft → design fixed here + Amendment A)
+- `docs/SCIP/scip-0005-threshold-mempool.md` (Draft → design fixed here + Amendments A/B)
 - `docs/ADR/0037-scip-signaling-and-activation-registry.md`
 - `docs/ADR/0039-eip1559-fee-market.md` (fee bid fields, SCIP-3)
 - `analytics/prompt-stage5.md` §S5-core-P04, §3 #2, §5
