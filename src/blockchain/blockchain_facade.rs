@@ -91,6 +91,18 @@ pub struct Blockchain {
     /// Node-level P2P announce hook for locally submitted sealed envelopes
     /// (installed by `run_async` when `net` is enabled; no-op in tests).
     pub(crate) sealed_announcer: Option<SealedAnnouncer>,
+    /// S5-core-P05 (`[aa] bundler_enabled`): opt-in UserOp pool + bundler.
+    /// Default off; SCIP-6 activation is still required at each height.
+    pub(crate) aa_mode: bool,
+    /// Separate UserOperation pool — never read by plain block assembly
+    /// (candidate invariant #32).
+    pub(crate) userop_mempool: crate::mempool::userop::UserOperationMempool,
+    /// Paymaster solvency ledger (v1, node-side). Deposits are recorded before
+    /// inclusion; ADR-0032 moves them into the on-chain paymaster contract.
+    pub(crate) paymaster_deposits: std::collections::HashMap<String, u64>,
+    /// Optional bundler signing key. Without one the bundler stays idle —
+    /// no unsigned "system" transaction is ever fabricated.
+    pub(crate) bundler_key: Option<secp256k1::SecretKey>,
 }
 
 impl Blockchain {
@@ -110,6 +122,46 @@ impl Blockchain {
         .with_phase(self.rules.phase_at(height))
         .with_allow_zero_state_root(self.allow_zero_state_root)
         .with_codes(&self.codes)
+    }
+
+    /// S5-core-P05: build and sign one EntryPoint bundle when the AA mode is
+    /// enabled, SCIP-6 is active at `height` and a signing key is installed.
+    /// The bundle is removed from the isolated pool by the caller on commit.
+    pub(crate) fn plan_bundle_transaction(
+        &mut self,
+        height: u64,
+    ) -> Option<crate::bundler::BundlePlan> {
+        use strangecoin_core::aa::ACCOUNT_ABSTRACTION_CONSENSUS_VERSION;
+        use strangecoin_core::mempool::MempoolTrait;
+
+        if !self.aa_mode
+            || self.rules.expected_version(height) < ACCOUNT_ABSTRACTION_CONSENSUS_VERSION
+        {
+            return None;
+        }
+        let key = self.bundler_key?;
+        let ops = self
+            .userop_mempool
+            .get_pending(crate::bundler::BUNDLE_MAX_OPS);
+        let secp = secp256k1::Secp256k1::new();
+        let public = secp256k1::PublicKey::from_secret_key(&secp, &key);
+        let from = crate::address::encode_address(&public, self.chain_id).ok()?;
+        let base_fee = self
+            .chain
+            .last()
+            .map(|tip| tip.base_fee_per_gas)
+            .unwrap_or(0);
+        let plan = crate::bundler::plan_bundle(
+            ops,
+            self.chain_id,
+            self.balances.nonce(&from) + 1,
+            base_fee,
+            &key,
+        )?;
+        for id in &plan.ids {
+            self.userop_mempool.remove(id);
+        }
+        Some(plan)
     }
 
     pub(crate) fn calculate_hash(&self, block: &Block) -> String {
@@ -257,6 +309,10 @@ impl BlockchainFacade {
             encrypted_decryptor: None,
             encrypted_pool: crate::mempool::encrypted::EncryptedMempool::new(chain_id),
             sealed_announcer: None,
+            aa_mode: false,
+            userop_mempool: crate::mempool::userop::UserOperationMempool::new(),
+            paymaster_deposits: std::collections::HashMap::new(),
+            bundler_key: None,
         };
 
         // Load-if-present (S3-P07): fresh databases take the historical
@@ -674,6 +730,149 @@ impl BlockchainFacade {
             .expect(BLOCKCHAIN_LOCK)
             .encrypted_pool
             .len()
+    }
+
+    // ------------------------------------------- account abstraction (UserOp)
+
+    /// S5-core-P05 (ADR-0041 §5): opt-in bundler/userop path. `false` by
+    /// default — configured from `[aa] bundler_enabled` at startup only.
+    pub fn set_aa_mode(&self, enabled: bool) {
+        self.inner.write().expect(BLOCKCHAIN_LOCK).aa_mode = enabled;
+    }
+
+    pub fn aa_mode_enabled(&self) -> bool {
+        self.inner.read().expect(BLOCKCHAIN_LOCK).aa_mode
+    }
+
+    /// Install the bundler's signing key. `None` keeps the bundler idle even
+    /// when `[aa] bundler_enabled` is true (honest: no fabricated signature).
+    pub fn set_bundler_key(&self, key: Option<secp256k1::SecretKey>) {
+        self.inner.write().expect(BLOCKCHAIN_LOCK).bundler_key = key;
+    }
+
+    /// v1 paymaster deposit ledger (devnet/test seam). Records the recorded
+    /// deposit used by the solvency pre-check (#33).
+    pub fn set_paymaster_deposit(&self, address: String, amount: u64) {
+        self.inner
+            .write()
+            .expect(BLOCKCHAIN_LOCK)
+            .paymaster_deposits
+            .insert(address, amount);
+    }
+
+    /// DEVNET ONLY: set the tip header's base fee for fee-market tests. Never
+    /// available on a normal node (`devnet_enabled` is CLI-only, config-gated
+    /// out). The next crafted block still recomputes the fee deterministically.
+    pub fn dev_set_tip_base_fee(&self, base_fee: u64) -> Result<(), StrangecoinError> {
+        let mut bc = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        if !bc.devnet_enabled {
+            return Err(StrangecoinError::ConfigError(
+                "base fee override is only available on a local devnet".into(),
+            ));
+        }
+        let tip = bc
+            .chain
+            .last_mut()
+            .ok_or_else(|| StrangecoinError::ConfigError("devnet has no tip to adjust".into()))?;
+        tip.base_fee_per_gas = base_fee;
+        Ok(())
+    }
+
+    pub fn paymaster_deposit(&self, address: &str) -> u64 {
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .paymaster_deposits
+            .get(address)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Admit a UserOperation into the separate pool. Fails closed while the
+    /// bundler is disabled or SCIP-6 is not active at the next height.
+    pub fn submit_user_op(
+        &self,
+        op: strangecoin_core::UserOperation,
+    ) -> Result<[u8; 32], StrangecoinError> {
+        use strangecoin_core::aa::ACCOUNT_ABSTRACTION_CONSENSUS_VERSION;
+        use strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
+        use strangecoin_core::mempool::userop::{user_op_id, UserOpAdmission};
+        use strangecoin_core::mempool::MempoolTrait;
+
+        let mut bc = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        if !bc.aa_mode {
+            return Err(StrangecoinError::AaDisabled);
+        }
+        let next_height = bc.chain.last().map(|tip| tip.index + 1).unwrap_or(0);
+        let version = bc.rules.expected_version(next_height);
+        if version < ACCOUNT_ABSTRACTION_CONSENSUS_VERSION {
+            return Err(StrangecoinError::AaNotActive {
+                height: next_height,
+            });
+        }
+        let base_fee = bc.chain.last().map(|tip| tip.base_fee_per_gas).unwrap_or(0);
+        let deposit = strangecoin_core::aa::paymaster_address(&op)
+            .and_then(|addr| bc.paymaster_deposits.get(&addr).copied())
+            .unwrap_or(0);
+        let ctx = UserOpAdmission {
+            base_fee,
+            fee_active: version >= FEE_MARKET_CONSENSUS_VERSION,
+            deposit,
+            active: true,
+        };
+        let id = user_op_id(&op);
+        bc.userop_mempool
+            .insert(op, &ctx)
+            .map_err(|err| StrangecoinError::InvalidUserOp(err.to_string()))?;
+        Ok(id)
+    }
+
+    pub fn user_op_by_hash(&self, id: &[u8; 32]) -> Option<strangecoin_core::UserOperation> {
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .userop_mempool
+            .op(id)
+            .cloned()
+    }
+
+    pub fn user_op_pool_entries(&self, max_count: usize) -> Vec<strangecoin_core::UserOperation> {
+        use strangecoin_core::mempool::MempoolTrait;
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .userop_mempool
+            .get_pending(max_count)
+    }
+
+    pub fn user_op_pool_len(&self) -> usize {
+        use strangecoin_core::mempool::MempoolTrait;
+        self.inner
+            .read()
+            .expect(BLOCKCHAIN_LOCK)
+            .userop_mempool
+            .len()
+    }
+
+    /// Honest tip-only receipt lookup: a UserOp receipt is the EntryPoint
+    /// frame whose return data commits to its hash. No receipts CF exists
+    /// (ADR-0024), so older receipts are reported as absent.
+    pub fn user_op_receipt(&self, id: &[u8; 32]) -> Option<strangecoin_core::Receipt> {
+        let bc = self.inner.read().expect(BLOCKCHAIN_LOCK);
+        let tip = bc.chain.last()?;
+        let matching = tip.transactions.iter().find(|tx| match tx {
+            Transaction::Call(call) if call.to == "0x08" => {
+                strangecoin_core::aa::decode_bundle(&call.data)
+                    .map(|ops| ops.iter().any(|op| op.hash() == *id))
+                    .unwrap_or(false)
+            }
+            _ => false,
+        })?;
+        let txid = strangecoin_core::serialize::txid(matching);
+        bc.receipts
+            .iter()
+            .find(|receipt| receipt.txid == txid)
+            .cloned()
     }
 
     /// S5-core-P04: carriers + released reveals ready for a crafted block at

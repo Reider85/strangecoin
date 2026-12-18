@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
+use crate::aa::ACCOUNT_ABSTRACTION_CONSENSUS_VERSION;
 use crate::address::derive_contract_address;
 use crate::economics::emission::{
     block_reward_at_height_with_gate, TAIL_EMISSION_CONSENSUS_VERSION,
@@ -876,9 +877,19 @@ fn apply_call<V: VmExecutor>(
     let call_tx = Transaction::Call(call.clone());
     let txid = txid(&call_tx);
 
-    let is_contract = state
-        .get_account(&call.to)
-        .is_some_and(|account| account.is_contract());
+    // S5-core-P05 / ADR-0041 §3: the EntryPoint is a native precompile at
+    // "0x08", so it must bypass the "no code => plain transfer" shortcut and
+    // dispatch through VmExecutor. Before SCIP-6 activation it is unknown.
+    let is_entry_point = call.to == "0x08";
+    if is_entry_point && block.consensus_version < ACCOUNT_ABSTRACTION_CONSENSUS_VERSION {
+        return Err(CoreError::UserOpNotActive {
+            height: block.index,
+        });
+    }
+    let is_contract = is_entry_point
+        || state
+            .get_account(&call.to)
+            .is_some_and(|account| account.is_contract());
     if !is_contract {
         let value_transfers = if call.value > 0 {
             vec![ValueTransfer {

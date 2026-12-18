@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::backend::ChainBackend;
 use crate::error::{RpcError, RpcResult};
-use crate::eth::{data, decode_quantity, params_array, quantity, transaction_json};
+use crate::eth::{data, decode_quantity, params_array, quantity, transaction_json, user_op_json};
 
 use strangecoin_core::consensus::u256_to_bytes;
 use strangecoin_core::state::witness::serialize_state_witness;
@@ -45,6 +45,13 @@ pub fn dispatch(
                 .mempool_entries()
                 .iter()
                 .map(|tx| transaction_json(None, tx, None))
+                .collect(),
+        )),
+        "sc_getUserOpPool" => Ok(Value::Array(
+            backend
+                .user_op_pool_entries()
+                .iter()
+                .map(|op| user_op_json(&op.hash(), op))
                 .collect(),
         )),
         "sc_getWitness" => {

@@ -90,7 +90,7 @@
 | Item | Stage | Reason | ADR/SCIP needed |
 |------|-------|--------|-----------------|
 | Paymaster full impl (`agent_sponsorTx` real) | 5 | Stage 4 ships stub returning "not implemented" | ADR-0032 (Stage 5 paymaster design) |
-| Account Abstraction protocol-level | 5 | Stage 4 ships batched tx via WASM contract only (no AA protocol) | SCIP-0006 (AA activation height; 0002 занят state_root — FBP ADR-0037) |
+| Account Abstraction protocol-level | 5 | Stage 4 ships batched tx via WASM contract only (no AA protocol). **Closed by `S5-core-P05`**: ADR-0041 + SCIP-0006 doc commits land before the code commit (amendment-first gate §3 #2 satisfied); isolated UserOp pool, precompile `0x08`, opt-in bundler, session-key/recovery examples. | SCIP-0006 (AA activation height; 0002 занят state_root — FBP ADR-0037) |
 | EIP-1559 fee market | 5 | Stage 4 uses fixed gas price; `agent_estimateTaskCost` based on fixed | SCIP-0003 (EIP-1559 activation) |
 | Mobile UI (iOS/Android) | 5+ | Stage 4 desktop only (retain eframe/egui per ADR-0031) | ADR-0033 (mobile UI strategy — Tauri Mobile vs React Native vs native) |
 | Multi-language SDK (Go, Java, C++) | 5+ | Stage 4 — Rust + TS + Python only | (no ADR yet; deferred) |

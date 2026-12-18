@@ -72,12 +72,13 @@ pub fn derive_contract_address(
     Ok(encode::<Bech32m>(hrp, hash.as_bytes())?)
 }
 
-/// Reserved precompile addresses `0x01..=0x07` (ADR-0015). `create` must never
-/// deploy into this range; full precompile dispatch lands in S1.5-P11.
+/// Reserved precompile addresses `0x01..=0x08` (ADR-0015 + ADR-0041: `0x08`
+/// is the AA EntryPoint, SCIP-0006). `create` must never deploy into this
+/// range.
 pub fn is_precompile_address(addr: &str) -> bool {
     matches!(
         addr,
-        "0x01" | "0x02" | "0x03" | "0x04" | "0x05" | "0x06" | "0x07"
+        "0x01" | "0x02" | "0x03" | "0x04" | "0x05" | "0x06" | "0x07" | "0x08"
     )
 }
 
@@ -193,7 +194,8 @@ mod tests {
     fn test_is_precompile_address() {
         assert!(is_precompile_address("0x01"));
         assert!(is_precompile_address("0x07"));
-        assert!(!is_precompile_address("0x08"));
+        assert!(is_precompile_address("0x08"));
+        assert!(!is_precompile_address("0x09"));
         assert!(!is_precompile_address("rsc1something"));
     }
 }

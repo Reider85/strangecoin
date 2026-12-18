@@ -88,4 +88,10 @@ pub enum CoreError {
     /// S5-core-P04: malformed sealed envelope at wire/validation admission.
     #[error("invalid sealed envelope: {reason}")]
     InvalidSealedEnvelope { reason: String },
+    /// S5-core-P05: UserOps / EntryPoint 0x08 before SCIP-6 activation.
+    #[error("account abstraction is not active at height {height}")]
+    UserOpNotActive { height: u64 },
+    /// S5-core-P05: delegated validation failed (bounded gas, scope, solvency).
+    #[error("user operation validation failed: {reason}")]
+    UserOpValidationFailed { reason: String },
 }

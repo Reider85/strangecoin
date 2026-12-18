@@ -33,10 +33,12 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use strangecoin_core::aa::ACCOUNT_ABSTRACTION_CONSENSUS_VERSION;
 use strangecoin_core::economics::fee_market::{
     next_base_fee, validate_block_fees, DEFAULT_BASE_FEE_FLOOR, FEE_MARKET_CONSENSUS_VERSION,
     TRANSFER_GAS_COST,
 };
+use strangecoin_core::mempool::MempoolTrait;
 use strangecoin_core::state::{apply_block, compute_state_root, receipts_root, State};
 use strangecoin_core::types::{Block, Transaction};
 use strangecoin_core::vm::BLOCK_GAS_LIMIT;
@@ -217,6 +219,22 @@ pub fn validate_and_apply(
     }
     if encrypted_active {
         validate_reveal_linkage(block, view.chain)?;
+    }
+
+    // S5-core-P05 (ADR-0041 §1): EntryPoint 0x08 bundles activate at
+    // `consensus_version >= 5` via SCIP-6. A block carrying an EntryPoint call
+    // before activation is rejected at consensus level (fail-closed).
+    let aa_active = view.expected_consensus_version >= ACCOUNT_ABSTRACTION_CONSENSUS_VERSION;
+    if !aa_active
+        && block
+            .transactions
+            .iter()
+            .any(|tx| matches!(tx, Transaction::Call(call) if call.to == "0x08"))
+    {
+        return Err(invalid(
+            block,
+            "EntryPoint 0x08 calls require SCIP-6 activation (consensus_version >= 5)",
+        ));
     }
 
     if block.index > 0 {
@@ -931,7 +949,13 @@ impl Blockchain {
 
         let have_plain = !self.mempool.is_empty();
         let have_encrypted = self.encrypted_mode && !self.encrypted_pool.is_empty();
-        if !have_plain && !have_encrypted {
+        let aa_active =
+            self.rules.expected_version(height) >= ACCOUNT_ABSTRACTION_CONSENSUS_VERSION;
+        let have_userops = self.aa_mode
+            && self.bundler_key.is_some()
+            && aa_active
+            && !self.userop_mempool.is_empty();
+        if !have_plain && !have_encrypted && !have_userops {
             warn!("РќРµС‚ С‚СЂР°РЅР·Р°РєС†РёР№ РґР»СЏ РјР°Р№РЅРёРЅРіР°");
             let _ =
                 progress_tx.send("РќРµС‚ С‚СЂР°РЅР·Р°РєС†РёР№ РґР»СЏ РјР°Р№РЅРёРЅРіР°".to_string());
@@ -954,6 +978,9 @@ impl Blockchain {
             for reveal in self.encrypted_pool.ready_reveals(height, reveal_budget) {
                 transactions.push(Transaction::Reveal(reveal));
             }
+        }
+        if let Some(plan) = self.plan_bundle_transaction(height) {
+            transactions.push(plan.transaction);
         }
         if transactions.is_empty() {
             warn!("Р’СЃРµ pending_transactions СѓР¶Рµ РІРєР»СЋС‡РµРЅС‹ РІ Р±Р»РѕРєРё");

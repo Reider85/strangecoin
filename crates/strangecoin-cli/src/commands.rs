@@ -25,6 +25,7 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
 fn print_help() {
     println!("cargo strangecoin <command> [options]");
     println!("  new <name> [path]          scaffold a contract project");
+    println!("  new <name> --account [path] scaffold an AA account contract (ADR-0041)");
     println!("  test [path]                deploy and call in an in-process regtest devnet");
     println!("  deploy <network>           sign and submit a contract deploy via JSON-RPC");
     println!("  verify <address>           compare on-chain code with the local build");
@@ -49,14 +50,24 @@ fn chain_id_from(value: u64) -> Result<u32, String> {
 }
 
 fn command_new(args: &[String]) -> Result<u8, String> {
-    let name = args
+    let account = args.iter().any(|arg| arg == "--account");
+    let positional: Vec<&String> = args
+        .iter()
+        .skip(1)
+        .filter(|arg| !arg.starts_with("--"))
+        .collect();
+    let name = positional
+        .first()
+        .ok_or("usage: cargo strangecoin new <name> [--account] [path]")?;
+    let destination = positional
         .get(1)
-        .ok_or("usage: cargo strangecoin new <name> [path]")?;
-    let destination = args
-        .get(2)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let root = template::scaffold(name, &destination)?;
+    let root = if account {
+        template::scaffold_account(name, &destination)?
+    } else {
+        template::scaffold(name, &destination)?
+    };
     println!("created {}", root.display());
     Ok(0)
 }

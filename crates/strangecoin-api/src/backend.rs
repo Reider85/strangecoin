@@ -420,6 +420,32 @@ pub trait ChainBackend: Send + Sync {
     fn sealed_status(&self, _sealed_txid: &[u8; 32]) -> Option<SealedStatus> {
         None
     }
+
+    /// S5-core-P05: admit a UserOperation into the isolated pool. Default =
+    /// honest "unavailable" for backends without AA state.
+    fn submit_user_op(
+        &self,
+        _op: strangecoin_core::aa::UserOperation,
+    ) -> Result<[u8; 32], BackendError> {
+        Err(BackendError::Unsupported(
+            "UserOperation pool is not available on this backend".into(),
+        ))
+    }
+
+    /// S5-core-P05: pending UserOperation by hash (`eth_getUserOperationByHash`).
+    fn user_op_by_hash(&self, _hash: &[u8; 32]) -> Option<strangecoin_core::aa::UserOperation> {
+        None
+    }
+
+    /// S5-core-P05: tip-only UserOperation receipt (no fabricated logs/gas).
+    fn user_op_receipt(&self, _hash: &[u8; 32]) -> Option<Receipt> {
+        None
+    }
+
+    /// S5-core-P05: deterministic UserOp pool view (`sc_getUserOpPool`).
+    fn user_op_pool_entries(&self) -> Vec<strangecoin_core::aa::UserOperation> {
+        Vec::new()
+    }
 }
 
 /// S5-core-P04 lifecycle status of a sealed transaction, derived from the

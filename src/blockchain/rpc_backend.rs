@@ -168,6 +168,31 @@ impl ChainBackend for BlockchainFacade {
         })
     }
 
+    fn submit_user_op(
+        &self,
+        op: strangecoin_core::aa::UserOperation,
+    ) -> Result<[u8; 32], BackendError> {
+        BlockchainFacade::submit_user_op(self, op).map_err(|err| match err {
+            crate::error::StrangecoinError::AaDisabled
+            | crate::error::StrangecoinError::AaNotActive { .. } => {
+                BackendError::Unsupported(err.to_string())
+            }
+            other => BackendError::Rejected(other.to_string()),
+        })
+    }
+
+    fn user_op_by_hash(&self, hash: &[u8; 32]) -> Option<strangecoin_core::aa::UserOperation> {
+        BlockchainFacade::user_op_by_hash(self, hash)
+    }
+
+    fn user_op_receipt(&self, hash: &[u8; 32]) -> Option<Receipt> {
+        BlockchainFacade::user_op_receipt(self, hash)
+    }
+
+    fn user_op_pool_entries(&self) -> Vec<strangecoin_core::aa::UserOperation> {
+        BlockchainFacade::user_op_pool_entries(self, 256)
+    }
+
     fn call(
         &self,
         address: &str,

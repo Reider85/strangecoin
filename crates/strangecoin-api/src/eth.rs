@@ -340,6 +340,56 @@ pub fn receipt_json(
     })
 }
 
+/// S5-core-P05: decode an ERC-4337-style `UserOperation` from JSON-RPC params.
+/// All fields are required and typed — no silent zero defaults (honesty).
+pub fn decode_user_op_params(value: &Value) -> RpcResult<strangecoin_core::aa::UserOperation> {
+    use strangecoin_core::aa::{UserGasLimits, UserOperation};
+
+    let object = value
+        .as_object()
+        .ok_or_else(|| RpcError::InvalidParams("userOp must be an object".into()))?;
+    let field = |name: &str| {
+        object
+            .get(name)
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::InvalidParams(format!("missing {name}")))
+    };
+    Ok(UserOperation {
+        sender: field("sender")?.to_string(),
+        nonce: decode_quantity("nonce", field("nonce")?)?,
+        init_code: decode_hex("initCode", field("initCode")?)?,
+        call_data: decode_hex("callData", field("callData")?)?,
+        gas_limits: UserGasLimits {
+            validation: decode_quantity("validationGasLimit", field("validationGasLimit")?)?,
+            execution: decode_quantity("executionGasLimit", field("executionGasLimit")?)?,
+        },
+        max_fee_per_gas: decode_quantity("maxFeePerGas", field("maxFeePerGas")?)?,
+        max_priority_fee_per_gas: decode_quantity(
+            "maxPriorityFeePerGas",
+            field("maxPriorityFeePerGas")?,
+        )?,
+        paymaster_and_data: decode_hex("paymasterAndData", field("paymasterAndData")?)?,
+        signature: decode_hex("signature", field("signature")?)?,
+    })
+}
+
+/// S5-core-P05: canonical JSON view of a pending UserOperation.
+pub fn user_op_json(hash: &[u8; 32], op: &strangecoin_core::aa::UserOperation) -> Value {
+    json!({
+        "hash": data(hash),
+        "sender": op.sender,
+        "nonce": quantity(op.nonce),
+        "initCode": data(&op.init_code),
+        "callData": data(&op.call_data),
+        "validationGasLimit": quantity(op.gas_limits.validation),
+        "executionGasLimit": quantity(op.gas_limits.execution),
+        "maxFeePerGas": quantity(op.max_fee_per_gas),
+        "maxPriorityFeePerGas": quantity(op.max_priority_fee_per_gas),
+        "paymasterAndData": data(&op.paymaster_and_data),
+        "signature": data(&op.signature),
+    })
+}
+
 /// Dispatch one `eth_*` method.
 pub fn dispatch(
     method: &str,
@@ -580,6 +630,27 @@ pub fn dispatch(
         "eth_sendTransaction" => Err(RpcError::SigningNotSupported(
             "the node never stores wallet keys — sign offline and submit via eth_sendRawTransaction (SDK/CLI)".into(),
         )),
+        "eth_sendUserOperation" => {
+            let op = decode_user_op_params(required(&args, 0, "userOp")?)?;
+            let hash = backend
+                .submit_user_op(op)
+                .map_err(|err| RpcError::TransactionRejected(err.to_string()))?;
+            Ok(Value::String(data(&hash)))
+        }
+        "eth_getUserOperationByHash" => {
+            let hash = hash32("userOpHash", as_str(required(&args, 0, "userOpHash")?, "userOpHash")?)?;
+            Ok(backend
+                .user_op_by_hash(&hash)
+                .map(|op| user_op_json(&hash, &op))
+                .unwrap_or(Value::Null))
+        }
+        "eth_getUserOperationReceipt" => {
+            let hash = hash32("userOpHash", as_str(required(&args, 0, "userOpHash")?, "userOpHash")?)?;
+            let Some(receipt) = backend.user_op_receipt(&hash) else {
+                return Ok(Value::Null);
+            };
+            Ok(receipt_json(&receipt, None, 0, 0))
+        }
         other => Err(RpcError::MethodNotFound(format!("unknown eth method `{other}`"))),
     }
 }

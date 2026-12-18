@@ -42,6 +42,9 @@ pub struct DevnetArgs {
     /// S5-core-P04: enable the opt-in encrypted mempool with a deterministic
     /// DEVNET ONLY trusted key holder and force SCIP-5 at the next height.
     pub encrypted_mode: bool,
+    /// S5-core-P05: opt-in AA bundler with deterministic DEVNET ONLY key and
+    /// forced SCIP-3..6 activations at small heights.
+    pub aa_bundler: bool,
 }
 
 fn flag(args: &[String], name: &str) -> Result<Option<String>, String> {
@@ -110,6 +113,7 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
                     | "explorer-port"
                     | "at"
                     | "encrypted"
+                    | "aa-bundler"
             ) {
                 return Err(format!("unknown devnet flag `--{name}`"));
             }
@@ -212,6 +216,17 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         return Err("--encrypted is only valid with `devnet start`".into());
     }
 
+    let aa_bundler = rest
+        .iter()
+        .filter(|arg| arg.as_str() == "--aa-bundler")
+        .count();
+    if aa_bundler > 1 {
+        return Err("duplicate flag `--aa-bundler`".into());
+    }
+    if aa_bundler == 1 && action != DevnetAction::Start {
+        return Err("--aa-bundler is only valid with `devnet start`".into());
+    }
+
     Ok(DevnetArgs {
         action,
         data_dir,
@@ -224,6 +239,7 @@ pub fn parse_args(args: &[String]) -> Result<DevnetArgs, String> {
         scip_id,
         activation_height,
         encrypted_mode: encrypted == 1,
+        aa_bundler: aa_bundler == 1,
     })
 }
 
@@ -433,6 +449,21 @@ async fn command_start(args: &DevnetArgs) -> Result<(), String> {
         facade
             .force_scip_activation(5, activation_height)
             .map_err(|err| format!("encrypted devnet SCIP-5 activation failed: {err}"))?;
+    }
+    if args.aa_bundler {
+        // DEVNET ONLY: activate the Stage 5 consensus versions in allocation
+        // order (3→v2, 4→v3, 5→v4, 6→v5) at small consecutive heights, then
+        // install a deterministic bundler key. Mainnet/testnet use signaling.
+        let base = facade.tip().map(|b| b.index + 1).unwrap_or(1);
+        for id in [3u32, 4, 5, 6] {
+            facade
+                .force_scip_activation(id, base)
+                .map_err(|err| format!("AA devnet SCIP-{id} activation failed: {err}"))?;
+        }
+        facade.set_aa_mode(true);
+        let key = secp256k1::SecretKey::from_slice(&[0xA1; 32])
+            .map_err(|err| format!("invalid DEV bundler key: {err}"))?;
+        facade.set_bundler_key(Some(key));
     }
     if args.deploy_escrow {
         #[cfg(feature = "vm-wasm")]

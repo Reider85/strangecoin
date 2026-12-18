@@ -1,6 +1,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use strangecoin_core::aa::{
+    decode_bundle, encode_user_op, validate_user_op_selector, UserOperation,
+    VALIDATE_USER_OP_GAS_LIMIT,
+};
 use strangecoin_core::abi::ContractAbi;
 use strangecoin_core::address::is_precompile_address;
 use strangecoin_core::types::AccountState;
@@ -125,6 +129,81 @@ impl WasmiExecutor {
     /// commits the trail on `Success`). Reachable only when a precompile
     /// address carries a contract account — plain precompile calls take
     /// the transfer-only path in `apply_call`.
+    /// S5-core-P05 / ADR-0041 §3: delegated `validateUserOp`.
+    ///
+    /// Each op is authorized by a read-only `staticcall`-style frame into its
+    /// account contract. The child gas is hard-capped by
+    /// `VALIDATE_USER_OP_GAS_LIMIT`: an attacker-controlled account cannot
+    /// consume unbounded block gas during validation. No state writes from a
+    /// validation frame are committed — the child uses `read_only = true` and
+    /// its storage overlay is discarded on return.
+    fn validate_user_ops(&self, ctx: &ExecutionContext) -> Result<(), WasmiError> {
+        let ops = decode_bundle(&ctx.input)
+            .map_err(|err| WasmiError::UserOpValidation(format!("bad bundle: {err}")))?;
+        for op in &ops {
+            self.validate_one_user_op(ctx, op)?;
+        }
+        Ok(())
+    }
+
+    fn validate_one_user_op(
+        &self,
+        ctx: &ExecutionContext,
+        op: &UserOperation,
+    ) -> Result<(), WasmiError> {
+        let code = match self.code.get(&op.sender) {
+            Some(code) => code,
+            // A not-yet-deployed account (initCode path) has no validator yet;
+            // the bundler/EntryPoint handles deployment separately.
+            None if !op.init_code.is_empty() => return Ok(()),
+            None => {
+                return Err(WasmiError::UserOpValidation(format!(
+                    "no account code for sender {}",
+                    op.sender
+                )))
+            }
+        };
+        let mut calldata = validate_user_op_selector().to_vec();
+        calldata.extend_from_slice(
+            &encode_user_op(op).map_err(|err| WasmiError::UserOpValidation(err.to_string()))?,
+        );
+        let gas_limit = op.gas_limits.validation.min(VALIDATE_USER_OP_GAS_LIMIT);
+        let child = ExecutionContext {
+            block: ctx.block.clone(),
+            accounts: ctx.accounts.clone(),
+            caller: ctx.caller.clone(),
+            callee: op.sender.clone(),
+            value: 0,
+            gas_limit,
+            gas_used: 0,
+            depth: ctx.depth + 1,
+            reentrant: ctx.reentrant,
+            read_only: true,
+            block_context: ctx.block_context.clone(),
+            storage: ctx.storage.clone(),
+            storage_overlay: HashMap::new(),
+            storage_address: op.sender.clone(),
+            input: calldata,
+        };
+        let outcome = run_frame(
+            code,
+            child,
+            Rc::clone(&self.code),
+            Rc::clone(&self.abis),
+            vec![op.sender.clone()],
+            FrameEntry::Selector,
+        )?;
+        let approved = outcome.result.status == TxStatus::Success
+            && outcome.result.return_data.first() == Some(&1);
+        if !approved {
+            return Err(WasmiError::UserOpValidation(format!(
+                "account {} rejected validateUserOp",
+                op.sender
+            )));
+        }
+        Ok(())
+    }
+
     fn execute_precompile(&self, ctx: &ExecutionContext) -> Result<ExecutionResult, WasmiError> {
         let entry_transfer = || {
             (ctx.value > 0)
@@ -140,6 +219,9 @@ impl WasmiExecutor {
             Ok(out) => {
                 if out.gas_used > ctx.gas_limit {
                     return Err(WasmiError::OutOfFuel);
+                }
+                if ctx.callee == "0x08" && ctx.depth == 0 {
+                    self.validate_user_ops(ctx)?;
                 }
                 Ok(ExecutionResult {
                     gas_used: out.gas_used,

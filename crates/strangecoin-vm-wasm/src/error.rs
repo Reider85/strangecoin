@@ -27,6 +27,11 @@ pub enum WasmiError {
     #[error("type mismatch: {0}")]
     TypeMismatch(String),
 
+    /// S5-core-P05: delegated `validateUserOp` rejected the operation
+    /// (bounded gas, scope or explicit denial).
+    #[error("UserOperation validation failed: {0}")]
+    UserOpValidation(String),
+
     #[error(transparent)]
     Core(#[from] VmError),
 }

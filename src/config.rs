@@ -495,6 +495,16 @@ pub struct MempoolConfig {
     pub encrypted_mode: bool,
 }
 
+/// Account abstraction operator surface (S5-core-P05, ADR-0041 `[aa]`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AaConfig {
+    /// Opt-in bundler / UserOp pool. Default off; enabling is a config.toml +
+    /// restart operation (never a live toggle). SCIP-6 activation is still
+    /// required per height (`consensus_version >= 5`).
+    #[serde(default)]
+    pub bundler_enabled: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     // Scalar keys first, tables last: TOML emission (and therefore the
@@ -553,6 +563,9 @@ pub struct Config {
     /// Wire snapshot bootstrap surface (S4-res-P01, ADR-0026 Amendment B).
     #[serde(default)]
     pub sync: SyncConfig,
+    /// Account abstraction (S5-core-P05, ADR-0041 `[aa]`). Table — last.
+    #[serde(default)]
+    pub aa: AaConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1445,6 +1458,7 @@ impl Default for Config {
             metrics: MetricsConfig::default(),
             mempool: MempoolConfig::default(),
             sync: SyncConfig::default(),
+            aa: AaConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
             allow_grant_blocks: false,

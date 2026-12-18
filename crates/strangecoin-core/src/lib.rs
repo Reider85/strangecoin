@@ -1,3 +1,4 @@
+pub mod aa;
 pub mod abi;
 pub mod address;
 pub mod batch;
@@ -15,6 +16,13 @@ pub mod state;
 pub mod types;
 pub mod vm;
 
+pub use aa::{
+    decode_bundle, decode_user_op, encode_bundle, encode_user_op, entry_point_selector,
+    paymaster_address, session_key_in_scope, social_recovery_approved, user_op_hash,
+    validate_user_op_admission, validate_user_op_selector, UserGasLimits, UserOpError,
+    UserOperation, ACCOUNT_ABSTRACTION_CONSENSUS_VERSION, ENTRY_POINT_BASE_GAS,
+    USER_OP_FORMAT_VERSION, VALIDATE_USER_OP_GAS_LIMIT,
+};
 pub use chain_selector::{ChainInfo, ChainSelector};
 pub use error::CoreError;
 pub use serialize::{

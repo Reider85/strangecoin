@@ -24,6 +24,7 @@ pub mod acp;
 pub mod address;
 pub mod api;
 pub mod blockchain;
+pub mod bundler;
 pub mod cli;
 pub mod config;
 pub mod consensus;
@@ -1432,6 +1433,7 @@ pub async fn run_async() {
             // S5-core-P04: `[mempool]` absent in the migrated config → off.
             mempool: Default::default(),
             sync: Default::default(),
+            aa: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
             allow_grant_blocks: false,
@@ -1645,6 +1647,26 @@ pub async fn run_async() {
             true,
             Some(Arc::new(holder) as Arc<dyn crate::mempool::encrypted::Decryptor>),
         );
+    }
+    // S5-core-P05 (ADR-0041 §5): `[aa] bundler_enabled` — opt-in bundler with
+    // a deterministic subkey of the node seed (never in config.toml). Without
+    // a signing key the bundler stays idle; no unsigned tx is fabricated.
+    if config.aa.bundler_enabled {
+        let mut material = blake3::Hasher::new();
+        material.update(&escrow_identity.agent_subkey_seed());
+        material.update(b"aa_bundler_v1");
+        let key_bytes = *material.finalize().as_bytes();
+        match secp256k1::SecretKey::from_slice(&key_bytes) {
+            Ok(key) => {
+                node.blockchain.set_aa_mode(true);
+                node.blockchain.set_bundler_key(Some(key));
+            }
+            Err(err) => tracing::warn!(
+                target = "aa::bundler",
+                error = %err,
+                "bundler enabled but signing key derivation failed; staying idle"
+            ),
+        }
     }
     #[cfg(feature = "net")]
     {

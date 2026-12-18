@@ -54,6 +54,14 @@ pub enum StrangecoinError {
     GenesisMismatch { expected: [u8; 32], got: [u8; 32] },
     #[error("peer banned: rate limit exceeded")]
     PeerBanned,
+    /// S5-core-P05: AA bundler/userop path is opt-in via `[aa] bundler_enabled`
+    /// in config.toml (never a live toggle).
+    #[error("account abstraction bundler is disabled (set [aa] bundler_enabled in config.toml and restart)")]
+    AaDisabled,
+    #[error("account abstraction is not active at height {height} (SCIP-6)")]
+    AaNotActive { height: u64 },
+    #[error("invalid user operation: {0}")]
+    InvalidUserOp(String),
     #[error("hex decode error: {0}")]
     HexError(#[from] hex::FromHexError),
     #[error("secp256k1 error: {0}")]
@@ -252,6 +260,12 @@ impl From<strangecoin_core::CoreError> for StrangecoinError {
             )),
             strangecoin_core::CoreError::InvalidSealedEnvelope { reason } => {
                 StrangecoinError::InvalidBlock(format!("invalid sealed envelope: {}", reason))
+            }
+            strangecoin_core::CoreError::UserOpNotActive { height } => {
+                StrangecoinError::AaNotActive { height }
+            }
+            strangecoin_core::CoreError::UserOpValidationFailed { reason } => {
+                StrangecoinError::InvalidUserOp(reason)
             }
         }
     }

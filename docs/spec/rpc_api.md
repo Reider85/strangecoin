@@ -80,6 +80,8 @@ carry exactly one of `result` or `error`.
 | `eth_call` | `[callObject, tag]` | `read_only::read_only_call` (shared with MCP and wallet); historical tags → `-32044` |
 | `eth_getCode` | `[address]` | deployed WASM code as `0x`-hex (extension for explorer) |
 | `eth_getStorageAt` | `[address, slot]` | 32-byte slot word, zero-left-padded for short values; `null` if absent |
+| `eth_getUserOperationByHash` | `[userOpHash]` | S5-core-P05: pending UserOp object from the isolated pool; `null` if absent. Pure pool-state read (no clock/RNG). |
+| `eth_getUserOperationReceipt` | `[userOpHash]` | S5-core-P05: **tip-only** receipt of the EntryPoint bundle carrying the op hash; `null` otherwise (ADR-0024 has no receipts CF — no fabricated logs/gas) |
 
 ### 3.2 `eth_*` writes
 
@@ -87,6 +89,7 @@ carry exactly one of `result` or `error`.
 |--------|----------|
 | `eth_sendRawTransaction` | Hex **canonical signed bytes** (`serialize_transaction_signed`), ≤64 KiB → `deserialize_transaction_signed` → `apply_tx` (signature, nonce, chain id, balance, RBF validated fail-closed). Returns the `0x` txid. Invalids are typed errors, never silent drops. |
 | `eth_sendTransaction` | Always `-32040 SigningNotSupported`: the node has no wallet keys; sign offline (SDK/CLI) and use `eth_sendRawTransaction`. |
+| `eth_sendUserOperation` | S5-core-P05, ADR-0041/SCIP-0006: `[userOp]` object with typed hex/quantity fields (`sender, nonce, initCode, callData, validationGasLimit, executionGasLimit, maxFeePerGas, maxPriorityFeePerGas, paymasterAndData, signature`) → `0x` `user_op_hash`. Admitted to the **separate** UserOp pool (fee floor, paymaster solvency #33, `MAX_PENDING_USEROPS`, RBF by tip); `-32044` while `[aa] bundler_enabled = false` or before SCIP-6 activation, `-32042` for pool/insolvency rejects, `-32602` for a malformed object. |
 
 There is no RLP / EIP-2718 envelope: Strangecoin's canonical codec is the raw
 transaction format (same bytes the MCP `submit_tx` tool accepts).
@@ -104,6 +107,7 @@ transaction format (same bytes the MCP `submit_tx` tool accepts).
 | `sc_getEmissionInfo` | S5-core-P02, ADR-0038: `[height \| "latest"]` (default `latest`) → `{activationHeight, blockReward, height, phase, tailRateDen, tailRateNum, totalSupply}`. `phase` = `initial` or `tail`; reward is the pure core forecast with the SCIP-4 activation gate (registry-derived height, no clock). `-32043` when emission info is unavailable, `-32602` for a malformed height. Byte-identical on repeated calls (BTreeMap-ordered object). |
 | `sc_sendSealedTransaction` | S5-core-P04, ADR-0040/SCIP-0005: `[hex canonical signed Transaction::Sealed bytes]` → ciphertext commitment `"0x…"` (`blake3(ciphertext \|\| salt)`). Pre-decryption validation only (size caps, ciphertext-txid dedup/replay, fee floor, chain id); signature/nonce/balance are revealed later. `-32044` while `[mempool] encrypted_mode = false`; `-32041` malformed envelope; `-32602` non-hex; `-32042` duplicate/included/replay, pool full or fee bid below base fee. |
 | `sc_getSealedTransaction` | S5-core-P04: `[hex 32-byte ciphertext txid]` → `{sealedTxid, state, sealedHeight, revealHeight, gasUsed}` with `state` ∈ `pending_pool` / `reveal_queued` / `sealed_pending` / `revealed` / `sealed_invalid`. Chain/pool-derived only; `-32043` when unknown; byte-identical on repeated calls (BTreeMap-ordered object). |
+| `sc_getUserOpPool` | S5-core-P05: pending UserOperations from the isolated pool, ordered by effective tip then `user_op_hash`; each entry `{hash, sender, nonce, initCode, callData, validationGasLimit, executionGasLimit, maxFeePerGas, maxPriorityFeePerGas, paymasterAndData, signature}`. Never includes plain transactions (candidate #32). |
 
 ### 3.3.1 `agent_acpSend` (AI-P09, both listeners)
 

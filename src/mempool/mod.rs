@@ -1,4 +1,6 @@
 pub mod encrypted;
+pub mod traits;
+pub mod userop;
 
 use crate::consensus::verify_transaction;
 use crate::error::StrangecoinError;

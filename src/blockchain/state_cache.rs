@@ -516,6 +516,10 @@ pub(crate) fn open_blockchain(
         encrypted_decryptor: None,
         encrypted_pool: crate::mempool::encrypted::EncryptedMempool::new(chain_id),
         sealed_announcer: None,
+        aa_mode: false,
+        userop_mempool: crate::mempool::userop::UserOperationMempool::new(),
+        paymaster_deposits: HashMap::new(),
+        bundler_key: None,
     };
     blockchain.storage_health_check();
 

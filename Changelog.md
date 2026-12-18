@@ -83,11 +83,40 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
   cannot repeat, and an invalid decrypt yields `SealedInvalid` with no state
   change and no miner fee.
 
+### Breaking (account abstraction, S5-core-P05 / ADR-0041 / SCIP-0006)
+
+- **Wire/format**: the canonical `UserOperation` codec has its own
+  `USER_OP_FORMAT_VERSION = 1` (separate namespace from `txid`); the shared
+  `FORMAT_VERSION`/header/genesis hashes do **not** change. A bundled UserOp
+  is carried by an ordinary `Transaction::Call` to precompile `0x08`
+  (ADR-0015 reserved range extended from `0x01..=0x07`).
+- **Consensus**: EntryPoint dispatch and UserOp admission activate only at
+  SCIP-6 (`consensus_version >= 5`, registry-derived height); before that,
+  `0x08` calls and UserOps are unknown/rejected. Delegated `validateUserOp`
+  is a read-only staticcall with a hard `VALIDATE_USER_OP_GAS_LIMIT`.
+- **Mempool**: new isolated `UserOperationMempool` implementing the new core
+  `MempoolTrait`; fee floor from EIP-1559, paymaster solvency before inclusion
+  (#33), `MAX_PENDING_USEROPS`, RBF by tip, strict isolation from the tx pool
+  (#32).
+- **RPC/config**: `eth_sendUserOperation`, `eth_getUserOperationByHash`,
+  `eth_getUserOperationReceipt` (tip-only), `sc_getUserOpPool`; opt-in
+  `[aa] bundler_enabled = false` (config.toml + restart, never a live toggle),
+  `cargo strangecoin new <name> --account` template. `agent_signAndSubmitBatch`
+  and `core::batch` semantics are unchanged.
+- **Honesty**: the token-paymaster example is a v1 stub (typed failure) and
+  `agent_sponsorTx` stays a typed stub until ADR-0032 / `S5-core-P06`;
+  bundler censorship (V-62) is documented with local mitigations only.
+
 ### Already landed in this cycle
 
 - `S5-core-P01`: SCIP on-chain signaling + activation registry (ADR-0037).
 - `S5-core-P02`: tail emission activation (ADR-0038, SCIP-0004), integer
   genesis tail-rate fields, `sc_getEmissionInfo`, WS activation events.
+- `S5-core-P05`: protocol-level account abstraction (ADR-0041, SCIP-0006;
+  UserOperation codec v1, EntryPoint precompile `0x08`, isolated pool +
+  `MempoolTrait`, opt-in bundler, session-key/social-recovery examples,
+  `--account` template, 4 RPC methods; candidate invariants #32/#33 and
+  V-62 delta docs).
 - `S5-core-P04`: threshold encryption mempool (ADR-0040, SCIP-0005; v1 trusted
   key holder, deferred execution at `H + N`, `SealedInvalid` receipts,
   encrypted-mode RPC/config/wire, fuzz `encrypted_envelope_decode` — CI-only).

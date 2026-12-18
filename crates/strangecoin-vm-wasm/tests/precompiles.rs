@@ -413,7 +413,10 @@ fn dispatcher_routes_every_reserved_address() {
 
 #[test]
 fn dispatcher_unknown_address_is_invalid() {
-    let err = dispatch_precompile("0x08", b"").expect_err("not a precompile");
+    // 0x08 is the AA EntryPoint (ADR-0041); empty input is a malformed bundle.
+    let err = dispatch_precompile("0x08", b"").expect_err("empty bundle");
+    assert!(matches!(err, PrecompileError::InvalidInput(_)));
+    let err = dispatch_precompile("0x09", b"").expect_err("not a precompile");
     assert!(matches!(err, PrecompileError::InvalidInput(_)));
     let err = dispatch_precompile("sc1someone", b"").expect_err("bech32");
     assert!(matches!(err, PrecompileError::InvalidInput(_)));
@@ -421,13 +424,15 @@ fn dispatcher_unknown_address_is_invalid() {
 
 #[test]
 fn core_reserved_range_matches_dispatcher() {
-    for addr in ["0x01", "0x02", "0x03", "0x04", "0x05", "0x06", "0x07"] {
+    for addr in [
+        "0x01", "0x02", "0x03", "0x04", "0x05", "0x06", "0x07", "0x08",
+    ] {
         assert!(is_precompile_address(addr));
         // Dispatch never panics on the reserved range (empty input).
         let _ = dispatch_precompile(addr, b"");
     }
     assert!(!is_precompile_address("0x00"));
-    assert!(!is_precompile_address("0x08"));
+    assert!(!is_precompile_address("0x09"));
 }
 
 // ---------------------------------------------------------------------------

@@ -15,6 +15,7 @@ pub mod blake3;
 pub mod bls_aggregate;
 pub mod ecrecover;
 pub mod ed25519_verify;
+pub mod entry_point;
 pub mod keccak;
 pub mod modexp;
 pub mod sha256;
@@ -78,6 +79,7 @@ pub fn dispatch_precompile(callee: &str, data: &[u8]) -> Result<PrecompileOutput
         "0x05" => ed25519_verify::run(data),
         "0x06" => bls_aggregate::run(data),
         "0x07" => modexp::run(data),
+        "0x08" => entry_point::run(data),
         other => Err(PrecompileError::invalid_input(format!(
             "unknown precompile address `{other}`"
         ))),
