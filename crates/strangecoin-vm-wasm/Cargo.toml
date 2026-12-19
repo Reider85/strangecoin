@@ -30,4 +30,6 @@ blake3 = "1"
 # 2026-11-16, Nightly audit job red since 17 Nov); all 8 patched in >=50.0.2.
 # [GITHUB-NIGHTLY] 50.0.3 -> 50.0.4: fixes RUSTSEC-2026-0633..0648 (published
 # 2026-12-04; all 15 patched in >=50.0.4, two critical).
-wasmtime = "=50.0.4"
+# [GITHUB-NIGHTLY] 50.0.4 -> 50.0.5: fixes RUSTSEC-2026-0691..0693 (published
+# 2026-12-17; all 3 patched in >=50.0.5).
+wasmtime = "=50.0.5"
