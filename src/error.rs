@@ -62,6 +62,11 @@ pub enum StrangecoinError {
     AaNotActive { height: u64 },
     #[error("invalid user operation: {0}")]
     InvalidUserOp(String),
+    /// S5-core-P07: validator deposits are gated by SCIP-7 activation.
+    #[error("staking is not active at height {height} (SCIP-7)")]
+    StakingNotActive { height: u64 },
+    #[error("invalid validator deposit: {0}")]
+    InvalidDeposit(String),
     #[error("hex decode error: {0}")]
     HexError(#[from] hex::FromHexError),
     #[error("secp256k1 error: {0}")]
@@ -266,6 +271,25 @@ impl From<strangecoin_core::CoreError> for StrangecoinError {
             }
             strangecoin_core::CoreError::UserOpValidationFailed { reason } => {
                 StrangecoinError::InvalidUserOp(reason)
+            }
+            strangecoin_core::CoreError::StakingNotActive { height } => {
+                StrangecoinError::StakingNotActive { height }
+            }
+            strangecoin_core::CoreError::BelowMinStake { amount, minimum } => {
+                StrangecoinError::InvalidDeposit(format!(
+                    "deposit {amount} is below the minimum stake {minimum}"
+                ))
+            }
+            strangecoin_core::CoreError::AboveMaxStake { amount, maximum } => {
+                StrangecoinError::InvalidDeposit(format!(
+                    "deposit {amount} is above the maximum stake {maximum}"
+                ))
+            }
+            strangecoin_core::CoreError::InvalidValidator { reason } => {
+                StrangecoinError::InvalidDeposit(format!("invalid validator: {reason}"))
+            }
+            strangecoin_core::CoreError::WithdrawalInvalid { reason } => {
+                StrangecoinError::InvalidDeposit(format!("invalid withdrawal: {reason}"))
             }
         }
     }

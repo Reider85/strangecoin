@@ -99,6 +99,14 @@ impl TxRecord {
             // payee are opaque (sealed carrier) or execution-derived (reveal).
             Transaction::Sealed(_) => ("sealed", String::new(), String::new(), 0),
             Transaction::Reveal(_) => ("reveal", String::new(), String::new(), 0),
+            // S5-core-P07: the deposit target is the validator address; the
+            // amount is moved into the synthetic stake account on-chain.
+            Transaction::ValidatorDeposit(d) => (
+                "validator_deposit",
+                d.from.clone(),
+                d.validator.clone(),
+                d.amount,
+            ),
         };
         TxRecord {
             height,

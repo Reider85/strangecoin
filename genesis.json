@@ -14,5 +14,5 @@
   "max_supply_pre_tail": 21000000,
   "target_block_time": 600,
   "retarget_interval": 2016,
-  "genesis_hash": "0xb22c2b26b2c376c5167d4f3b27ec54c5ce07261b59044c7c3503a36e0eebf2b3"
+  "genesis_hash": "0x2eadba79c7001e6b0b63ddd4493489e009ca8eb8ae45f13f114d055f18763b9f"
 }

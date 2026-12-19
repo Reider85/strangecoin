@@ -110,6 +110,24 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
   deterministic node paymaster subkey. Full AA/fee UX remains S5-ui-P02.
   Bundler censorship (V-62) is documented with local mitigations only.
 
+### Breaking (staking skeleton, S5-core-P07 / ADR-0042 / SCIP-0007)
+
+- **Wire**: `FORMAT_VERSION` 10 → 11; new transaction tag
+  `TX_TAG_VALIDATOR_DEPOSIT = 5` (`ValidatorDepositTx {validator, amount}`
+  moves atomic SC units from the sender into the domain-separated synthetic
+  account `stake/<validator>`). Header layout unchanged; mainnet/testnet
+  genesis hashes and all golden vectors regenerated in the same commit.
+- **Consensus**: a new `ValidatorDeposit` transaction type activates only at
+  SCIP-7 (`consensus_version >= 6`, registry entry `(7, 6)`); before that it is
+  rejected as unknown at admission and block validation. Deposits are gas-free
+  bookkeeping: min stake 1000 SC and max 5% of supply; the ledger is committed
+  by the existing SMT state root (invariant #19), with exact conservation.
+- **State/RPC**: `sc_getValidatorSet` replaced the PoW-only stub with the real
+  deposit list and `pos_active: false`; new `sc_getDeposit {validator}`. PoS
+  phase, rewards, slashing, lock-up and validator rotation remain Stage 7.
+  On-chain withdrawal is deferred to Stage 7 (v1 exposes a pure-core function);
+  `genesis.json` / `genesis-testnet.json` accept pinned min/max stake fields.
+
 ### Already landed in this cycle
 
 - `S5-core-P01`: SCIP on-chain signaling + activation registry (ADR-0037).
@@ -122,7 +140,13 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
   V-62 delta docs).
 - `S5-core-P04`: threshold encryption mempool (ADR-0040, SCIP-0005; v1 trusted
   key holder, deferred execution at `H + N`, `SealedInvalid` receipts,
-  encrypted-mode RPC/config/wire, fuzz `encrypted_envelope_decode` — CI-only).
+   encrypted-mode RPC/config/wire, fuzz `encrypted_envelope_decode` — CI-only).
+- `S5-core-P06`: real paymaster + live `agent_sponsorTx` (ADR-0032, quota/rate/
+  deposit-floor V-48 mitigation, `postOp` gas-actual, typed sponsor errors).
+- `S5-core-P07`: staking infrastructure placeholder (ADR-0042, SCIP-0007;
+  `ValidatorDeposit` tag 5, `FORMAT_VERSION` 11, regen genesis hashes, SCIP-7
+  gate, state-root-committed `stake/` ledger, honest `pos_active:false` RPC,
+  `tests/staking.rs` core + e2e; Stage 7 PoS/rewards/slashing remain deferred).
 
 ---
 

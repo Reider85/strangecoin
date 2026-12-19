@@ -89,6 +89,7 @@ impl InProcessWalletBackend {
                 Transaction::Call(_) => "call".to_string(),
                 Transaction::Sealed(_) => "sealed".to_string(),
                 Transaction::Reveal(_) => "reveal".to_string(),
+                Transaction::ValidatorDeposit(_) => "validator_deposit".to_string(),
             },
             from: tx.sender().to_string(),
             to: tx.receiver().map(str::to_string),
@@ -620,6 +621,7 @@ impl TxDetailBackend for InProcessTxDetailBackend {
                 CoreTransaction::Call(_) => "call",
                 CoreTransaction::Sealed(_) => "sealed",
                 CoreTransaction::Reveal(_) => "reveal",
+                CoreTransaction::ValidatorDeposit(_) => "validator_deposit",
             }
             .to_string(),
             from: transaction.sender().to_string(),

@@ -541,6 +541,9 @@ impl AgentMethodImpl {
                 Transaction::Sealed(_) | Transaction::Reveal(_) => Err(
                     AgentError::invalid_parameters("sealed/reveal transactions are not batchable"),
                 ),
+                Transaction::ValidatorDeposit(_) => Err(AgentError::invalid_parameters(
+                    "validator deposit transactions are not batchable",
+                )),
             })
             .collect::<AgentResult<Vec<_>>>()?;
         let calldata = encode_execute(&entries)

@@ -152,6 +152,8 @@ pub fn tx_gas_limit(tx: &Transaction) -> u64 {
         // S5-core-P04: the declared open-part budget of a sealed/ reveal.
         Transaction::Sealed(sealed) => sealed.open.gas_limit,
         Transaction::Reveal(reveal) => reveal.open.gas_limit,
+        // S5-core-P07: deposits are consensus bookkeeping, gas-free.
+        Transaction::ValidatorDeposit(_) => 0,
     }
 }
 
@@ -163,6 +165,7 @@ pub fn tx_gas_cost(tx: &Transaction, receipt_gas_used: u64) -> u64 {
     match tx {
         Transaction::Transfer(_) => TRANSFER_GAS_COST,
         Transaction::Sealed(_) => 0,
+        Transaction::ValidatorDeposit(_) => 0,
         Transaction::Create(_) | Transaction::Call(_) | Transaction::Reveal(_) => receipt_gas_used,
     }
 }

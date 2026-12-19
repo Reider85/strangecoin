@@ -97,7 +97,7 @@ async fn rpc_client_covers_every_read_method() {
         .is_none());
     assert!(client.sc_get_tip().await.unwrap().is_none());
     let validators = client.sc_get_validator_set().await.unwrap();
-    assert_eq!(validators["active"], false);
+    assert_eq!(validators["pos_active"], false);
     assert!(client.sc_get_mempool().await.unwrap().is_empty());
     let error = client.sc_get_witness(json!("latest")).await.unwrap_err();
     assert!(matches!(error, SdkError::Rpc { code, .. } if code == -32043));

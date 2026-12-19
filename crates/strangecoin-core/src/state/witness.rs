@@ -260,13 +260,11 @@ fn read_optional_hash32(
 /// carrier semantics are state-deferred). Fail closed rather than build a
 /// witness that silently omits them.
 fn reject_encrypted_path_for_witness(block: &Block) -> Result<(), CoreError> {
-    if block
-        .transactions
-        .iter()
-        .any(|tx| tx.is_sealed() || tx.is_reveal())
-    {
+    if block.transactions.iter().any(|tx| {
+        tx.is_sealed() || tx.is_reveal() || matches!(tx, Transaction::ValidatorDeposit(_))
+    }) {
         return Err(CoreError::UnsupportedTxType {
-            reason: "sealed/reveal transactions are not covered by stateless witnesses".to_string(),
+            reason: "sealed/reveal/validator-deposit transactions are not covered by stateless witnesses".to_string(),
         });
     }
     Ok(())
@@ -323,6 +321,17 @@ pub fn verify_block_stateless(
     chain_id: u32,
     witness: &StateWitness,
 ) -> Result<(), CoreError> {
+    // S5-core-P07: staking bookkeeping touches a reserved synthetic account;
+    // a light client must use full-node replay rather than a transfer witness.
+    if block
+        .transactions
+        .iter()
+        .any(|tx| matches!(tx, Transaction::ValidatorDeposit(_)))
+    {
+        return Err(CoreError::UnsupportedTxType {
+            reason: "validator deposits are not covered by stateless witnesses".to_string(),
+        });
+    }
     if block.transactions.iter().any(|tx| {
         matches!(
             tx,

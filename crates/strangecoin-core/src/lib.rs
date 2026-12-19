@@ -28,6 +28,13 @@ pub use aa::{
     PAYMASTER_HOOK_GAS_LIMIT, USER_OP_FORMAT_VERSION, VALIDATE_USER_OP_GAS_LIMIT,
 };
 pub use chain_selector::{ChainInfo, ChainSelector};
+pub use economics::staking::{
+    apply_deposit, apply_withdrawal, deposit_of, is_stake_account, stake_account_key,
+    validate_deposit_amount, validate_deposit_tx, validate_validator, validator_set, Deposit,
+    SlashingCondition, ValidatorSet, WithdrawalIntent, MAX_STAKE_FRACTION_DEN,
+    MAX_STAKE_FRACTION_NUM, MIN_STAKE_ATOMIC, SC_ATOMIC_UNITS, STAKE_ACCOUNT_PREFIX,
+    STAKING_CONSENSUS_VERSION,
+};
 pub use error::CoreError;
 pub use serialize::{
     compute_receipts_root, compute_tx_root, decode_account, encode_account, merkle_root,
@@ -47,7 +54,7 @@ pub use state::{
 };
 pub use types::{
     Account, AccountState, Block, BlockHeader, CallTx, ChainSnapshot, ContractAccount, CreateTx,
-    EoaAccount, RevealTx, SealedOpen, SealedTx, Transaction, TransferTx,
+    EoaAccount, RevealTx, SealedOpen, SealedTx, Transaction, TransferTx, ValidatorDepositTx,
 };
 pub use vm::{
     BlockContext, ExecutionContext, ExecutionResult, GasCounter, Log, Opcode, Receipt, TxStatus,

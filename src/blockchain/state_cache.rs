@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
+use strangecoin_core::economics::staking::STAKING_CONSENSUS_VERSION;
 use strangecoin_core::state::{unapply_block, State};
 use strangecoin_core::types::{Block, Transaction};
 use strangecoin_storage::{Cf, StorageEngine, WriteBatchOp};
@@ -842,9 +843,18 @@ impl Blockchain {
             None => (0, 0),
         };
         self.mempool.set_base_fee(base_fee);
-        self.mempool.set_fee_active(
-            self.rules.expected_version(next_height) >= FEE_MARKET_CONSENSUS_VERSION,
-        );
+        let version = self.rules.expected_version(next_height);
+        self.mempool
+            .set_fee_active(version >= FEE_MARKET_CONSENSUS_VERSION);
+        // S5-core-P07: the new transaction type is rejected at admission until
+        // SCIP-7 activation; no out-of-band flag can bypass the height gate.
+        if matches!(transaction, Transaction::ValidatorDeposit(_))
+            && version < STAKING_CONSENSUS_VERSION
+        {
+            return Err(StrangecoinError::StakingNotActive {
+                height: next_height,
+            });
+        }
         let account_state = self.balances.get(transaction.sender()).unwrap_or_default();
         let outcome = self.mempool.insert(transaction, &account_state)?;
         info!(

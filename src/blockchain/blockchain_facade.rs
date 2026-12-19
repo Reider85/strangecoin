@@ -598,6 +598,18 @@ impl BlockchainFacade {
             .total_supply()
     }
 
+    /// S5-core-P07: real validator deposits from the state-root-committed
+    /// `stake/` accounts (sorted by validator, no clock/RNG).
+    pub fn validator_set(&self) -> Vec<strangecoin_core::Deposit> {
+        let inner = self.inner.read().expect(BLOCKCHAIN_LOCK);
+        strangecoin_core::economics::staking::validator_set(inner.balances.accounts())
+    }
+
+    pub fn validator_deposit(&self, validator: &str) -> u64 {
+        let inner = self.inner.read().expect(BLOCKCHAIN_LOCK);
+        strangecoin_core::economics::staking::deposit_of(inner.balances.accounts(), validator)
+    }
+
     pub fn nonzero_balances(&self) -> HashMap<String, u64> {
         self.inner
             .read()

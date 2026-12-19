@@ -290,6 +290,28 @@ pub struct TransferTx {
     pub is_coinbase: bool,
 }
 
+/// S5-core-P07 (ADR-0042 / SCIP-0007): consensus bookkeeping transaction that
+/// records a validator deposit. Gas-free; its amount moves from `from` into the
+/// domain-separated synthetic account `stake/<validator>` in `State.balances`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ValidatorDepositTx {
+    #[serde(rename = "sender", default)]
+    pub from: String,
+    #[serde(rename = "receiver", default)]
+    pub validator: String,
+    pub amount: u64,
+    #[serde(default)]
+    pub max_fee_per_gas: u64,
+    #[serde(default)]
+    pub max_priority_fee_per_gas: u64,
+    #[serde(default)]
+    pub nonce: u64,
+    #[serde(default)]
+    pub chain_id: u32,
+    #[serde(default)]
+    pub signature: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CreateTx {
     #[serde(default)]
@@ -418,7 +440,8 @@ pub struct RevealTx {
 /// Transaction model (S1.5-P08): three plain variants — `Transfer`
 /// (EOA → EOA), `Create` (deploy WASM bytecode) and `Call` (invoke a contract
 /// method) — plus the Stage 5 sealed-mempool variants `Sealed` (ciphertext
-/// carrier, S5-core-P04) and `Reveal` (deferred opening at `H + N`).
+/// carrier, S5-core-P04) and `Reveal` (deferred opening at `H + N`), and the
+/// gas-free `ValidatorDeposit` bookkeeping variant (S5-core-P07).
 /// Every plain variant carries `chain_id` (invariant #10 replay protection),
 /// `nonce` (invariant #11) and a `signature` over the canonical per-variant
 /// encoding; the call/init payload is part of the signed bytes.
@@ -436,6 +459,8 @@ pub enum Transaction {
     Call(CallTx),
     Sealed(SealedTx),
     Reveal(RevealTx),
+    /// S5-core-P07: validator deposit (ADR-0042 / SCIP-0007).
+    ValidatorDeposit(ValidatorDepositTx),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -445,6 +470,7 @@ enum TaggedTransaction {
     Call(CallTx),
     Sealed(SealedTx),
     Reveal(RevealTx),
+    ValidatorDeposit(ValidatorDepositTx),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -486,6 +512,14 @@ struct TaggedRevealRef<'a> {
     inner: &'a RevealTx,
 }
 
+#[derive(Serialize)]
+struct TaggedValidatorDepositRef<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(flatten)]
+    inner: &'a ValidatorDepositTx,
+}
+
 impl Serialize for Transaction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
@@ -510,6 +544,11 @@ impl Serialize for Transaction {
                 inner: tx,
             }
             .serialize(serializer),
+            Transaction::ValidatorDeposit(tx) => TaggedValidatorDepositRef {
+                kind: "validator_deposit",
+                inner: tx,
+            }
+            .serialize(serializer),
         }
     }
 }
@@ -521,6 +560,9 @@ impl<'de> Deserialize<'de> for Transaction {
             TransactionRepr::Tagged(TaggedTransaction::Call(tx)) => Ok(Transaction::Call(tx)),
             TransactionRepr::Tagged(TaggedTransaction::Sealed(tx)) => Ok(Transaction::Sealed(tx)),
             TransactionRepr::Tagged(TaggedTransaction::Reveal(tx)) => Ok(Transaction::Reveal(tx)),
+            TransactionRepr::Tagged(TaggedTransaction::ValidatorDeposit(tx)) => {
+                Ok(Transaction::ValidatorDeposit(tx))
+            }
             TransactionRepr::LegacyTransfer(tx) => Ok(Transaction::Transfer(tx)),
         }
     }
@@ -642,6 +684,27 @@ impl Transaction {
         Transaction::Reveal(reveal)
     }
 
+    /// Construct a validator deposit (S5-core-P07, ADR-0042). Gas-free: the
+    /// fee fields stay zero and the amount is moved into `stake/<validator>`.
+    pub fn validator_deposit(
+        from: &str,
+        validator: &str,
+        amount: u64,
+        nonce: u64,
+        chain_id: u32,
+    ) -> Self {
+        Transaction::ValidatorDeposit(ValidatorDepositTx {
+            from: from.to_string(),
+            validator: validator.to_string(),
+            amount,
+            max_fee_per_gas: 0,
+            max_priority_fee_per_gas: 0,
+            nonce,
+            chain_id,
+            signature: Vec::new(),
+        })
+    }
+
     pub fn is_sealed(&self) -> bool {
         matches!(self, Transaction::Sealed(_))
     }
@@ -659,6 +722,7 @@ impl Transaction {
             // sealed); reveal carries the opened payload in plaintext.
             Transaction::Sealed(_) => "",
             Transaction::Reveal(_) => "",
+            Transaction::ValidatorDeposit(tx) => &tx.from,
         }
     }
 
@@ -671,6 +735,7 @@ impl Transaction {
             Transaction::Call(tx) => Some(&tx.to),
             Transaction::Sealed(_) => None,
             Transaction::Reveal(_) => None,
+            Transaction::ValidatorDeposit(tx) => Some(&tx.validator),
         }
     }
 
@@ -681,6 +746,7 @@ impl Transaction {
             Transaction::Call(tx) => tx.nonce,
             Transaction::Sealed(_) => 0,
             Transaction::Reveal(_) => 0,
+            Transaction::ValidatorDeposit(tx) => tx.nonce,
         }
     }
 
@@ -691,6 +757,7 @@ impl Transaction {
             Transaction::Call(tx) => tx.chain_id,
             Transaction::Sealed(tx) => tx.open.chain_id,
             Transaction::Reveal(tx) => tx.chain_id,
+            Transaction::ValidatorDeposit(tx) => tx.chain_id,
         }
     }
 
@@ -701,6 +768,7 @@ impl Transaction {
             Transaction::Call(tx) => &tx.signature,
             Transaction::Sealed(tx) => &tx.signature,
             Transaction::Reveal(tx) => &tx.signature,
+            Transaction::ValidatorDeposit(tx) => &tx.signature,
         }
     }
 
@@ -711,6 +779,7 @@ impl Transaction {
             Transaction::Call(tx) => &mut tx.signature,
             Transaction::Sealed(tx) => &mut tx.signature,
             Transaction::Reveal(tx) => &mut tx.signature,
+            Transaction::ValidatorDeposit(tx) => &mut tx.signature,
         }
     }
 
@@ -728,6 +797,7 @@ impl Transaction {
             Transaction::Call(tx) => tx.max_fee_per_gas,
             Transaction::Sealed(tx) => tx.open.max_fee_per_gas,
             Transaction::Reveal(tx) => tx.open.max_fee_per_gas,
+            Transaction::ValidatorDeposit(tx) => tx.max_fee_per_gas,
         }
     }
 
@@ -738,6 +808,7 @@ impl Transaction {
             Transaction::Call(tx) => tx.max_priority_fee_per_gas,
             Transaction::Sealed(tx) => tx.open.max_priority_fee_per_gas,
             Transaction::Reveal(tx) => tx.open.max_priority_fee_per_gas,
+            Transaction::ValidatorDeposit(tx) => tx.max_priority_fee_per_gas,
         }
     }
 
@@ -750,6 +821,7 @@ impl Transaction {
             Transaction::Call(tx) => tx.value,
             Transaction::Sealed(_) => 0,
             Transaction::Reveal(_) => 0,
+            Transaction::ValidatorDeposit(tx) => tx.amount,
         }
     }
 
@@ -760,6 +832,7 @@ impl Transaction {
             Transaction::Call(_) => false,
             Transaction::Sealed(_) => false,
             Transaction::Reveal(_) => false,
+            Transaction::ValidatorDeposit(_) => false,
         }
     }
 }

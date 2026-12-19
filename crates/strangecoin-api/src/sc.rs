@@ -1,8 +1,9 @@
 //! Strangecoin-specific `sc_*` JSON-RPC methods (S4-core-P01).
 //!
 //! These expose node facts that have no Ethereum equivalent. Every answer is
-//! chain-derived; `sc_getValidatorSet` explicitly reports that PoS is not
-//! active (Stage 7) instead of fabricating a validator set.
+//! chain-derived; `sc_getValidatorSet` reports recorded validator deposits with
+//! `pos_active: false` (S5-core-P07 / ADR-0042) instead of fabricating a PoS
+//! validator set (Stage 7).
 
 use serde_json::{json, Value};
 
@@ -34,12 +35,52 @@ pub fn dispatch(
                 "transactionsRoot": block.as_ref().map(|b| data(&b.tx_root)),
             }))
         }
-        "sc_getValidatorSet" => Ok(json!({
-            // PoW-only node: no validator set exists (Stage 7 / SCIP-gated).
-            "active": false,
-            "reason": "PoS is not active (Stage 7)",
-            "validators": [],
-        })),
+        "sc_getValidatorSet" => {
+            // S5-core-P07: real on-chain deposits with honest active flag.
+            let Some(set) = backend.validator_set() else {
+                return Ok(json!({
+                    "pos_active": false,
+                    "available": false,
+                    "reason": "staking state is not available on this backend",
+                    "validators": [],
+                }));
+            };
+            let validators: Vec<Value> = set
+                .validators
+                .iter()
+                .map(|deposit| {
+                    json!({
+                        "validator": deposit.validator,
+                        "amount": quantity(deposit.amount),
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "pos_active": set.pos_active,
+                "scip_id": set.scip_id,
+                "activated": set.activated,
+                "activation_height": set.activation_height.map(quantity),
+                "validators": validators,
+            }))
+        }
+        "sc_getDeposit" => {
+            let validator = args
+                .first()
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::InvalidParams("missing validator".into()))?;
+            match backend.validator_deposit(validator) {
+                Some(deposit) => Ok(json!({
+                    "validator": deposit.validator,
+                    "amount": quantity(deposit.amount),
+                    "deposited": true,
+                })),
+                None => Ok(json!({
+                    "validator": validator,
+                    "amount": quantity(0),
+                    "deposited": false,
+                })),
+            }
+        }
         "sc_getMempool" => Ok(Value::Array(
             backend
                 .mempool_entries()
@@ -265,11 +306,28 @@ mod tests {
     use crate::backend::MockChainBackend;
 
     #[test]
-    fn validator_set_is_honestly_empty() {
+    fn validator_set_is_honest_and_chain_derived() {
         let backend = MockChainBackend::default();
         let result = dispatch("sc_getValidatorSet", None, &backend).unwrap();
-        assert_eq!(result["active"], false);
+        assert_eq!(result["pos_active"], false);
+        assert_eq!(result["activated"], false);
         assert_eq!(result["validators"], json!([]));
+
+        let mut backend = MockChainBackend::default();
+        backend.accounts.insert(
+            strangecoin_core::stake_account_key("sc1validator"),
+            strangecoin_core::Account::eoa(1000, 0),
+        );
+        let result = dispatch("sc_getValidatorSet", None, &backend).unwrap();
+        assert_eq!(result["pos_active"], false);
+        assert_eq!(result["validators"][0]["validator"], "sc1validator");
+        assert_eq!(result["validators"][0]["amount"], "0x3e8");
+        let deposit = dispatch("sc_getDeposit", Some(&json!(["sc1validator"])), &backend).unwrap();
+        assert_eq!(deposit["deposited"], true);
+        assert_eq!(deposit["amount"], "0x3e8");
+        let missing = dispatch("sc_getDeposit", Some(&json!(["sc1missing"])), &backend).unwrap();
+        assert_eq!(missing["deposited"], false);
+        assert_eq!(missing["amount"], "0x0");
     }
 
     #[test]

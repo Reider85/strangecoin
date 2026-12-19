@@ -10,6 +10,9 @@ use crate::economics::fee_market::{
     decompose_fee, effective_gas_price, tx_gas_cost, FEE_MARKET_CONSENSUS_VERSION,
     TRANSFER_GAS_COST,
 };
+use crate::economics::staking::{
+    is_stake_account, stake_account_key, validate_deposit_tx, STAKING_CONSENSUS_VERSION,
+};
 use crate::error::CoreError;
 use crate::mempool::encrypted::{verify_reveal, ENCRYPTED_MEMPOOL_CONSENSUS_VERSION};
 use crate::serialize::txid;
@@ -279,10 +282,12 @@ fn apply_genesis(
             Transaction::Create(_)
             | Transaction::Call(_)
             | Transaction::Sealed(_)
-            | Transaction::Reveal(_) => {
+            | Transaction::Reveal(_)
+            | Transaction::ValidatorDeposit(_) => {
                 return Err(CoreError::UnsupportedTxType {
-                    reason: "create/call/sealed/reveal transactions are not supported at genesis"
-                        .to_string(),
+                    reason:
+                        "create/call/sealed/reveal/validator-deposit transactions are not supported at genesis"
+                            .to_string(),
                 })
             }
         }
@@ -311,6 +316,8 @@ fn fee_reservation_gas(tx: &Transaction) -> u64 {
         // ADR-0040 §4); a reveal reserves its declared open budget.
         Transaction::Sealed(_) => 0,
         Transaction::Reveal(reveal) => reveal.open.gas_limit,
+        // S5-core-P07: staking bookkeeping is gas-free (ADR-0042 §2).
+        Transaction::ValidatorDeposit(_) => 0,
     }
 }
 
@@ -406,6 +413,10 @@ fn apply_non_genesis<V: VmExecutor>(
     // the sealed path (SCIP-5 → version 4); before activation the new tx
     // types are rejected as unknown.
     let encrypted_active = block.consensus_version >= ENCRYPTED_MEMPOOL_CONSENSUS_VERSION;
+    // S5-core-P07 (ADR-0042): the hash-committed version gates the new tx type
+    // (SCIP-7 → version 6). The reserved `stake/` namespace may only be touched
+    // by the staking transition itself.
+    let staking_active = block.consensus_version >= STAKING_CONSENSUS_VERSION;
     for tx in &block.transactions {
         validate_tx_chain_id(tx, chain_id)?;
         if (tx.is_sealed() || tx.is_reveal()) && !encrypted_active {
@@ -413,6 +424,19 @@ fn apply_non_genesis<V: VmExecutor>(
                 reason:
                     "sealed/reveal transactions require SCIP-5 activation (consensus_version >= 4)"
                         .to_string(),
+            });
+        }
+        if matches!(tx, Transaction::ValidatorDeposit(_)) && !staking_active {
+            return Err(CoreError::StakingNotActive {
+                height: block.index,
+            });
+        }
+        let is_deposit = matches!(tx, Transaction::ValidatorDeposit(_));
+        if !is_deposit
+            && (is_stake_account(tx.sender()) || tx.receiver().is_some_and(is_stake_account))
+        {
+            return Err(CoreError::UnsupportedTxType {
+                reason: "reserved staking account namespace".to_string(),
             });
         }
     }
@@ -503,6 +527,34 @@ fn apply_non_genesis<V: VmExecutor>(
             )?;
             continue;
         }
+        // S5-core-P07: a deposit is gas-free consensus bookkeeping. It moves
+        // the amount into the domain-separated `stake/<validator>` account via
+        // the shared value-transfer trail so reorg rollback is an exact inverse.
+        if let Transaction::ValidatorDeposit(deposit) = tx {
+            validate_deposit_tx(tx, state.total_supply())?;
+            let stake_key = stake_account_key(&deposit.validator);
+            let transfer = ValueTransfer {
+                from: tx.sender().to_string(),
+                to: stake_key,
+                amount: deposit.amount,
+            };
+            commit_value_transfers(state, txid(tx), std::slice::from_ref(&transfer))?;
+            let nonce = state
+                .get_nonce(tx.sender())
+                .checked_add(1)
+                .ok_or(CoreError::StateOverflow)?;
+            state.set_nonce(tx.sender(), nonce);
+            receipts.push(Receipt {
+                txid: txid(tx),
+                gas_used: 0,
+                logs: Vec::new(),
+                status: TxStatus::Success,
+                block_height: block.index,
+                tx_index: tx_index as u32,
+                value_transfers: vec![transfer],
+            });
+            continue;
+        }
         if fee_active {
             reserve_fee(state, tx)?;
         }
@@ -546,8 +598,10 @@ fn apply_non_genesis<V: VmExecutor>(
                     receipts.push(receipt);
                 }
             },
-            // Handled by the early `continue` branches above (ADR-0040).
-            Transaction::Sealed(_) | Transaction::Reveal(_) => unreachable!(),
+            // Handled by the early `continue` branches above (ADR-0040/0042).
+            Transaction::Sealed(_) | Transaction::Reveal(_) | Transaction::ValidatorDeposit(_) => {
+                unreachable!()
+            }
         }
         if fee_active {
             let gas_used = receipts.last().map(|receipt| receipt.gas_used).unwrap_or(0);
@@ -673,7 +727,7 @@ fn apply_reveal<V: VmExecutor>(
                 receipt
             }
         },
-        Transaction::Sealed(_) | Transaction::Reveal(_) => {
+        Transaction::Sealed(_) | Transaction::Reveal(_) | Transaction::ValidatorDeposit(_) => {
             unreachable!("verify_reveal rejects nesting")
         }
     };
@@ -1121,10 +1175,12 @@ fn unapply_genesis(state: &mut State, block: &Block) -> Result<(), CoreError> {
             Transaction::Create(_)
             | Transaction::Call(_)
             | Transaction::Sealed(_)
-            | Transaction::Reveal(_) => {
+            | Transaction::Reveal(_)
+            | Transaction::ValidatorDeposit(_) => {
                 return Err(CoreError::UnsupportedTxType {
-                    reason: "create/call/sealed/reveal transactions are not supported at genesis"
-                        .to_string(),
+                    reason:
+                        "create/call/sealed/reveal/validator-deposit transactions are not supported at genesis"
+                            .to_string(),
                 })
             }
         }
@@ -1136,6 +1192,17 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
     // S5-core-P03: mirror the pure consensus-version gate and fee split from
     // `apply_non_genesis`; no registry or clock access on the rollback path.
     let fee_active = block.consensus_version >= FEE_MARKET_CONSENSUS_VERSION;
+    // S5-core-P07: mirror the staking gate (no registry/clock on rollback).
+    if block.consensus_version < STAKING_CONSENSUS_VERSION
+        && block
+            .transactions
+            .iter()
+            .any(|tx| matches!(tx, Transaction::ValidatorDeposit(_)))
+    {
+        return Err(CoreError::StakingNotActive {
+            height: block.index,
+        });
+    }
     let miner_address = block
         .transactions
         .iter()
@@ -1144,6 +1211,27 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
         .unwrap_or("")
         .to_string();
     for tx in block.transactions.iter().rev() {
+        // S5-core-P07: reverse the gas-free deposit trail and the nonce. The
+        // value-transfer undo record is authoritative; the reconstructed move
+        // is only a defensive fallback for older records.
+        if let Transaction::ValidatorDeposit(deposit) = tx {
+            let nonce = state
+                .get_nonce(tx.sender())
+                .checked_sub(1)
+                .ok_or(CoreError::StateOverflow)?;
+            state.set_nonce(tx.sender(), nonce);
+            let transfer = ValueTransfer {
+                from: tx.sender().to_string(),
+                to: stake_account_key(&deposit.validator),
+                amount: deposit.amount,
+            };
+            if let Some(transfers) = state.value_transfers_undo.remove(&txid(tx)) {
+                reverse_value_transfers(state, &transfers)?;
+            } else {
+                reverse_value_transfers(state, &[transfer])?;
+            }
+            continue;
+        }
         // S5-core-P04 (ADR-0040 §4): a sealed carrier had no state effect; a
         // reveal reverses the inner transaction's effects (keyed by the
         // sealed commitment) or nothing for `SealedInvalid`/`Failed`.
@@ -1222,7 +1310,9 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
                     }
                     unapply_call_storage(state, sealed_txid);
                 }
-                Transaction::Sealed(_) | Transaction::Reveal(_) => {
+                Transaction::Sealed(_)
+                | Transaction::Reveal(_)
+                | Transaction::ValidatorDeposit(_) => {
                     unreachable!("verify_reveal rejects nesting")
                 }
             }
@@ -1321,7 +1411,9 @@ fn unapply_non_genesis(state: &mut State, block: &Block, chain_id: u32) -> Resul
                 }
                 unapply_call_storage(state, txid(tx));
             }
-            Transaction::Sealed(_) | Transaction::Reveal(_) => unreachable!("handled above"),
+            Transaction::Sealed(_) | Transaction::Reveal(_) | Transaction::ValidatorDeposit(_) => {
+                unreachable!("handled above")
+            }
         }
         if fee_active {
             let gas_used = state

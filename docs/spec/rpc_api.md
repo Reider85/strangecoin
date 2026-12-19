@@ -99,7 +99,8 @@ transaction format (same bytes the MCP `submit_tx` tool accepts).
 | Method | Result |
 |--------|--------|
 | `sc_getTip` | `{height, hash, chainId, stateRoot, transactionsRoot}` or `null` |
-| `sc_getValidatorSet` | `{active:false, reason:"PoS is not active (Stage 7)", validators:[]}` — honest PoW answer, never fabricated |
+| `sc_getValidatorSet` | S5-core-P07, ADR-0042/SCIP-0007: `{pos_active:false, scip_id:7, activated, activation_height, validators:[{validator, amount}]}` — real state-root-committed deposits (`stake/<validator>`), but PoS is explicitly **not** active (Stage 7); never fabricated. `-32043` on backends without staking state. Byte-identical (BTreeMap-ordered). |
+| `sc_getDeposit` | S5-core-P07: `[validator]` → `{validator, amount, deposited}` — one recorded deposit or an honest `deposited:false, amount:"0x0"`; `-32602` for a missing/oversized address. |
 | `sc_getMempool` | transactions sorted by `(sender, nonce, txid)`; merges persisted CF and in-memory pool (write-behind) |
 | `sc_getWitness` | `[height \| "latest"]` → `{height, formatVersion:1, witness:"0x…"}` via `build_witness_for_block` |
 | `sc_devnetMine` | S4-core-P04, devnet only: `[hex count]` (default 1, 1..=10000) → `{from, to, count, hashes:[…]}` via injected-timestamp `craft_block_at`; `-32044` on any ordinary node |

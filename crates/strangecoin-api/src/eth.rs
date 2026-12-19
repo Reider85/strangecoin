@@ -220,6 +220,8 @@ pub fn transaction_json(
         // plaintext (ADR-0040 §5).
         Transaction::Sealed(sealed) => data(&sealed.ciphertext),
         Transaction::Reveal(reveal) => data(&reveal.plaintext),
+        // S5-core-P07: the deposit target is exposed via `to`; no calldata.
+        Transaction::ValidatorDeposit(_) => "0x".to_string(),
     };
     json!({
         "hash": hash,
@@ -236,6 +238,7 @@ pub fn transaction_json(
             Transaction::Call(call) => call.gas_limit,
             Transaction::Sealed(sealed) => sealed.open.gas_limit,
             Transaction::Reveal(reveal) => reveal.open.gas_limit,
+            Transaction::ValidatorDeposit(_) => 0,
         }),
         "gasPrice": quantity(tx.fee()),
         "input": input,

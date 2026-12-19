@@ -130,6 +130,8 @@ impl Mempool {
                     .into(),
             ));
         }
+        // S5-core-P07: a gas-free ValidatorDeposit uses the normal sender/
+        // nonce/RBF pipeline; SCIP-7 activation is checked by the caller.
         let tx_id = txid(&tx);
         if self.txs.contains_key(&tx_id) {
             return Err(StrangecoinError::DuplicateTx);

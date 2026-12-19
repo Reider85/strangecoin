@@ -38,6 +38,7 @@ use strangecoin_core::economics::fee_market::{
     next_base_fee, validate_block_fees, DEFAULT_BASE_FEE_FLOOR, FEE_MARKET_CONSENSUS_VERSION,
     TRANSFER_GAS_COST,
 };
+use strangecoin_core::economics::staking::STAKING_CONSENSUS_VERSION;
 use strangecoin_core::mempool::MempoolTrait;
 use strangecoin_core::state::{apply_block, compute_state_root, receipts_root, State};
 use strangecoin_core::types::{Block, Transaction};
@@ -237,6 +238,20 @@ pub fn validate_and_apply(
         ));
     }
 
+    // S5-core-P07 (ADR-0042): validator deposits are unknown before SCIP-7.
+    let staking_active = view.expected_consensus_version >= STAKING_CONSENSUS_VERSION;
+    if !staking_active
+        && block
+            .transactions
+            .iter()
+            .any(|tx| matches!(tx, Transaction::ValidatorDeposit(_)))
+    {
+        return Err(invalid(
+            block,
+            "validator deposits require SCIP-7 activation (consensus_version >= 6)",
+        ));
+    }
+
     if block.index > 0 {
         strangecoin_core::consensus::validate_difficulty(block)?;
         validate_target(block, view.chain)?;
@@ -377,6 +392,8 @@ pub(crate) fn enforce_block_gas_limit(
             // `gas_limit`, bound to the inner transaction by `verify_reveal`).
             Transaction::Sealed(_) => 0,
             Transaction::Reveal(reveal) => reveal.open.gas_limit,
+            // S5-core-P07: deposits are gas-free bookkeeping (ADR-0042).
+            Transaction::ValidatorDeposit(_) => 0,
         })
         .sum();
     if total > strangecoin_core::vm::BLOCK_GAS_LIMIT {

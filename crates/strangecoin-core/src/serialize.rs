@@ -1,7 +1,7 @@
 use crate::abi::AbiParam;
 use crate::types::{
     Account, Block, BlockHeader, CallTx, ContractAccount, CreateTx, RevealTx, SealedOpen, SealedTx,
-    Transaction, TransferTx,
+    Transaction, TransferTx, ValidatorDepositTx,
 };
 use blake3;
 use hex;
@@ -25,7 +25,10 @@ use hex;
 /// ciphertext) and `Reveal` (deferred opening at `H + SEALED_REVEAL_DELAY`).
 /// The header layout is unchanged; the shared version byte still moves every
 /// domain, so genesis hashes and golden vectors are regenerated on the bump.
-pub const FORMAT_VERSION: u8 = 10;
+/// v11 (S5-core-P07, ADR-0042, SCIP-0007): transaction tag 5 adds the gas-free
+/// `ValidatorDeposit` bookkeeping variant. Same shared-version consequence:
+/// all genesis hashes and golden vectors are regenerated in the same commit.
+pub const FORMAT_VERSION: u8 = 11;
 
 pub const TX_TAG_TRANSFER: u8 = 0;
 pub const TX_TAG_CREATE: u8 = 1;
@@ -34,6 +37,8 @@ pub const TX_TAG_CALL: u8 = 2;
 pub const TX_TAG_SEALED: u8 = 3;
 /// S5-core-P04: reveal transaction opening an included carrier (ADR-0040).
 pub const TX_TAG_REVEAL: u8 = 4;
+/// S5-core-P07: validator deposit (ADR-0042, SCIP-0007).
+pub const TX_TAG_VALIDATOR_DEPOSIT: u8 = 5;
 
 /// Canonical value-format version for stored/snapshotted `Account` values
 /// (BF-S3-P02, ADR-0024 Amendment A). Independent of [`FORMAT_VERSION`]:
@@ -100,6 +105,16 @@ pub fn serialize_transaction(tx: &Transaction) -> Vec<u8> {
             write_bytes(&mut out, &t.ciphertext);
             out.extend_from_slice(&t.key);
             write_bytes(&mut out, &t.plaintext);
+        }
+        Transaction::ValidatorDeposit(t) => {
+            out.push(TX_TAG_VALIDATOR_DEPOSIT);
+            write_string(&mut out, &t.from);
+            write_string(&mut out, &t.validator);
+            out.extend_from_slice(&t.amount.to_be_bytes());
+            out.extend_from_slice(&t.max_fee_per_gas.to_be_bytes());
+            out.extend_from_slice(&t.max_priority_fee_per_gas.to_be_bytes());
+            out.extend_from_slice(&t.nonce.to_be_bytes());
+            out.extend_from_slice(&t.chain_id.to_be_bytes());
         }
     }
     out
@@ -504,7 +519,12 @@ fn read_tx_tag(bytes: &[u8], offset: &mut usize) -> Result<u8, &'static str> {
     let tag = bytes[*offset];
     *offset += 1;
     match tag {
-        TX_TAG_TRANSFER | TX_TAG_CREATE | TX_TAG_CALL | TX_TAG_SEALED | TX_TAG_REVEAL => Ok(tag),
+        TX_TAG_TRANSFER
+        | TX_TAG_CREATE
+        | TX_TAG_CALL
+        | TX_TAG_SEALED
+        | TX_TAG_REVEAL
+        | TX_TAG_VALIDATOR_DEPOSIT => Ok(tag),
         _ => Err("Unknown transaction tag"),
     }
 }
@@ -624,6 +644,25 @@ fn deserialize_unsigned_body(
                 ciphertext,
                 key,
                 plaintext,
+                signature: Vec::new(),
+            }))
+        }
+        TX_TAG_VALIDATOR_DEPOSIT => {
+            let from = read_string(bytes, offset)?;
+            let validator = read_string(bytes, offset)?;
+            let amount = read_u64_be(bytes, offset)?;
+            let max_fee_per_gas = read_u64_be(bytes, offset)?;
+            let max_priority_fee_per_gas = read_u64_be(bytes, offset)?;
+            let nonce = read_u64_be(bytes, offset)?;
+            let chain_id = read_u32_be(bytes, offset)?;
+            Ok(Transaction::ValidatorDeposit(ValidatorDepositTx {
+                from,
+                validator,
+                amount,
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
+                nonce,
+                chain_id,
                 signature: Vec::new(),
             }))
         }

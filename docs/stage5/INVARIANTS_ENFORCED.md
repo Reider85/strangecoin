@@ -44,3 +44,24 @@ Baseline: `docs/stage4/INVARIANTS_ENFORCED.md` (30/30).
   CI-only on this Windows host (no Node.js).
 - Bundler reputation is local/height-based; global slashing is Stage 6+.
 - Stage 5 full invariant table + threat model v5.0: `S5-VER-P01`.
+
+## S5-core-P07 delta (staking infrastructure)
+
+- **#19 state root match (regression + extension)**: `ValidatorDeposit` moves an
+  amount into the domain-separated `stake/<validator>` account **inside**
+  `State.balances`, so the existing SMT root commits to the ledger without a new
+  root field or witness version. Evidence:
+  `crates/strangecoin-core/tests/staking.rs::deposit_is_committed_by_the_state_root_and_conserves_supply`
+  (`root_after` = `compute_state_root`), `tests/staking.rs::validator_deposit_is_gated_and_committed_to_the_state_root`
+  (node-committed root = pure-core recompute).
+- **Conservation (no rewards/slashing)**: deposit/withdrawal are exact inverses;
+  `total_supply` is unchanged and transferred balances are conserved. Evidence:
+  core `economics::staking` unit tests, conservation proptest pattern in
+  `tests/state_roundtrip.rs`, `tests/staking.rs::pure_core_withdrawal_is_free_and_exact`.
+- **#21 / SCIP monotonicity (#35)**: `(7, 6)` is appended to
+  `STAGE5_SCIP_VERSIONS`; `ValidatorDeposit` is rejected before activation at
+  admission (`state_cache.rs`) and block validation (`block_executor.rs`) plus
+  core apply. Evidence: `tests/staking.rs`, `tests/scip_signaling.rs`.
+- Honest PoS surface: `sc_getValidatorSet` returns real deposits with
+  `pos_active: false`; no validator rotation, rewards, slashing or lock-up is
+  active (Stage 7 residual).

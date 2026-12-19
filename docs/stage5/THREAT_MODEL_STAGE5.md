@@ -41,3 +41,17 @@
   `S5-VER-P01`.
 - TS/browser and console `npm` results are CI-only on this Windows host (no
   Node.js); the Python deterministic mock round-trip was verified locally.
+
+## S5-core-P07 delta (staking placeholder)
+
+- **No new V-id is allocated here**; V-61..V-66+ are reserved for `S5-VER-P01`.
+- Deposit abuse surface: min 1000 SC / max 5% of supply are enforced in pure
+  core before state mutation; a reserved `stake/` namespace prevents ordinary
+  transfers from forging or draining stake accounts; SCIP-7 gates the new tx
+  type at admission and consensus. Evidence: core `tests/staking.rs`,
+  `tests/staking.rs`.
+- PoS-specific vectors (double-vote/surround-vote slashing, BLS aggregate-key
+  abuse, validator-set eclipse) are **Stage 7 residuals**, not v5.0 vectors —
+  no such keys, rewards or finality exist in Stage 5.
+- Honesty: `sc_getValidatorSet` reports `pos_active: false` even after SCIP-7
+  activation; depositing is not staking, and no RPC fabricates a validator.

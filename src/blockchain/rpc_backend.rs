@@ -7,6 +7,7 @@
 
 use strangecoin_api::backend::{
     BackendError, ChainBackend, ChainEvent, ConfirmedTx, EmissionInfo, ScipStatus, SealedStatus,
+    ValidatorDepositView, ValidatorSetInfo,
 };
 use strangecoin_core::consensus::{u256_div, u256_from_u64, u256_mul_sat};
 use strangecoin_core::economics::emission::{
@@ -351,6 +352,35 @@ impl ChainBackend for BlockchainFacade {
             tail_rate_num: TAIL_RATE_NUMERATOR,
             tail_rate_den: TAIL_RATE_DENOMINATOR,
             total_supply,
+        })
+    }
+
+    fn validator_set(&self) -> Option<ValidatorSetInfo> {
+        // S5-core-P07 (ADR-0042): PoS is NOT active — report the real recorded
+        // deposits but never claim a live validator set.
+        const SCIP_STAKING: u32 = 7;
+        let registry = self.scip_registry();
+        let record = registry.record_for(SCIP_STAKING);
+        Some(ValidatorSetInfo {
+            pos_active: false,
+            scip_id: SCIP_STAKING,
+            activated: record.is_some(),
+            activation_height: record.map(|r| r.activation_height),
+            validators: BlockchainFacade::validator_set(self)
+                .into_iter()
+                .map(|deposit| ValidatorDepositView {
+                    validator: deposit.validator,
+                    amount: deposit.amount,
+                })
+                .collect(),
+        })
+    }
+
+    fn validator_deposit(&self, validator: &str) -> Option<ValidatorDepositView> {
+        let amount = BlockchainFacade::validator_deposit(self, validator);
+        (amount > 0).then(|| ValidatorDepositView {
+            validator: validator.to_string(),
+            amount,
         })
     }
 

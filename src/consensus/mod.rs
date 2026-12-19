@@ -25,6 +25,15 @@ pub struct GenesisConfig {
     /// S5-core-P03: hard floor for the base fee (never adjusted below).
     #[serde(default = "default_base_fee_floor")]
     pub base_fee_floor: u64,
+    /// S5-core-P07: min stake in atomic units and the 5%-of-supply ceiling.
+    /// These are informational/genesis-validation fields: core pure functions
+    /// use the same pinned constants, so an override cannot silently diverge.
+    #[serde(default = "default_min_stake_atomic")]
+    pub min_stake_atomic: u64,
+    #[serde(default = "default_max_stake_fraction_num")]
+    pub max_stake_fraction_num: u64,
+    #[serde(default = "default_max_stake_fraction_den")]
+    pub max_stake_fraction_den: u64,
     pub max_supply_pre_tail: u64,
     pub target_block_time: u64,
     pub retarget_interval: u64,
@@ -45,6 +54,18 @@ fn default_initial_base_fee_per_gas() -> u64 {
 
 fn default_base_fee_floor() -> u64 {
     strangecoin_core::economics::fee_market::DEFAULT_BASE_FEE_FLOOR
+}
+
+fn default_min_stake_atomic() -> u64 {
+    strangecoin_core::economics::staking::MIN_STAKE_ATOMIC
+}
+
+fn default_max_stake_fraction_num() -> u64 {
+    strangecoin_core::economics::staking::MAX_STAKE_FRACTION_NUM
+}
+
+fn default_max_stake_fraction_den() -> u64 {
+    strangecoin_core::economics::staking::MAX_STAKE_FRACTION_DEN
 }
 
 // BUG-S0-015 / SCIP-0001: no genesis private key in code.
@@ -74,6 +95,21 @@ pub fn load_genesis(path: &str) -> Result<crate::Block, crate::error::Strangecoi
     if genesis.base_fee_floor > genesis.base_fee_per_gas_initial {
         return Err(crate::error::StrangecoinError::ConfigError(
             "genesis base_fee_floor must not exceed base_fee_per_gas_initial".into(),
+        ));
+    }
+    // S5-core-P07: fail closed on degenerate staking constants instead of
+    // silently disagreeing with the pure-core rules.
+    if genesis.min_stake_atomic == 0
+        || genesis.max_stake_fraction_den == 0
+        || genesis.max_stake_fraction_num > genesis.max_stake_fraction_den
+        || genesis.min_stake_atomic != strangecoin_core::economics::staking::MIN_STAKE_ATOMIC
+        || genesis.max_stake_fraction_num
+            != strangecoin_core::economics::staking::MAX_STAKE_FRACTION_NUM
+        || genesis.max_stake_fraction_den
+            != strangecoin_core::economics::staking::MAX_STAKE_FRACTION_DEN
+    {
+        return Err(crate::error::StrangecoinError::ConfigError(
+            "genesis staking constants must match the pinned core constants (1000 SC / 5%)".into(),
         ));
     }
 

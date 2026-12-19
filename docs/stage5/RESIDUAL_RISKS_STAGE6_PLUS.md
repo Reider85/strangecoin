@@ -30,3 +30,10 @@
    `FORMAT_VERSION` bump + genesis regeneration is required.
 7. **Stage 5 full audit**: candidate #31 (fee), #34 (sealed commitment),
    #35 (SCIP monotonicity) and threat model v5.0 — `S5-VER-P01`.
+8. **Staking placeholder (S5-core-P07 / ADR-0042)**: deposits are recorded and
+   state-root-committed, but **no** validator set activation, Casper FFG finality,
+   BLS12-381 aggregate keys, rewards, slashing, lock-up or withdrawal lock
+   exists. Withdrawal is a pure-core function in v1; an on-chain withdrawal
+   transaction/RPC is deferred to Stage 7 (explicit FBP in ADR-0042). Global
+   slashing requires PoS (Stage 7); `sc_getValidatorSet` reports real deposits
+   with `pos_active: false` and never claims a live validator set.

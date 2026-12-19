@@ -11,7 +11,7 @@ use strangecoin_core::types::Block;
 /// Pre-mainnet consensus-version allocations for the Stage 5 SCIPs tracked
 /// by the on-chain registry (ADR-0037). Each consuming prompt may refine its
 /// own version; the mapping is deterministic and source-controlled.
-pub const STAGE5_SCIP_VERSIONS: &[(ScipId, u32)] = &[(3, 2), (4, 3), (5, 4), (6, 5)];
+pub const STAGE5_SCIP_VERSIONS: &[(ScipId, u32)] = &[(3, 2), (4, 3), (5, 4), (6, 5), (7, 6)];
 
 /// SCIP-4 id (tail emission activation, ADR-0038). Its allocated consensus
 /// version is `TAIL_EMISSION_CONSENSUS_VERSION` in the pure core crate.

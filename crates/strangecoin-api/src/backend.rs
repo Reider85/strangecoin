@@ -319,6 +319,25 @@ pub struct ScipStatus {
     pub consensus_version: Option<u32>,
 }
 
+/// One recorded validator deposit (S5-core-P07, ADR-0042). Chain-derived only.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ValidatorDepositView {
+    pub validator: String,
+    pub amount: u64,
+}
+
+/// Deterministic `sc_getValidatorSet` snapshot (S5-core-P07 / ADR-0042).
+/// `pos_active` is always false in Stage 5 — deposits are recorded, but no PoS
+/// consensus phase, rewards or slashing are active (Stage 7).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ValidatorSetInfo {
+    pub pos_active: bool,
+    pub scip_id: u32,
+    pub activated: bool,
+    pub activation_height: Option<u64>,
+    pub validators: Vec<ValidatorDepositView>,
+}
+
 /// Deterministic `sc_getEmissionInfo` snapshot (S5-core-P02 / ADR-0038).
 /// Every field is a pure function of height, supply and the SCIP registry;
 /// the reward uses the same pure core function as block validation.
@@ -452,6 +471,17 @@ pub trait ChainBackend: Send + Sync {
     /// S5-core-P05: deterministic UserOp pool view (`sc_getUserOpPool`).
     fn user_op_pool_entries(&self) -> Vec<strangecoin_core::aa::UserOperation> {
         Vec::new()
+    }
+
+    /// S5-core-P07: real validator deposits with honest `pos_active: false`.
+    /// Default = honest "not available" for backends without staking state.
+    fn validator_set(&self) -> Option<ValidatorSetInfo> {
+        None
+    }
+
+    /// S5-core-P07: a single recorded deposit (`sc_getDeposit`).
+    fn validator_deposit(&self, _validator: &str) -> Option<ValidatorDepositView> {
+        None
     }
 }
 
@@ -640,5 +670,29 @@ impl ChainBackend for MockChainBackend {
 
     fn gas_price(&self) -> u64 {
         self.price
+    }
+
+    fn validator_set(&self) -> Option<ValidatorSetInfo> {
+        Some(ValidatorSetInfo {
+            pos_active: false,
+            scip_id: 7,
+            activated: false,
+            activation_height: None,
+            validators: strangecoin_core::economics::staking::validator_set(&self.accounts)
+                .into_iter()
+                .map(|d| ValidatorDepositView {
+                    validator: d.validator,
+                    amount: d.amount,
+                })
+                .collect(),
+        })
+    }
+
+    fn validator_deposit(&self, validator: &str) -> Option<ValidatorDepositView> {
+        let amount = strangecoin_core::economics::staking::deposit_of(&self.accounts, validator);
+        (amount > 0).then(|| ValidatorDepositView {
+            validator: validator.to_string(),
+            amount,
+        })
     }
 }

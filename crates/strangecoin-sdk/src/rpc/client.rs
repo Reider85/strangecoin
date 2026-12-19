@@ -209,6 +209,11 @@ impl RpcClient {
         self.call("sc_getValidatorSet", json!([])).await
     }
 
+    /// S5-core-P07: one recorded validator deposit (honest not-found).
+    pub async fn sc_get_deposit(&self, validator: &str) -> Result<Value> {
+        self.call("sc_getDeposit", json!([validator])).await
+    }
+
     pub async fn sc_get_mempool(&self) -> Result<Vec<Value>> {
         match self.call("sc_getMempool", json!([])).await? {
             Value::Array(items) => Ok(items),

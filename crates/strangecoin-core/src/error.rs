@@ -94,4 +94,19 @@ pub enum CoreError {
     /// S5-core-P05: delegated validation failed (bounded gas, scope, solvency).
     #[error("user operation validation failed: {reason}")]
     UserOpValidationFailed { reason: String },
+    /// S5-core-P07: validator deposits before SCIP-7 activation.
+    #[error("staking is not active at height {height}")]
+    StakingNotActive { height: u64 },
+    /// S5-core-P07: deposit below the genesis min stake (ARCHITECT §7.5).
+    #[error("deposit {amount} is below the minimum stake {minimum}")]
+    BelowMinStake { amount: u64, minimum: u64 },
+    /// S5-core-P07: deposit above the max fraction of total supply.
+    #[error("deposit {amount} is above the maximum stake {maximum}")]
+    AboveMaxStake { amount: u64, maximum: u64 },
+    /// S5-core-P07: malformed validator identifier.
+    #[error("invalid validator: {reason}")]
+    InvalidValidator { reason: String },
+    /// S5-core-P07: withdrawal exceeds the recorded deposit or is zero.
+    #[error("invalid withdrawal: {reason}")]
+    WithdrawalInvalid { reason: String },
 }
