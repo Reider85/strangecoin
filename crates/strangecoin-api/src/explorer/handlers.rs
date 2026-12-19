@@ -77,6 +77,7 @@ fn tx_kind(tx: &Transaction) -> &'static str {
         Transaction::Call(_) => "call",
         Transaction::Sealed(_) => "sealed",
         Transaction::Reveal(_) => "reveal",
+        Transaction::ValidatorDeposit(_) => "validator_deposit",
     }
 }
 
@@ -102,6 +103,7 @@ fn tx_input(tx: &Transaction) -> String {
         Transaction::Call(call) => hex_data(&call.data),
         Transaction::Sealed(sealed) => hex_data(&sealed.ciphertext),
         Transaction::Reveal(reveal) => hex_data(&reveal.plaintext),
+        Transaction::ValidatorDeposit(_) => "0x".into(),
     }
 }
 
@@ -112,6 +114,7 @@ fn tx_gas_limit(tx: &Transaction) -> u64 {
         Transaction::Call(call) => call.gas_limit,
         Transaction::Sealed(sealed) => sealed.open.gas_limit,
         Transaction::Reveal(reveal) => reveal.open.gas_limit,
+        Transaction::ValidatorDeposit(_) => 0,
     }
 }
 
