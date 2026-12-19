@@ -626,7 +626,8 @@ pub struct ActivityRecord {
     pub details: String,
     pub txid: Option<String>,
     pub acp_message: Option<String>,
-    /// `false` means the row is an explicit stub (indexer/paymaster unavailable).
+    /// `false` means the row is an explicit stub (indexer unavailable);
+    /// sponsor rows are live since S5-core-P06 / ADR-0032.
     pub available: bool,
 }
 
@@ -656,7 +657,7 @@ impl MockAgentActivityBackend {
             (3, ActivityEventType::AcpSettle, true),
             (4, ActivityEventType::AcpRevoke, true),
             (5, ActivityEventType::BatchedTx, true),
-            (6, ActivityEventType::SponsorTx, false),
+            (6, ActivityEventType::SponsorTx, true),
             (7, ActivityEventType::Transfer, true),
         ]
         .into_iter()

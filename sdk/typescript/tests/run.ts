@@ -107,6 +107,52 @@ async function main(): Promise<void> {
     },
   );
 
+  // S5-core-P06 / ADR-0032: deterministic sponsor round-trip + typed errors.
+  const sponsorRequest = {
+    session_id: 'session-0',
+    unsigned_tx: { type: 'transfer', to: 'rsc1...', amount: '1' },
+    paymaster_address: 'rsc1paymaster',
+  };
+  const sponsorResponse = {
+    user_op_hash: `0x${'11'.repeat(32)}`,
+    sponsorship_id: 'sp-1',
+    status: 'sponsored',
+  };
+  let sponsorCall: { method: string; params: unknown; bearer?: string } | undefined;
+  const sponsorTransport: Transport = {
+    async post(method, params, id, bearer) {
+      sponsorCall = { method, params, bearer };
+      return { jsonrpc: '2.0', id, result: sponsorResponse };
+    },
+  };
+  const sponsorRpc = new RpcClient(sponsorTransport);
+  assert.deepEqual(await sponsorRpc.sponsorTx(sponsorRequest, 'session-token'), sponsorResponse);
+  assert.equal(sponsorCall?.method, 'agent_sponsorTx');
+  assert.deepEqual(sponsorCall?.params, [sponsorRequest]);
+  assert.equal(sponsorCall?.bearer, 'session-token');
+  assert.deepEqual(
+    await new RpcClient(sponsorTransport).sponsorTx(sponsorRequest, 'session-token'),
+    sponsorResponse,
+  );
+
+  for (const [code, kind] of [
+    [-32020, 'SponsorQuotaExceeded'],
+    [-32021, 'PaymasterInsolvent'],
+    [-32022, 'SponsorPolicyDenied'],
+  ] as const) {
+    const failing: Transport = {
+      async post(method, _params, id) {
+        assert.equal(method, 'agent_sponsorTx');
+        return { jsonrpc: '2.0', id, error: { code, message: 'denied' } };
+      },
+    };
+    await assert.rejects(() => new RpcClient(failing).sponsorTx(sponsorRequest), (error: unknown) => {
+      assert.ok(error instanceof SdkError);
+      assert.equal(error.kind, kind);
+      return true;
+    });
+  }
+
   console.log('typescript sdk: deterministic smoke OK');
 }
 

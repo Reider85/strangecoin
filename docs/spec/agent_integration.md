@@ -200,9 +200,10 @@ one on-chain nonce consumed (the batch tx's nonce).
 Surfaced in JSON-RPC as `agent_signAndSubmitBatch` (see `agent_*` spec
 below) and in MCP as a helper that wraps `submit_tx` for the batch contract.
 
-### 4.3. Sponsored transactions (Stage 4 stub, Stage 5 full)
+### 4.3. Sponsored transactions (Stage 5 live, ADR-0032)
 
-A paymaster contract pays gas for an agent tx. Pattern:
+A paymaster contract pays gas for an agent tx (e.g., a zero-balance agent).
+Pattern:
 
 ```
 1. Agent signs intended action (e.g., "transfer 100 SC to B") — signature_agent
@@ -211,12 +212,15 @@ A paymaster contract pays gas for an agent tx. Pattern:
    payload, both signatures verified by Paymaster contract
 ```
 
-**Stage 4:** `agent_sponsorTx` JSON-RPC method is a stub returning
-`{"code": -32601, "message": "agent_sponsorTx not implemented until Stage 5
-paymaster"}`.
-
-**Stage 5:** full impl via Paymaster WASM contract + ADR-0032 (paymaster
-design).
+**Stage 5 (S5-core-P06, ADR-0032):** `agent_sponsorTx` is live on the opt-in
+`AgentApiServer` (`:9002`, and `:8545` when `agent_enabled`). Request carries
+`session_id`, `unsigned_tx`, `paymaster_address` plus optional `agent_id`,
+`method`, `gas`; response is `{user_op_hash, sponsorship_id, status}`. A
+successful sponsorship produces a live `sponsor_tx` activity row (V-64); a
+node without the live surface still answers `-32601`, which the SDKs map to
+typed `NotAvailable`. Typed rejects: `-32020 QuotaExceeded`, `-32021
+PaymasterInsolvent`, `-32022 PolicyDenied`. Batched transfers (§4.2) remain a
+valid alternative and are unchanged.
 
 ---
 
@@ -228,16 +232,22 @@ and `sc_*`). The live listener is `AgentApiServer` (loopback `:9002`, opt-in
 `crates/strangecoin-api/src/methods.rs` (AI-P04 registry, AI-P06 live wiring).
 AI-P06 additionally registers four management methods (`agent_getSessionInfo`,
 `agent_closeSession`, `agent_getBatchStatus`, `agent_getBatchReceipts`) and
-replaces the faked sponsorship trio with typed Stage 5 stubs — 14 methods,
-plus AI-P09's `agent_acpSend` = 15 total, all sourced from injected data.
+replaced the faked sponsorship trio with typed paymaster methods — 14
+methods, plus AI-P09's `agent_acpSend` = 15 total, all sourced from injected
+data. S5-core-P06 / ADR-0032 turns the four sponsor methods live **without new
+method names** (the SDK/console closeout tracked here); their live RPC and
+paymaster contract are owned by the node prompts.
 
-| Method | Stage 4 | Description |
-|--------|---------|-------------|
+| Method | Status | Description |
+|--------|--------|-------------|
 | `agent_getSession` | full | Open a session with agent keypair auth; returns `session_id` |
 | `agent_signAndSubmitBatch` | full | Submit N unsigned txs as one batch; returns `[txid; N]` |
-| `agent_sponsorTx` | stub | Returns "not implemented until Stage 5" |
+| `agent_sponsorTx` | full (S5-core-P06) | Live paymaster sponsorship; returns `{user_op_hash, sponsorship_id, status}` |
+| `agent_sponsorTransaction` | full (S5-core-P06) | Sponsor a pre-shaped transaction/UserOp (same typed error surface) |
+| `agent_getSponsorships` | full (S5-core-P06) | Query sponsorship records for a session/agent |
+| `agent_revokeSponsorship` | full (S5-core-P06) | Revoke an unexecuted sponsorship |
 | `agent_estimateTaskCost` | full | Estimate gas + ACP escrow cost for a task spec |
-| `agent_getActivity` | full | Query recent agent activity (transfers, batches, ACP, sponsor txs) |
+| `agent_getActivity` | full | Query recent agent activity (transfers, batches, ACP, live sponsor txs) |
 | `agent_acpSend` | full (AI-P09) | Relay a signed ACP wire frame through the agent's trusted local node (`:9002` and `:8545`) |
 
 ### 5.1. `agent_getSession`
@@ -270,8 +280,9 @@ plus AI-P09's `agent_acpSend` = 15 total, all sourced from injected data.
   (`[rpc] agent_ttl_blocks`, default 3600) and persisted in `meta` CF; there
   is no wall-clock field in any session response.
 - Session scope defaults to read/account, submit/batch, activity, sessions
-  and (stub-only) sponsor permissions; `agent_sponsorTx` still returns
-  `-32601` until Stage 5.
+  and sponsor permissions; the sponsor methods are live since S5-core-P06,
+  rate/quota/floor-limited (V-64), and `-32601` only applies to a node that
+  does not expose the `agent_*` surface at all.
 
 ### 5.2. `agent_signAndSubmitBatch`
 
@@ -304,7 +315,7 @@ plus AI-P09's `agent_acpSend` = 15 total, all sourced from injected data.
   `txid = blake3(batch_tx || index)`).
 - Returns immediately with `status: "queued"`; client polls `eth_getTransactionByHash` for confirmation.
 
-### 5.3. `agent_sponsorTx` (Stage 4 stub)
+### 5.3. `agent_sponsorTx` (live since S5-core-P06)
 
 ```json
 // Request
@@ -313,16 +324,28 @@ plus AI-P09's `agent_acpSend` = 15 total, all sourced from injected data.
   "params": {
     "session_id": "0x...",
     "unsigned_tx": {...},
-    "paymaster_address": "rsc1..."
+    "paymaster_address": "rsc1...",
+    "agent_id": "02...",       // optional
+    "method": "doSomething",   // optional
+    "gas": "0x5208"            // optional
   }
 }
 
-// Response (Stage 4)
+// Response
 {
-  "code": -32601,
-  "message": "agent_sponsorTx not implemented until Stage 5 paymaster"
+  "user_op_hash": "0x...",
+  "sponsorship_id": "sp-...",
+  "status": "sponsored"
 }
+
+// Typed rejects: -32020 QuotaExceeded, -32021 PaymasterInsolvent,
+// -32022 PolicyDenied; -32601 only when the node has no agent_* surface.
 ```
+
+`agent_sponsorTransaction`, `agent_getSponsorships` and
+`agent_revokeSponsorship` share the same session-auth and typed-error surface.
+A successful call emits a live `sponsor_tx` row to the indexer (§6); no row is
+fabricated on a reject.
 
 ### 5.4. `agent_estimateTaskCost`
 
@@ -437,8 +460,10 @@ There is no on-chain agent registry. Agents that want a public directory
 (e.g., for reputation, capability advertisement) use the Stage 4 indexer:
 
 - **Indexer indexes agent activity** — transfers, batched txs, ACP messages
-  (NEGOTIATE/TASK/SETTLE/REVOKE), sponsor txs. Queryable via GraphQL (Stage
-  4 indexer API) or via `agent_getActivity` JSON-RPC method.
+  (NEGOTIATE/TASK/SETTLE/REVOKE), and **live** sponsor txs produced after a
+  successful S5-core-P06 sponsorship (`sponsor_tx` kind). Queryable via
+  GraphQL (Stage 4 indexer API) or via `agent_getActivity` JSON-RPC method;
+  no sponsor row is fabricated for a rejected/absent paymaster.
 - **Reputation systems are third-party.** Anyone can run an indexer that
   scores agents (e.g., "completed 100 ACP tasks on time"). Strangecoin
   ships no canonical reputation system.
@@ -456,17 +481,25 @@ Stage 4 ships SDKs in three languages (per `AI-P05`):
   sub-agent + rotating session paths, P02 keystore), `McpClient` (stdio +
   HTTP+SSE with signed-envelope verification), `AcpClient` (signed ACP
    envelopes + injected `AcpWire` or `agent_acpSend` relay; client-side
-   lifecycle mirror of AI-P08), `AgentClient` (thin `agent_*` wrapper;
+   lifecycle mirror of AI-P08),   `AgentClient` (thin `agent_*` wrapper;
   AI-P06 wires the live listener — `RpcClient::call_with_bearer` supplies the
   session token for write methods, and `get_activity` parses the
-  `{activities, ...}` response). Methods the node disables still return a
-  typed `NotAvailable`.
+  `{activities, ...}` response). S5-core-P06 adds live sponsor helpers
+  (`sponsor_tx`, `sponsor_transaction`, `get_sponsorships`,
+  `revoke_sponsorship`) with typed `-32020/-32021/-32022` errors; a genuine
+  `-32601` still maps to `NotAvailable`.
 - **TypeScript** — `sdk/typescript/`, types generated from Rust with
   `ts-rs =12.0.1` and committed; npm install needs no Rust toolchain. MCP and
   ACP relay transports are injected and fail closed when unavailable.
+  `RpcClient` exposes `sponsorTx` / `sponsorTransaction` / `getSponsorships` /
+  `revokeSponsorship` with the same typed errors (S5-core-P06).
 - **Python** — `sdk/python/`, pure stdlib over JSON-RPC (no `pyo3` in Stage
   4). LangChain/AutoGen/CrewAI tool wrappers import lazily and report
-  `FrameworkNotInstalled` honestly.
+  `FrameworkNotInstalled` honestly. `RpcClient.sponsor_tx` and
+  `AcpClient.sponsored_tx` are live wrappers (S5-core-P06); typed paymaster
+  errors are deterministic mock round-trips in `sdk/python/tests/test_sdk.py`
+  (locally verified), while the TypeScript `npm test` leg is CI-only on this
+  host (no Node.js).
 
 ADR-0028 Amendment B records these choices; the earlier `pyo3` plan in this
 section is superseded. Cookbook examples live in
@@ -474,7 +507,7 @@ section is superseded. Cookbook examples live in
 
 ---
 
-## 8. Threat mitigations (V-43..V-48)
+## 8. Threat mitigations (V-43..V-48, V-64)
 
 | Vector | Mitigation | Spec section |
 |--------|------------|--------------|
@@ -483,7 +516,7 @@ section is superseded. Cookbook examples live in
 | V-45 ACP escrow fraud | Escrow txid verification (#24); peer ban on violation | `acp_messages.md` § Escrow verification |
 | V-46 Agent key theft via MCP stdio pipe | Stdio local-only; HTTP+SSE requires Noise-XX; key isolation (#26 — `AgentKeystore` only) | This spec §3.1; `mcp_server.md` § Auth |
 | V-47 UI accessibility regression | WCAG AA CI gate (#27); axe-core audit per screen | `ui_professional.md` § Accessibility |
-| V-48 Sponsor paymaster DoS | Stage 5 paymaster rate limit + per-agent quota (config) | Stage 5 ADR-0032 (deferred) |
+| V-48 Sponsor paymaster DoS | **Mitigated (S5-core-P06)**: per-session token-bucket rate limit + per-agent quota + paymaster solvency floor before admission; typed `-32020/-32021/-32022` rejects, no fabricated sponsor row | This spec §4.3/§5.3; `ADR-0032`; `docs/stage5/THREAT_MODEL_STAGE5.md` (V-64) |
 
 ---
 

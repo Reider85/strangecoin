@@ -28,6 +28,7 @@ pub mod acp_nonce;
 #[cfg(feature = "rpc")]
 pub mod agent_session;
 pub mod codec;
+pub mod paymaster_quota;
 pub mod scip_registry;
 pub mod upgrade;
 
@@ -35,6 +36,7 @@ pub use acp_lifecycle::MetaLifecycleStore;
 pub use acp_nonce::MetaNonceStore;
 #[cfg(feature = "rpc")]
 pub use agent_session::{MetaBatchStore, MetaChallengeSink, MetaSessionStore};
+pub use paymaster_quota::PaymasterQuota;
 pub use strangecoin_storage::schema;
 pub use strangecoin_storage::{
     // schema::* per S3-P07 task 1 — key constructors + version constants

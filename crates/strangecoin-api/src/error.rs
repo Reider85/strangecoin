@@ -74,10 +74,17 @@ pub enum AgentError {
     #[error("Agent not found: {0}")]
     AgentNotFound(String),
 
-    /// Method exists but is not implemented yet (JSON-RPC `-32601` — the
-    /// `agent_sponsorTx` Stage 4 stub, spec §5.3).
-    #[error("{0}")]
-    NotImplemented(String),
+    /// Sponsor quota exhausted for the current height window (ADR-0032 §4).
+    #[error("sponsor quota exceeded: {0}")]
+    QuotaExceeded(String),
+
+    /// On-chain paymaster deposit cannot cover the sponsored operation.
+    #[error("paymaster insolvent: {0}")]
+    PaymasterInsolvent(String),
+
+    /// Sponsor policy denied the operation (whitelist/method/gas scope).
+    #[error("sponsor policy denied: {0}")]
+    PolicyDenied(String),
 
     /// The node has no signing key for agents (`[rpc] agent_signer = "none"`).
     /// Fails closed before any transaction is built or submitted.
@@ -118,9 +125,9 @@ impl AgentError {
             AgentError::SponsorshipNotFound(_) => -32014,
             AgentError::InvalidSignature => -32015,
             AgentError::AgentNotFound(_) => -32016,
-            // JSON-RPC spec code for "method exists but is disabled" —
-            // the agent_sponsorTx Stage 4 stub (spec §5.3 pins -32601).
-            AgentError::NotImplemented(_) => -32601,
+            AgentError::QuotaExceeded(_) => -32020,
+            AgentError::PaymasterInsolvent(_) => -32021,
+            AgentError::PolicyDenied(_) => -32022,
             AgentError::SigningUnavailable(_) => -32040,
             AgentError::IndexerUnavailable(_) => -32017,
             AgentError::AcpRelayUnavailable(_) => -32018,

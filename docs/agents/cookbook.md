@@ -92,14 +92,46 @@ signature_payload = AcpClient.signing_bytes(
 Средства двигаются on-chain через `RealEscrowVault` (AI-P08):
 `deposit → release/refund`, подтверждение receipt'а обязательно; timeout —
 только по высоте (`height > deadline`), sweeping узла по
-`[acp] lifecycle_sweep_every_blocks`. Sponsored tx — честный stub Stage 5
-(ADR-0032): используйте batched transfer вместо него.
+`[acp] lifecycle_sweep_every_blocks`.
 
-## (b′) Batched transfer вместо sponsor (BF-S4-P05)
+## (d′) Sponsored tx для агента с нулевым балансом (S5-core-P06, ADR-0032)
 
-Sponsored tx остаётся типизированным stub'ом Stage 5 (ADR-0032); вместо него
-используется один внешний `Call` с тремя записями — одна подпись, три
-деривированных txid. Исполняемый Rust-сценарий:
+Paymaster платит gas за действие агента, у которого нет средств. Живой
+`agent_sponsorTx` (узел с `[rpc] agent_enabled` и развёрнутый
+paymaster-контракт из ADR-0032) принимает `session_id`, `unsigned_tx`,
+`paymaster_address` и необязательные `agent_id`/`method`/`gas`, возвращая
+`{user_op_hash, sponsorship_id, status}`:
+
+```python
+from strangecoin_sdk.rpc import RpcClient, http_transport
+
+rpc = RpcClient(http_transport("http://127.0.0.1:9002/rpc"))
+assert rpc.get_balance("rsc1agent-zero") == 0  # баланс агента = 0
+result = rpc.sponsor_tx(
+    {
+        "session_id": "session-0",
+        "unsigned_tx": {"type": "transfer", "to": "rsc1...", "amount": "10"},
+        "paymaster_address": "rsc1paymaster...",
+    },
+    bearer="<session-token>",
+)
+assert result["status"] == "sponsored"
+print(result["user_op_hash"], result["sponsorship_id"])
+```
+
+Типированные отказы: `-32020 QuotaExceeded`, `-32021 PaymasterInsolvent`,
+`-32022 PolicyDenied`; `-32601` остаётся `NotAvailable` для узла без живого
+`agent_*` surface. Никаких фабрикованных txid: SDK возвращает только то, что
+ответил узел. Rust/TS/Python-хелперы — `AgentClient::sponsor_tx`,
+`RpcClient.sponsorTx` / `sponsor_tx` и `AcpClient.sponsored_tx`; живая
+реализация RPC-методов и контракта находится на стороне узла (`src/**`,
+`crates/strangecoin-api/**`), этот cookbook описывает только клиентский вызов.
+
+## (b′) Batched transfer (BF-S4-P05) — остаётся корректным
+
+Batched transfer по-прежнему допустим и не заменяется спонсорством: один
+внешний `Call` с тремя записями — одна подпись, три деривированных txid.
+Исполняемый Rust-сценарий:
 
 ```bash
 cargo run -p strangecoin-sdk --example agent_cookbook
@@ -130,7 +162,9 @@ encode_execute`, отправляет один `Call` на in-process devnet и 
 - **Токен сессии** передаётся в `Authorization: Bearer <SessionToken>`;
   подпись токена проверяется, права `SubmitTransaction|ManageBatches`.
 - **Никаких фабрикаций**: недоступные данные — typed error (`-32017`,
-  `-32018`, `-32019`, `-32040`, `-32048..-32051`), не заглушки.
+  `-32018`, `-32019`, `-32020`, `-32021`, `-32022`, `-32040`, `-32048..-32051`),
+  не заглушки; `-32020/-32021/-32022` — квоты/неплатёжеспособность/политика
+  paymaster-а (S5-core-P06).
 
 ## CI smoke
 

@@ -91,12 +91,22 @@ class RpcClient:
     def agent_call(
         self, method: str, params: Optional[List[Any]] = None, bearer: Optional[str] = None
     ) -> Any:
-        """agent_* methods are live on the opt-in :9002 listener since AI-P06."""
+        """agent_* methods are live on the opt-in :9002 listener since AI-P06.
+
+        S5-core-P06 / ADR-0032: -32020/-32021/-32022 map to typed paymaster
+        errors; a genuine -32601 still maps to NotAvailable (no fabrication).
+        """
         try:
             return self.call(method, params, bearer)
         except SdkError as error:
             if error.code == -32601:
                 raise SdkError("NotAvailable", f"{method}: node has no agent_* surface", -32601)
+            if error.code == -32020:
+                raise SdkError("SponsorQuotaExceeded", str(error), error.code)
+            if error.code == -32021:
+                raise SdkError("PaymasterInsolvent", str(error), error.code)
+            if error.code == -32022:
+                raise SdkError("SponsorPolicyDenied", str(error), error.code)
             raise
 
     def get_activity(self, session_id: str, agent_address: str) -> List[Dict[str, Any]]:
@@ -121,6 +131,33 @@ class RpcClient:
             raise SdkError("InvalidResponse", "batch response is not an object")
         return value
 
-    def sponsor_tx(self, _request: Dict[str, Any]) -> None:
-        """Stage 5 paymaster — honest stub (ADR-0032)."""
-        raise SdkError("NotAvailable", "agent_sponsorTx: Stage 5 paymaster (ADR-0032)")
+    def sponsor_tx(
+        self, request: Dict[str, Any], bearer: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """S5-core-P06 / ADR-0032: live paymaster sponsorship.
+
+        The node returns `{user_op_hash, sponsorship_id, status}`; typed
+        -32020/-32021/-32022 failures come from `agent_call`.
+        """
+        value = self.agent_call("agent_sponsorTx", [request], bearer)
+        if not isinstance(value, dict):
+            raise SdkError("InvalidResponse", "sponsorTx response is not an object")
+        return value
+
+    def sponsor_transaction(
+        self, request: Dict[str, Any], bearer: Optional[str] = None
+    ) -> Dict[str, Any]:
+        value = self.agent_call("agent_sponsorTransaction", [request], bearer)
+        if not isinstance(value, dict):
+            raise SdkError("InvalidResponse", "sponsorTransaction response is not an object")
+        return value
+
+    def get_sponsorships(
+        self, request: Dict[str, Any], bearer: Optional[str] = None
+    ) -> Any:
+        return self.agent_call("agent_getSponsorships", [request], bearer)
+
+    def revoke_sponsorship(
+        self, request: Dict[str, Any], bearer: Optional[str] = None
+    ) -> Any:
+        return self.agent_call("agent_revokeSponsorship", [request], bearer)

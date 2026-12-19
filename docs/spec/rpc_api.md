@@ -5,7 +5,7 @@
 **Related specs:** [agent_integration.md](agent_integration.md), [mcp_server.md](mcp_server.md), [acp_messages.md](acp_messages.md)
 **Spec index:** [README.md](README.md)
 **Invariants enforced:** #23 (deterministic tool/RPC outputs), #10 (network id / chain id replay protection), #27 candidate (RPC write fail-closed)
-**Threat vectors:** public JSON-RPC port (Stage 4 V-48 candidate), WS floods, rate-limit evasion
+**Threat vectors:** public JSON-RPC port (V-48/V-64 sponsor paymaster DoS — mitigated in S5-core-P06 via quota/rate/solvency floor), WS floods, rate-limit evasion
 **Wire version:** JSON-RPC 2.0
 **Spec version:** 1.0
 
@@ -147,6 +147,9 @@ stalling the node; no placeholder data is synthesized.
 | `-32045` | RateLimited | Token bucket exhausted |
 | `-32046` | TooManyConnections | Connection budget exhausted |
 | `-32047` | Subscription | Subscription error (WS path) |
+| `-32020` | QuotaExceeded | Sponsor request exceeds the per-agent/per-session paymaster quota (S5-core-P06, ADR-0032) |
+| `-32021` | PaymasterInsolvent | Recorded paymaster deposit/gas floor does not cover the sponsored operation (candidate #33) |
+| `-32022` | PolicyDenied | Sponsor policy rejected `agent_id`/`method`/`gas` or the unsigned payload |
 | `-32048` | AgentSessionRequired | `agent_acpSend` without a valid bearer session |
 | `-32049` | AcpRelayUnavailable | No local ACP handler injected (`[rpc] agent_enabled` off) |
 | `-32050` | AcpRejected | Handler rejected the relayed envelope (signature/nonce/lifecycle/escrow) |

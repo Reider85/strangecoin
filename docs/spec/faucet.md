@@ -1,11 +1,11 @@
 # Strangecoin Testnet Faucet (`faucet`)
 
-**Status:** Implemented (2026-12-02, `[S4-core-P06]`; BF-S4-P02 — trusted-proxy IP extraction + direct captcha endpoints — deviations in §6)
-**Implementation prompt:** `analytics/prompt-stage4.md` §S4-core-P06
-**Related specs:** `devnet.md` (regtest target + §9 agent devnet), `rpc_api.md` (submit path), `sdk.md` (§11 AI-P05 agent SDK — external-agent consumer of `fund-agent` JSONL)
-**Spec version:** 1.0
+**Status:** Implemented (2026-12-02, `[S4-core-P06]`; BF-S4-P02 — trusted-proxy IP extraction + direct captcha endpoints — deviations in §6). S5-core-P06 (2026-12-19, ADR-0032) adds `fund-paymaster` on-chain deposits; deviations in §6 #8/#9.
+**Implementation prompts:** `analytics/prompt-stage4.md` §S4-core-P06, `analytics/prompt-stage5.md` §S5-core-P06
+**Related specs:** `devnet.md` (regtest target + §9 agent devnet), `rpc_api.md` (submit path), `sdk.md` (§11 AI-P05 agent SDK — external-agent consumer of `fund-agent` JSONL), `agent_integration.md` (sponsor flow)
+**Spec version:** 1.1
 **Invariants enforced:** #10 (chain_id replay), #23 (deterministic tool output)
-**Wire surface:** REST over loopback HTTP (`POST /fund`, `GET /status`) + CLI (`fund-agent`)
+**Wire surface:** REST over loopback HTTP (`POST /fund`, `GET /status`) + CLI (`fund-agent`, `fund-paymaster`)
 
 ## 1. Overview
 
@@ -18,6 +18,9 @@ faucet serve ───────────────┼──► POST /fun
                             │       → sign → eth_sendRawTransaction → txid
                             └──► GET /status (balance, limits, flags)
 faucet fund-agent --count N ──► N agent HD keystores + JSONL {agent_id,address,txid}
+faucet fund-paymaster --agent A --amount N
+                             └──► signed Call to paymaster (value = N)
+                                  deposit(address,pubkey) calldata → txid JSONL
 ```
 
 The faucet is an **ops service**: it is never started by the node process,
@@ -32,10 +35,16 @@ every funded request (invariant #10).
 | `init-wallet --config <path> [--mnemonic-env NAME]` | create the dedicated hot-wallet keystore; prints address/path on stderr |
 | `serve --config <path>` | axum listener with `POST /fund`, `GET /status`, Ctrl-C shutdown |
 | `fund-agent --config <path> --count N [--agents-dir D] [--amount N]` | fund N agent HD addresses, print one JSONL record per agent |
+| `fund-paymaster --config <path> --agent <address> --amount N [--paymaster <address>]` | S5-core-P06: submit a value-bearing `Transaction::Call` to the paymaster contract; print one JSONL record `{agent,paymaster,amount,txid}` |
 | `--help` | usage |
 
-Manual `--key value` parsing with an explicit flag denylist (no clap), same
-house style as `sc devnet`. `count` is bounded to `1..=1000`.
+Manual `--key value` parsing with an explicit flag allowlist (no clap), same
+house style as `sc devnet`. `count` is bounded to `1..=1000`. `fund-paymaster`
+requires testnet/regtest (fail-closed via `FaucetConfig::validate()`), reads the
+password from `password_env` only, derives its signature from the faucet's own
+HD keystore (`HotWallet::call_with_nonce`) and never reads node keys or the
+node's `config.toml`. `--amount` falls back to `paymaster_deposit_amount` when
+omitted; `--paymaster` falls back to `paymaster_address`.
 
 ## 3. HTTP surface
 
@@ -71,6 +80,8 @@ Standalone `tools/faucet/config.toml` (not the node `config.toml`). Secrets are
 | `agent_keystore_dir`, `allowed_origins` | `./data/faucet/agents`, `[]` | CLI output dir, CORS |
 | `trusted_proxy_headers` | `false` | BF-S4-P02: trust `X-Forwarded-For` from configured proxies |
 | `trusted_proxy_cidrs` | `[]` | loopback-only CIDRs; required and validated when the flag is on |
+| `paymaster_address` | `sc1paymaster` | S5-core-P06 (ADR-0032): default target for `fund-paymaster`; loose shape check (non-empty, ≤80 bytes, no whitespace, sc1/tsc1/rsc1 or 0x prefix) |
+| `paymaster_deposit_amount` | `1000` | default deposit value (must be > 0); equals the `Call` value credited on-chain via `sc.value()` |
 
 ### Reverse-proxy deployment
 
@@ -116,6 +127,12 @@ counters); quotas survive restart.
   injected ledger/clock (tested).
 - `fund-agent` output is deterministic: addresses derive from
   `DerivationPath::agent_root("agent-{i}")`, txids from the signed raw tx.
+- `fund-paymaster` calldata is a pure function of the agent address:
+  `paymaster_deposit_selector() || u32 LE address length || address bytes ||
+  33-byte compressed pubkey` (decoded from the bech32 address). No wall clock,
+  no RNG and no node-key material on this path; the deposit value is the `Call`
+  value, which the WAT credits via `sc.value()` (value-bound). The JSONL record
+  carries only the real RPC txid.
 
 ## 6. Fixed deviations (FBP)
 
@@ -146,6 +163,27 @@ counters); quotas survive restart.
    the node RPC does not expose a pending-next-nonce method (`next_nonce`
    stays a `ChainBackend` seam), so concurrent use of the ops CLI and `/fund`
    from the same keystore can collide. Run agent funding as a separate op.
+8. **Paymaster deposit nonces** — `fund-paymaster` uses the same
+   confirmed-nonce + 1 rule as `/fund` (`HotWallet::fund_amount`) and the agent
+   batch. The node RPC has no pending-nonce query, so running this command
+   concurrently with `/fund` (or `fund-agent`) from the same hot-wallet keystore
+   can produce an RBF collision / rejected nonce. Run it as a separate op and
+   let the prior transaction be mined first. This is inherited from deviation
+   #7, not a new nonce allocator.
+9. **Deposit calldata length is u32 LE, not BE** — the task text sketches
+   `u32 BE addr_len`, but `paymaster_wat()` reads the length with WASM
+   `i32.load` at offset 4 (little-endian) and requires
+   `len == 8 + addr_len + 33`. `encode_paymaster_deposit_data` matches the
+   deployed reference contract (same convention as
+   `strangecoin_core::escrow::encode_deposit`); a BE length would be rejected
+   as absurd by the contract. The address cap (80) and the 33-byte compressed
+   pubkey suffix are taken verbatim from the WAT.
+10. **Loose paymaster address validation** — `paymaster_address` is checked
+    for shape only (non-empty, ≤80 bytes, no whitespace, familiar HRP or `0x`
+    prefix), not full bech32 checksum: devnet operators use placeholders such
+    as the `sc1paymaster` default. The actual paymaster contract must be
+    deployed and registered by the operator; the faucet does not verify code
+    existence before submitting.
 
 ## 7. Verification evidence
 
@@ -176,3 +214,12 @@ counters); quotas survive restart.
   `cargo check --features faucet`, `cargo clippy --all-targets -- -D warnings`,
   `cargo fmt -p strangecoin -- --check`, 41 lib tests and 3 real-binary e2e
   tests — all green. CI remains authoritative for the full workspace.
+- S5-core-P06: `tests/faucet_paymaster.rs` — 5 green (byte-identical deposit
+  calldata golden for `dev_account_address(0)`, mainnet/unknown-chain fail
+  closed, loose paymaster address validation, JSONL record + raw-signed `Call`
+  with `value = amount` / WAT calldata via `MockLedger`, chain/amount/address
+  guards with zero submits). Locally verified with
+  `cargo check -p strangecoin --features faucet` (green) and
+  `cargo test -p strangecoin --features faucet --test faucet_paymaster`
+  (5/5). No real binary or live node was started for this command; the RPC
+  submit path is covered by the injected `MockLedger`.

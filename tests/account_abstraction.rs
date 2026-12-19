@@ -81,17 +81,17 @@ fn paymaster_solvency_is_checked_before_inclusion() {
     activate_stage5(&facade);
 
     let mut sponsored = op(1, 10);
-    // paymasterAndData = 4-byte BE address length + UTF-8 address.
+    // ADR-0032: paymasterAndData is the canonical sponsor envelope whose
+    // deposit is read from on-chain contract storage (candidate #33).
     let addr = "sc1paymaster";
-    let mut data = (addr.len() as u32).to_be_bytes().to_vec();
-    data.extend_from_slice(addr.as_bytes());
-    sponsored.paymaster_and_data = data;
+    sponsored.paymaster_and_data =
+        strangecoin_core::aa::encode_paymaster_data(addr, 0, [0u8; 65], &[]).unwrap();
 
     assert!(matches!(
         facade.submit_user_op(sponsored.clone()),
         Err(StrangecoinError::InvalidUserOp(_))
     ));
-    facade.set_paymaster_deposit(addr.to_string(), 22_000);
+    facade.seed_paymaster_deposit(addr, &sponsored.sender, 22_000, [1u8; 33]);
     assert!(facade.submit_user_op(sponsored).is_ok());
 }
 

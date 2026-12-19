@@ -41,7 +41,14 @@ class AcpClient:
             raise SdkError("AcpRelayUnavailable", "inject RpcClient and a session token")
         return self.rpc.agent_call("agent_acpSend", [{"frame": frame.hex()}], self.session_token)
 
-    @staticmethod
-    def sponsored_tx() -> None:
-        """Paymaster support is Stage 5 (ADR-0032) — honest stub."""
-        raise SdkError("NotAvailable", "agent_sponsorTx: Stage 5 paymaster (ADR-0032)")
+    def sponsored_tx(
+        self, request: Dict[str, Any], session_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """S5-core-P06 / ADR-0032: request sponsorship through the trusted node.
+
+        Fails closed with `AcpRelayUnavailable` when no RPC client was injected.
+        """
+        if self.rpc is None:
+            raise SdkError("AcpRelayUnavailable", "inject RpcClient for sponsored_tx")
+        token = session_token if session_token is not None else self.session_token
+        return self.rpc.sponsor_tx(request, token)

@@ -98,6 +98,10 @@ impl StateCache {
         &self.contract_storage
     }
 
+    pub fn contract_storage_mut(&mut self) -> &mut strangecoin_core::state::ContractStorageMap {
+        &mut self.contract_storage
+    }
+
     // ---------------------------------------------------------------- reads
 
     pub fn get(&self, address: &str) -> Option<AccountState> {
@@ -518,7 +522,6 @@ pub(crate) fn open_blockchain(
         sealed_announcer: None,
         aa_mode: false,
         userop_mempool: crate::mempool::userop::UserOperationMempool::new(),
-        paymaster_deposits: HashMap::new(),
         bundler_key: None,
     };
     blockchain.storage_health_check();

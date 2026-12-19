@@ -735,8 +735,9 @@ const RECENT_BLOCKS: usize = 16;
 /// deliberately independent from the JSON-RPC `agent_getActivity`: AI-P06
 /// serves that method from the node's `ActivityIndex` (the Stage 4 indexer)
 /// with a typed error when unavailable. UI-only surfaces without a data
-/// source (indexer ACP events, paymaster `sponsor_tx`) stay `available: false`
-/// instead of being presented as telemetry.
+/// source (indexer ACP events) stay `available: false` instead of being
+/// presented as telemetry. Sponsor activity is live since ADR-0032: no
+/// `sponsor_tx` row is fabricated when there is no sponsorship record.
 pub struct InProcessAgentActivityBackend {
     blockchain: Arc<BlockchainFacade>,
 }
@@ -831,12 +832,6 @@ impl AgentActivityBackend for InProcessAgentActivityBackend {
             ActivityEventType::BatchedTx,
             "batch activity requires agent_getActivity wiring",
         ));
-        rows.push(Self::stub(
-            5,
-            ActivityEventType::SponsorTx,
-            "paymaster is available in Stage 5",
-        ));
-
         rows.sort_by(|left, right| {
             right
                 .timestamp
@@ -1024,7 +1019,7 @@ mod ui_p05_tests {
     use super::*;
 
     #[test]
-    fn activity_adapter_marks_indexer_and_paymaster_rows_as_stubs() {
+    fn activity_adapter_marks_indexer_rows_as_stubs_and_never_fabricates_sponsors() {
         let dir = std::env::temp_dir().join(format!(
             "strangecoin-ui-p05-activity-{}",
             std::process::id()
@@ -1034,9 +1029,9 @@ mod ui_p05_tests {
         let backend = InProcessAgentActivityBackend::new(Arc::new(blockchain));
         let activities = backend.activities().unwrap();
         assert_eq!(activities, backend.activities().unwrap());
-        assert!(activities
+        assert!(!activities
             .iter()
-            .any(|row| row.event_type == ActivityEventType::SponsorTx && !row.available));
+            .any(|row| row.event_type == ActivityEventType::SponsorTx));
         assert!(activities
             .iter()
             .any(|row| row.event_type == ActivityEventType::AcpSettle && !row.available));

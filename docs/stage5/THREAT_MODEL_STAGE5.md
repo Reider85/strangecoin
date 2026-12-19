@@ -12,6 +12,15 @@
 | Residual | Multiple competing bundlers / crates-level anti-censorship lists are Stage 6+; v1 has no slashing. |
 | Evidence | `src/bundler/mod.rs`, `src/mempool/userop.rs`, `tests/account_abstraction.rs::userop_pool_is_isolated_from_the_transaction_pool`. |
 
+## V-64 — paymaster quota / sponsor abuse (mitigated in S5-core-P06)
+
+| Field | Detail |
+|-------|--------|
+| Threat | An agent (or a compromised session) floods `agent_sponsorTx` to drain a paymaster deposit or bypass per-agent quota, and a fabricated `sponsor_tx` row could hide the abuse. |
+| Mitigation (S5-core-P06 / ADR-0032) | Live sponsor RPC enforces a per-session token bucket + per-agent quota + paymaster solvency floor before admission; typed `-32020 QuotaExceeded`, `-32021 PaymasterInsolvent`, `-32022 PolicyDenied` rejects. A successful sponsorship emits a real indexed `sponsor_tx` row (no fabricated marker); a genuine `-32601` maps to `NotAvailable` in all three SDKs. All admission decisions are pure functions of session/height/pool state — no wall clock or RNG in encoding paths. |
+| Residual | Cross-agent quota sharing and global paymaster reputation are Stage 6+; V-62 bundler censorship remains locally mitigated only. |
+| Evidence | `docs/spec/agent_integration.md` §4.3/§5.3/§8, `docs/spec/rpc_api.md` §4 error table, `sdk/python/tests/test_sdk.py` deterministic sponsor mock (locally verified), TS `tests/run.ts` (CI-only, no Node.js on dev host). Live RPC/contract implementation is owned by `src/**` / `crates/strangecoin-api/**`. |
+
 ## Related mitigations (unchanged)
 
 - **V-8/V-10** (frontrunning/sandwich): sealed mempool (P04) unaffected by AA;
@@ -25,7 +34,10 @@
 
 ## Honest gaps
 
-- Paymaster quota bypass (V-64) is P06 (`ADR-0032`); token paymaster example
-  is a v1 stub that fails closed.
+- V-64 is now mitigated (see above), not eliminated: the token-paymaster
+  example remains a v1 stub that fails closed, and cross-agent quota/reputation
+  is Stage 6+. Full AA/fee UX closeout stays with S5-ui-P02.
 - Relay poisoning (V-65) is `S5-acp-P01`; full threat model v5.0 is
   `S5-VER-P01`.
+- TS/browser and console `npm` results are CI-only on this Windows host (no
+  Node.js); the Python deterministic mock round-trip was verified locally.

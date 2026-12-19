@@ -163,7 +163,6 @@ impl<'de> Deserialize<'de> for Blockchain {
             sealed_announcer: None,
             aa_mode: false,
             userop_mempool: crate::mempool::userop::UserOperationMempool::new(),
-            paymaster_deposits: HashMap::new(),
             bundler_key: None,
         })
     }

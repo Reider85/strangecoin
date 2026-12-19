@@ -67,7 +67,7 @@ has no replay, so this path is mandatory.
 | `acp_negotiate` / `acp_task` / `acp_settle` / `acp_revoke` | `AcpActivitySink` in `strangecoin-net` → `NodeEvent::AcpActivity` → indexer | authenticated `sender`/`counterparty` agent ids, message nonce, escrow txid (TASK/SETTLE/REVOKE), acceptance height, decoded canonical-JSON `message` + `sender_agent_id` + `signature` of the handler-verified envelope (all four kinds) |
 | `batch` | `Transaction::Call` whose `to == [indexer] batch_executor` and whose calldata decodes with `strangecoin_core::batch::decode_execute` | outer txid, entry count, total value |
 | `faucet` | outgoing transfer whose `from ∈ [indexer] faucet_addresses` | destination address, amount, txid |
-| sponsor tx | no live paymaster before Stage 5 | **not fabricated**; no row is produced and no fake "sponsored" marker is emitted |
+| sponsor tx | successful S5-core-P06 / ADR-0032 `agent_sponsorTx` (live paymaster) | emitted as `sponsor_tx` from the node's sponsor-success event: agent id, `user_op_hash`, `sponsorship_id`, acceptance height, deterministic id; **not fabricated** on `-32020/-32021/-32022` or `-32601` rejects (no row and no fake "sponsored" marker) |
 
 Activity ids are `blake3(kind|agent|counterparty|height|seq)` — stable and
 deterministic. Rows are ordered `(height desc, id asc)` and page-capped.

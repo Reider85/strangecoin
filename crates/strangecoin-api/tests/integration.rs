@@ -1,6 +1,6 @@
 //! Integration tests for agent API
 
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::sleep;
@@ -290,30 +290,25 @@ async fn test_sponsorship_operations() {
         .await
         .unwrap();
 
-    // AI-P06: all sponsorship methods are honest Stage 5 stubs — no fake
-    // sponsorship ids, txids, fees or "success" responses.
+    // ADR-0032: the offline server has no live runtime at all, so every
+    // sponsor method fails closed with a typed error. No fake sponsorship
+    // id, txid or success response is ever produced.
     for method in [
         "agent_sponsorTx",
         "agent_sponsorTransaction",
         "agent_getSponsorships",
         "agent_revokeSponsorship",
     ] {
-        let result = state
+        let err = state
             .methods
-            .execute_method(
-                method,
-                &session,
-                Some(json!({
-                    "beneficiary": "0x1234567890abcdef",
-                    "amount": "1000000",
-                    "sponsorship_id": "spon_001"
-                })),
-            )
-            .await;
-        assert!(result.is_err(), "{method} must stay a typed stub");
-        let err = result.unwrap_err();
-        assert_eq!(err.json_rpc_code(), -32601);
-        assert!(err.to_string().contains("Stage 5 paymaster"));
+            .execute_method(method, &session, Some(json!({})))
+            .await
+            .expect_err("sponsorship without a backend must fail closed");
+        assert_eq!(
+            err.json_rpc_code(),
+            -32010,
+            "offline server has no live runtime"
+        );
     }
 }
 

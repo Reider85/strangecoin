@@ -17,11 +17,15 @@ pub mod types;
 pub mod vm;
 
 pub use aa::{
-    decode_bundle, decode_user_op, encode_bundle, encode_user_op, entry_point_selector,
-    paymaster_address, session_key_in_scope, social_recovery_approved, user_op_hash,
-    validate_user_op_admission, validate_user_op_selector, UserGasLimits, UserOpError,
-    UserOperation, ACCOUNT_ABSTRACTION_CONSENSUS_VERSION, ENTRY_POINT_BASE_GAS,
-    USER_OP_FORMAT_VERSION, VALIDATE_USER_OP_GAS_LIMIT,
+    decode_bundle, decode_user_op, encode_bundle, encode_paymaster_data, encode_user_op,
+    entry_point_selector, parse_paymaster_data, paymaster_address, paymaster_deposit_selector,
+    paymaster_withdraw_selector, post_op_selector, post_op_settle, quota_window,
+    session_key_in_scope, social_recovery_approved, sponsor_policy_allowed, sponsor_quota_allowed,
+    sponsor_signing_bytes, user_op_hash, validate_user_op_admission, validate_user_op_selector,
+    verify_sponsor_signature, PaymasterError, PaymasterSponsor, PostOpSettlement, UserGasLimits,
+    UserOpError, UserOperation, ACCOUNT_ABSTRACTION_CONSENSUS_VERSION, DEFAULT_QUOTA_WINDOW_BLOCKS,
+    ENTRY_POINT_BASE_GAS, PAYMASTER_DEPOSIT_FLOOR, PAYMASTER_HOOK_FORMAT_VERSION,
+    PAYMASTER_HOOK_GAS_LIMIT, USER_OP_FORMAT_VERSION, VALIDATE_USER_OP_GAS_LIMIT,
 };
 pub use chain_selector::{ChainInfo, ChainSelector};
 pub use error::CoreError;

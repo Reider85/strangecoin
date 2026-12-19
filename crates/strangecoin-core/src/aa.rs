@@ -187,6 +187,277 @@ pub fn paymaster_address(op: &UserOperation) -> Option<String> {
     String::from_utf8(op.paymaster_and_data[4..4 + len].to_vec()).ok()
 }
 
+/// Version byte of the opaque paymaster hook payload (ADR-0032 §3).
+pub const PAYMASTER_HOOK_FORMAT_VERSION: u8 = 1;
+
+/// Hard gas cap for a `postOp` settlement frame.
+pub const PAYMASTER_HOOK_GAS_LIMIT: u64 = 50_000;
+
+/// Default height-window length for per-agent sponsor quotas (ADR-0032 §4).
+pub const DEFAULT_QUOTA_WINDOW_BLOCKS: u64 = 2016;
+
+/// Consensus-visible deposit floor enforced by `postOp` (ADR-0032 §4/§5).
+/// Node config may raise it, never lower it.
+pub const PAYMASTER_DEPOSIT_FLOOR: u64 = 1000;
+
+/// Typed failures of the paymaster policy / `postOp` settlement rules.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PaymasterError {
+    #[error("paymaster hook version {got} unsupported (expected {expected})")]
+    VersionUnsupported { got: u8, expected: u8 },
+    #[error("paymaster hook data truncated")]
+    Truncated,
+    #[error("paymaster hook data trailing bytes")]
+    TrailingBytes,
+    #[error("paymaster hook data too large: {got} > {limit}")]
+    HookTooLarge { got: usize, limit: usize },
+    #[error("agent {agent} not in paymaster whitelist")]
+    NotWhitelisted { agent: String },
+    #[error("method selector not allowed by paymaster policy")]
+    MethodDenied,
+    #[error("declared gas {gas} exceeds policy cap {limit}")]
+    GasTooHigh { gas: u64, limit: u64 },
+    #[error("sponsor quota exhausted: {used} >= {limit} in window {window}")]
+    QuotaExhausted { used: u64, limit: u64, window: u64 },
+    #[error("paymaster deposit {deposit} below required {required}")]
+    Insolvent { deposit: u64, required: u64 },
+    #[error("paymaster deposit {deposit} below floor {floor} after settlement")]
+    BelowFloor { deposit: u64, floor: u64 },
+}
+
+/// Parsed v1 sponsor envelope carried by `UserOperation::paymaster_and_data`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaymasterSponsor {
+    pub address: String,
+    pub window: u64,
+    pub signature: [u8; 65],
+    pub policy: Vec<u8>,
+}
+
+/// `deposit(address,uint64)` — value-bound credit to the paymaster contract.
+pub fn paymaster_deposit_selector() -> [u8; 4] {
+    method_selector(
+        "deposit",
+        &[
+            AbiParam::new("agent", AbiType::Address),
+            AbiParam::new("amount", AbiType::Uint(64)),
+        ],
+    )
+}
+
+/// `withdraw(address,uint64)` — agent-authorized debit from the contract.
+pub fn paymaster_withdraw_selector() -> [u8; 4] {
+    method_selector(
+        "withdraw",
+        &[
+            AbiParam::new("agent", AbiType::Address),
+            AbiParam::new("amount", AbiType::Uint(64)),
+        ],
+    )
+}
+
+/// `postOp(bytes,uint64,uint64)` — same-block gas-actual settlement.
+pub fn post_op_selector() -> [u8; 4] {
+    method_selector(
+        "postOp",
+        &[
+            AbiParam::new("op", AbiType::Bytes),
+            AbiParam::new("declared", AbiType::Uint(64)),
+            AbiParam::new("actual", AbiType::Uint(64)),
+        ],
+    )
+}
+
+/// Canonical sponsor payload: u32 BE address length + address + version byte +
+/// u64 BE height window + 65-byte recoverable secp256k1 signature + bounded
+/// policy bytes.
+pub fn encode_paymaster_data(
+    address: &str,
+    window: u64,
+    signature: [u8; 65],
+    policy: &[u8],
+) -> Result<Vec<u8>, PaymasterError> {
+    let addr = address.as_bytes();
+    if addr.is_empty() || addr.len() > 80 {
+        return Err(PaymasterError::Truncated);
+    }
+    let len = 4 + addr.len() + 1 + 8 + 65 + policy.len();
+    if len > MAX_USER_OP_PAYMASTER_DATA {
+        return Err(PaymasterError::HookTooLarge {
+            got: len,
+            limit: MAX_USER_OP_PAYMASTER_DATA,
+        });
+    }
+    let mut out = Vec::with_capacity(len);
+    out.extend_from_slice(&(addr.len() as u32).to_be_bytes());
+    out.extend_from_slice(addr);
+    out.push(PAYMASTER_HOOK_FORMAT_VERSION);
+    out.extend_from_slice(&window.to_be_bytes());
+    out.extend_from_slice(&signature);
+    out.extend_from_slice(policy);
+    Ok(out)
+}
+
+/// Strict decoder of the sponsor payload (fail-closed on version, truncation
+/// and trailing policy bytes beyond the codec cap).
+pub fn parse_paymaster_data(data: &[u8]) -> Result<PaymasterSponsor, PaymasterError> {
+    if data.len() < 4 {
+        return Err(PaymasterError::Truncated);
+    }
+    let addr_len = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
+    if addr_len == 0 || addr_len > 80 {
+        return Err(PaymasterError::Truncated);
+    }
+    let mut cursor = 4 + addr_len;
+    if data.len() < cursor + 1 + 8 + 65 {
+        return Err(PaymasterError::Truncated);
+    }
+    let address = std::str::from_utf8(&data[4..cursor])
+        .map_err(|_| PaymasterError::Truncated)?
+        .to_string();
+    let version = data[cursor];
+    cursor += 1;
+    if version != PAYMASTER_HOOK_FORMAT_VERSION {
+        return Err(PaymasterError::VersionUnsupported {
+            got: version,
+            expected: PAYMASTER_HOOK_FORMAT_VERSION,
+        });
+    }
+    let mut window_bytes = [0u8; 8];
+    window_bytes.copy_from_slice(&data[cursor..cursor + 8]);
+    cursor += 8;
+    let window = u64::from_be_bytes(window_bytes);
+    let mut signature = [0u8; 65];
+    signature.copy_from_slice(&data[cursor..cursor + 65]);
+    cursor += 65;
+    let policy = data[cursor..].to_vec();
+    if data.len() > MAX_USER_OP_PAYMASTER_DATA {
+        return Err(PaymasterError::HookTooLarge {
+            got: data.len(),
+            limit: MAX_USER_OP_PAYMASTER_DATA,
+        });
+    }
+    Ok(PaymasterSponsor {
+        address,
+        window,
+        signature,
+        policy,
+    })
+}
+
+/// Paymaster signature preimage: `blake3(user_op_hash || agent || window_be)`.
+/// Pure, deterministic and bound to the UserOp, agent and height window so a
+/// sponsor signature cannot be replayed on another op or window.
+pub fn sponsor_signing_bytes(user_op_hash: &[u8; 32], agent: &str, window: u64) -> [u8; 32] {
+    let mut input = Vec::with_capacity(32 + agent.len() + 8);
+    input.extend_from_slice(user_op_hash);
+    input.extend_from_slice(agent.as_bytes());
+    input.extend_from_slice(&window.to_be_bytes());
+    *blake3::hash(&input).as_bytes()
+}
+
+/// Verify a sponsor signature by recovering its secp256k1 pubkey and encoding
+/// the paymaster address for `chain_id` (the same identity rule as ADR-0028).
+pub fn verify_sponsor_signature(
+    sponsor: &PaymasterSponsor,
+    user_op_hash: &[u8; 32],
+    agent: &str,
+    chain_id: u32,
+) -> bool {
+    let message = sponsor_signing_bytes(user_op_hash, agent, sponsor.window);
+    let Ok(public) = recover_pubkey_from_sig(&sponsor.signature, &message) else {
+        return false;
+    };
+    crate::address::encode_address(&public, chain_id)
+        .is_ok_and(|address| address == sponsor.address)
+}
+
+/// Deterministic height-window index (`height / max(1, window_blocks)`).
+pub fn quota_window(height: u64, window_blocks: u64) -> u64 {
+    height / window_blocks.max(1)
+}
+
+/// Pure policy check: whitelist, allowed method selector and max declared gas.
+pub fn sponsor_policy_allowed(
+    whitelist: &[String],
+    allowed_methods: &[[u8; 4]],
+    method: &[u8; 4],
+    declared_gas: u64,
+    max_gas: u64,
+    agent: &str,
+) -> Result<(), PaymasterError> {
+    if !whitelist.iter().any(|candidate| candidate == agent) {
+        return Err(PaymasterError::NotWhitelisted {
+            agent: agent.to_string(),
+        });
+    }
+    if !allowed_methods.is_empty() && !allowed_methods.iter().any(|allowed| allowed == method) {
+        return Err(PaymasterError::MethodDenied);
+    }
+    if declared_gas > max_gas {
+        return Err(PaymasterError::GasTooHigh {
+            gas: declared_gas,
+            limit: max_gas,
+        });
+    }
+    Ok(())
+}
+
+/// Pure quota check against a persisted per-window counter.
+pub fn sponsor_quota_allowed(used: u64, limit: u64, window: u64) -> Result<(), PaymasterError> {
+    if used >= limit {
+        return Err(PaymasterError::QuotaExhausted {
+            used,
+            limit,
+            window,
+        });
+    }
+    Ok(())
+}
+
+/// Result of a deterministic `postOp` gas-actual settlement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PostOpSettlement {
+    pub refund: u64,
+    pub debit: u64,
+    pub deposit_after: u64,
+}
+
+/// Settle `declared` vs `actual` gas at a fixed gas price against the on-chain
+/// deposit. Overestimate credits the deposit, underestimation debits it; an
+/// underfunded debit or a post-settlement deposit below `floor` fails closed.
+pub fn post_op_settle(
+    deposit: u64,
+    declared_gas: u64,
+    actual_gas: u64,
+    gas_price: u64,
+    floor: u64,
+) -> Result<PostOpSettlement, PaymasterError> {
+    let (refund, debit) = if declared_gas > actual_gas {
+        ((declared_gas - actual_gas).saturating_mul(gas_price), 0)
+    } else {
+        (0, (actual_gas - declared_gas).saturating_mul(gas_price))
+    };
+    if debit > deposit {
+        return Err(PaymasterError::Insolvent {
+            deposit,
+            required: debit,
+        });
+    }
+    let deposit_after = deposit.saturating_add(refund).saturating_sub(debit);
+    if deposit_after < floor {
+        return Err(PaymasterError::BelowFloor {
+            deposit: deposit_after,
+            floor,
+        });
+    }
+    Ok(PostOpSettlement {
+        refund,
+        debit,
+        deposit_after,
+    })
+}
+
 pub fn user_op_hash(op: &UserOperation) -> [u8; 32] {
     let bytes = encode_user_op(op).unwrap_or_default();
     *blake3::hash(&bytes).as_bytes()
@@ -592,5 +863,141 @@ mod tests {
             message,
             crate::consensus::CHAIN_ID_REGTEST
         ));
+    }
+
+    #[test]
+    fn paymaster_sponsor_codec_round_trips_and_is_versioned() {
+        let sponsor = PaymasterSponsor {
+            address: "rsc1paymaster".to_string(),
+            window: 42,
+            signature: [7u8; 65],
+            policy: vec![1, 2, 3],
+        };
+        let bytes = encode_paymaster_data(
+            &sponsor.address,
+            sponsor.window,
+            sponsor.signature,
+            &sponsor.policy,
+        )
+        .unwrap();
+        assert_eq!(parse_paymaster_data(&bytes).unwrap(), sponsor);
+        assert_eq!(
+            paymaster_address(&UserOperation {
+                sender: "a".into(),
+                nonce: 0,
+                init_code: Vec::new(),
+                call_data: Vec::new(),
+                gas_limits: UserGasLimits {
+                    validation: 1,
+                    execution: 1,
+                },
+                max_fee_per_gas: 1,
+                max_priority_fee_per_gas: 1,
+                paymaster_and_data: bytes.clone(),
+                signature: Vec::new(),
+            }),
+            Some("rsc1paymaster".to_string())
+        );
+        let mut forged = bytes.clone();
+        forged[4 + "rsc1paymaster".len()] = 9;
+        assert!(matches!(
+            parse_paymaster_data(&forged),
+            Err(PaymasterError::VersionUnsupported { .. })
+        ));
+        assert!(parse_paymaster_data(&bytes[..10]).is_err());
+    }
+
+    #[test]
+    fn sponsor_signature_is_bound_to_op_agent_and_window() {
+        use secp256k1::{ecdsa::RecoverableSignature, Message, Secp256k1, SecretKey};
+
+        let secp = Secp256k1::new();
+        let key = SecretKey::from_slice(&[0x5a; 32]).unwrap();
+        let address = crate::address::encode_address(
+            &secp256k1::PublicKey::from_secret_key(&secp, &key),
+            crate::consensus::CHAIN_ID_REGTEST,
+        )
+        .unwrap();
+        let op_hash = [0x11u8; 32];
+        let agent = "rsc1agent";
+        let window = 4;
+        let preimage = sponsor_signing_bytes(&op_hash, agent, window);
+        let digest = blake3::hash(&preimage);
+        let sig: RecoverableSignature = secp.sign_ecdsa_recoverable(
+            &Message::from_digest_slice(digest.as_bytes()).unwrap(),
+            &key,
+        );
+        let (id, compact) = sig.serialize_compact();
+        let mut signature = [0u8; 65];
+        signature[..64].copy_from_slice(&compact);
+        signature[64] = id.to_i32() as u8;
+        let sponsor = PaymasterSponsor {
+            address: address.clone(),
+            window,
+            signature,
+            policy: Vec::new(),
+        };
+        let chain = crate::consensus::CHAIN_ID_REGTEST;
+        assert!(verify_sponsor_signature(&sponsor, &op_hash, agent, chain));
+        assert!(!verify_sponsor_signature(
+            &sponsor,
+            &[0x22u8; 32],
+            agent,
+            chain
+        ));
+        assert!(!verify_sponsor_signature(
+            &sponsor,
+            &op_hash,
+            "other-agent",
+            chain
+        ));
+    }
+
+    #[test]
+    fn post_op_settlement_is_deterministic_and_fail_closed() {
+        let over = post_op_settle(1000, 100, 60, 3, 100).unwrap();
+        assert_eq!(
+            (over.refund, over.debit, over.deposit_after),
+            (120, 0, 1120)
+        );
+        let under = post_op_settle(1000, 60, 100, 3, 100).unwrap();
+        assert_eq!(
+            (under.refund, under.debit, under.deposit_after),
+            (0, 120, 880)
+        );
+        assert!(matches!(
+            post_op_settle(10, 60, 100, 3, 100),
+            Err(PaymasterError::Insolvent { .. })
+        ));
+        assert!(matches!(
+            post_op_settle(130, 60, 100, 3, 100),
+            Err(PaymasterError::BelowFloor { .. })
+        ));
+        assert_eq!(post_op_settle(1000, 100, 60, 3, 100).unwrap(), over);
+    }
+
+    #[test]
+    fn policy_and_quota_are_pure_height_based() {
+        let whitelist = vec!["agent-a".to_string()];
+        let allowed = [[1u8, 2, 3, 4]];
+        assert!(
+            sponsor_policy_allowed(&whitelist, &allowed, &[1, 2, 3, 4], 1000, 2000, "agent-a")
+                .is_ok()
+        );
+        assert!(matches!(
+            sponsor_policy_allowed(&whitelist, &allowed, &[9, 9, 9, 9], 1000, 2000, "agent-a"),
+            Err(PaymasterError::MethodDenied)
+        ));
+        assert!(matches!(
+            sponsor_policy_allowed(&whitelist, &allowed, &[1, 2, 3, 4], 3000, 2000, "agent-a"),
+            Err(PaymasterError::GasTooHigh { .. })
+        ));
+        assert!(sponsor_quota_allowed(9, 10, 3).is_ok());
+        assert!(matches!(
+            sponsor_quota_allowed(10, 10, 3),
+            Err(PaymasterError::QuotaExhausted { window: 3, .. })
+        ));
+        assert_eq!(quota_window(4032, 2016), 2);
+        assert_eq!(quota_window(4032, 0), 4032);
     }
 }

@@ -32,10 +32,65 @@ class SdkTests(unittest.TestCase):
             McpHttpClient().tools()
         self.assertEqual(ctx.exception.kind, "Mcp")
 
-    def test_acp_relay_and_sponsor_are_honest_stubs(self):
+    def test_acp_relay_without_seam_fails_closed(self):
         with self.assertRaises(SdkError) as ctx:
             AcpClient("02" + "ab" * 32).relay_send(b"\x01")
         self.assertEqual(ctx.exception.kind, "AcpRelayUnavailable")
+        with self.assertRaises(SdkError) as ctx:
+            AcpClient("02" + "ab" * 32).sponsored_tx({})
+        self.assertEqual(ctx.exception.kind, "AcpRelayUnavailable")
+
+    def test_sponsor_tx_is_a_deterministic_mock_round_trip(self):
+        seen = {}
+
+        def sponsor_transport(method, params, request_id, bearer=None):
+            seen["method"] = method
+            seen["params"] = params
+            seen["bearer"] = bearer
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {
+                    "user_op_hash": "0x" + "11" * 32,
+                    "sponsorship_id": "sp-1",
+                    "status": "sponsored",
+                },
+            }
+
+        request = {
+            "session_id": "session-0",
+            "unsigned_tx": {"type": "transfer", "to": "rsc1...", "amount": "1"},
+            "paymaster_address": "rsc1paymaster",
+        }
+        rpc = RpcClient(sponsor_transport)
+        response = rpc.sponsor_tx(request, "session-token")
+        self.assertEqual(seen["method"], "agent_sponsorTx")
+        self.assertEqual(seen["params"], [request])
+        self.assertEqual(seen["bearer"], "session-token")
+        self.assertEqual(response["user_op_hash"], "0x" + "11" * 32)
+        self.assertEqual(response["sponsorship_id"], "sp-1")
+        self.assertEqual(response["status"], "sponsored")
+        self.assertEqual(RpcClient(sponsor_transport).sponsor_tx(request, "session-token"), response)
+
+        acp = AcpClient("02" + "ab" * 32, rpc=rpc, session_token="session-token")
+        self.assertEqual(acp.sponsored_tx(request), response)
+
+    def test_sponsor_typed_errors_and_not_available(self):
+        for code, kind in (
+            (-32020, "SponsorQuotaExceeded"),
+            (-32021, "PaymasterInsolvent"),
+            (-32022, "SponsorPolicyDenied"),
+        ):
+            def failing_transport(method, params, request_id, bearer=None, code=code):
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": code, "message": "denied"},
+                }
+
+            with self.assertRaises(SdkError) as ctx:
+                RpcClient(failing_transport).sponsor_tx({})
+            self.assertEqual(ctx.exception.kind, kind)
         with self.assertRaises(SdkError) as ctx:
             RpcClient(mock_transport).sponsor_tx({})
         self.assertEqual(ctx.exception.kind, "NotAvailable")

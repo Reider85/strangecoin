@@ -103,9 +103,12 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
   `[aa] bundler_enabled = false` (config.toml + restart, never a live toggle),
   `cargo strangecoin new <name> --account` template. `agent_signAndSubmitBatch`
   and `core::batch` semantics are unchanged.
-- **Honesty**: the token-paymaster example is a v1 stub (typed failure) and
-  `agent_sponsorTx` stays a typed stub until ADR-0032 / `S5-core-P06`;
-  bundler censorship (V-62) is documented with local mitigations only.
+- **Honesty**: `agent_sponsorTx` is **live** since S5-core-P06 / ADR-0032
+  (on-chain paymaster contract deposits, same-block `postOp` gas-actual
+  settlement, quota/rate/solvency floor, typed `-32020/-32021/-32022`, live
+  `sponsor_tx` activity rows); the sponsor signature is produced by a
+  deterministic node paymaster subkey. Full AA/fee UX remains S5-ui-P02.
+  Bundler censorship (V-62) is documented with local mitigations only.
 
 ### Already landed in this cycle
 

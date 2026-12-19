@@ -17,6 +17,12 @@ pub const DEFAULT_CHAIN_ID: u32 = 3;
 pub const DEFAULT_AMOUNT: u64 = 1000;
 pub const DEFAULT_MIN_BALANCE: u64 = 10_000;
 pub const DEFAULT_DERIVATION_PATH: &str = "m/44'/1234'/0'/0/0";
+/// S5-core-P06 (ADR-0032): default paymaster contract target for
+/// `faucet fund-paymaster`. Placeholder until the operator sets a real address.
+pub const DEFAULT_PAYMASTER_ADDRESS: &str = "sc1paymaster";
+pub const DEFAULT_PAYMASTER_DEPOSIT_AMOUNT: u64 = 1000;
+/// `paymaster_wat()` accepts at most 80 address bytes (WAT `$deposit` cap).
+pub const MAX_PAYMASTER_ADDRESS_LEN: usize = 80;
 
 /// BF-S4-P02: the captcha backend. `Loopback` keeps the dev-mode verifier
 /// behind the operator's TLS reverse proxy; the direct providers verify
@@ -55,6 +61,36 @@ pub struct FaucetConfig {
     /// BF-S4-P02: trust `X-Forwarded-For` from the configured loopback proxies.
     pub trusted_proxy_headers: bool,
     pub trusted_proxy_cidrs: Vec<String>,
+    /// S5-core-P06 (ADR-0032): on-chain paymaster deposit target.
+    pub paymaster_address: String,
+    pub paymaster_deposit_amount: u64,
+}
+
+/// S5-core-P06: loose paymaster address shape check. Full bech32 decoding is
+/// deliberately not applied — devnet operators use placeholders such as
+/// `sc1paymaster` — but empty, oversized, whitespace and clearly non-address
+/// values fail closed before any transaction is signed.
+pub fn validate_paymaster_address(address: &str) -> Result<(), FaucetError> {
+    if address.is_empty() || address.len() > MAX_PAYMASTER_ADDRESS_LEN {
+        return Err(FaucetError::Config(format!(
+            "paymaster_address must be 1..={MAX_PAYMASTER_ADDRESS_LEN} bytes"
+        )));
+    }
+    if address.chars().any(char::is_whitespace) {
+        return Err(FaucetError::Config(
+            "paymaster_address must not contain whitespace".into(),
+        ));
+    }
+    if !(address.starts_with("sc1")
+        || address.starts_with("tsc1")
+        || address.starts_with("rsc1")
+        || address.starts_with("0x"))
+    {
+        return Err(FaucetError::Config(format!(
+            "paymaster_address must be an sc1/tsc1/rsc1 or 0x address: {address}"
+        )));
+    }
+    Ok(())
 }
 
 impl Default for FaucetConfig {
@@ -81,6 +117,8 @@ impl Default for FaucetConfig {
             allowed_origins: Vec::new(),
             trusted_proxy_headers: false,
             trusted_proxy_cidrs: Vec::new(),
+            paymaster_address: DEFAULT_PAYMASTER_ADDRESS.into(),
+            paymaster_deposit_amount: DEFAULT_PAYMASTER_DEPOSIT_AMOUNT,
         }
     }
 }
@@ -158,6 +196,12 @@ impl FaucetConfig {
                     "allowed_origins entry must be an http(s) origin: {origin}"
                 )));
             }
+        }
+        validate_paymaster_address(&self.paymaster_address)?;
+        if self.paymaster_deposit_amount == 0 {
+            return Err(FaucetError::Config(
+                "paymaster_deposit_amount must be positive".into(),
+            ));
         }
         Ok(())
     }
@@ -282,5 +326,31 @@ mod tests {
         config.amount_per_request = 1;
         config.requests_per_address_per_day = 0;
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn paymaster_config_defaults_and_loose_address_check() {
+        let config = FaucetConfig {
+            keystore_path: PathBuf::from("k.json"),
+            ..Default::default()
+        };
+        assert_eq!(config.paymaster_address, DEFAULT_PAYMASTER_ADDRESS);
+        assert_eq!(
+            config.paymaster_deposit_amount,
+            DEFAULT_PAYMASTER_DEPOSIT_AMOUNT
+        );
+        assert!(config.validate().is_ok());
+        assert!(validate_paymaster_address("rsc1paymaster").is_ok());
+        assert!(validate_paymaster_address("0x08").is_ok());
+        assert!(validate_paymaster_address("").is_err());
+        assert!(validate_paymaster_address("not-an-address").is_err());
+        assert!(validate_paymaster_address(&"a".repeat(MAX_PAYMASTER_ADDRESS_LEN + 1)).is_err());
+
+        let mut bad = config;
+        bad.paymaster_deposit_amount = 0;
+        assert!(bad.validate().is_err());
+        bad.paymaster_deposit_amount = DEFAULT_PAYMASTER_DEPOSIT_AMOUNT;
+        bad.paymaster_address = "bad address".into();
+        assert!(bad.validate().is_err());
     }
 }

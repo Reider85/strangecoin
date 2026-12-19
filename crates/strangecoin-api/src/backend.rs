@@ -133,6 +133,16 @@ pub trait AgentBackend: Send + Sync {
     /// computed by the caller (`serialize::txid`) so rejections can still
     /// report it.
     fn submit_tx(&self, tx: Transaction) -> Result<[u8; 32], BackendError>;
+    /// ADR-0032: submit a sponsored `UserOperation` to the isolated pool.
+    /// Backends without the AA surface fail closed with `Unsupported`.
+    fn submit_user_op(
+        &self,
+        _op: strangecoin_core::UserOperation,
+    ) -> Result<[u8; 32], BackendError> {
+        Err(BackendError::Unsupported(
+            "UserOperation pool is not available on this backend".into(),
+        ))
+    }
     /// Confirmation state of a txid (hex, `0x`-prefix optional): mempool
     /// vs confirmed-at-height vs unknown.
     fn tx_confirmation(&self, txid_hex: &str) -> Result<TxConfirmation, BackendError>;

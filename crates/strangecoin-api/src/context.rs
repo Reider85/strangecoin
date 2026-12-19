@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use secp256k1::{PublicKey, SecretKey};
+use serde_json::Value;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -21,6 +22,7 @@ use crate::activity::{ActivityIndex, UnavailableIndex};
 use crate::auth::AuthMiddleware;
 use crate::backend::AgentBackend;
 use crate::error::{AgentError, AgentResult};
+use crate::paymaster::PaymasterBackend;
 use crate::server::ServerConfig;
 use crate::session::AgentSessionManager;
 use strangecoin_core::types::AgentId;
@@ -108,6 +110,13 @@ pub struct ApiContext {
     pub signer_mode: SignerMode,
     /// Trusted local ACP handler (AI-P09). `UnavailableRelay` by default.
     pub acp_relay: Arc<dyn AcpRelay>,
+    /// ADR-0032: live paymaster policy + quota + on-chain deposit view.
+    /// `None` fails closed — no sponsorship is ever fabricated.
+    pub paymaster: Option<Arc<dyn PaymasterBackend>>,
+    /// In-process sponsorship records keyed by `user_op_hash` hex. Records
+    /// are honest chain-derived metadata; they are not persisted across a
+    /// node restart (documented FBP in `docs/spec/agent_integration.md`).
+    pub sponsorships: Arc<RwLock<HashMap<String, Value>>>,
 }
 
 impl ApiContext {
@@ -130,6 +139,8 @@ impl ApiContext {
             batch_store: Arc::new(InMemoryBatchStore::default()),
             signer_mode: SignerMode::None,
             acp_relay: Arc::new(UnavailableRelay),
+            paymaster: None,
+            sponsorships: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -160,7 +171,15 @@ impl ApiContext {
             batch_store,
             signer_mode,
             acp_relay,
+            paymaster: None,
+            sponsorships: Arc::new(RwLock::new(HashMap::new())),
         }
+    }
+
+    /// Install the live paymaster backend (ADR-0032).
+    pub fn with_paymaster(mut self, paymaster: Arc<dyn PaymasterBackend>) -> Self {
+        self.paymaster = Some(paymaster);
+        self
     }
 
     /// Deterministic test context: fixed subkey seed, mock-friendly config.

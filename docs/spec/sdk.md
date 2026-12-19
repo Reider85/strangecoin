@@ -190,8 +190,11 @@ locally (FBP-5).
   Settlement is **not** executed by the SDK: the node's `EscrowSettlement`
   (`RealEscrowVault` since AI-P08) owns release/refund.
 - `AgentClient` — thin `agent_*` JSON-RPC wrapper. AI-P06 wires the live node
-  listener; unsupported methods still map to typed `NotAvailable`, and
-  `agent_sponsorTx` remains an explicit Stage 5 stub (ADR-0032).
+  listener; a method the node lacks maps to typed `NotAvailable`. S5-core-P06 /
+  ADR-0032 makes the sponsor helpers live (`sponsor_tx`, `sponsor_transaction`,
+  `get_sponsorships`, `revoke_sponsorship`): they call `agent_call` with one
+  request object and return only the node's `{user_op_hash, sponsorship_id,
+  status}`; `-32020/-32021/-32022` are typed paymaster errors.
 - `RpcClient::call` is public so new RPC verbs do not require republishing the
   SDK; `RpcClient::call_with_bearer` (AI-P06) supplies the session token for
   write methods on the `agent_*` listener.
@@ -207,15 +210,23 @@ transport is injected because pure TS cannot open a Noise-XX socket; without
 one the client fails closed with kind `Mcp`. ACP relay mode uses
 `agent_acpSend` through the agent's own node; without an injected
 `RpcClient`/session token it still fails closed with `AcpRelayUnavailable`.
-Typed tool/resource helpers (7 tools + 4 resources) are generated from the MCP
-registry into `sdk/typescript/src/generated/mcp_catalog.ts`.
+S5-core-P06 adds `RpcClient.sponsorTx` / `sponsorTransaction` /
+`getSponsorships` / `revokeSponsorship` with typed `-32020/-32021/-32022`
+errors and `NotAvailable` for a node without the surface. Typed tool/resource
+helpers (7 tools + 4 resources) are generated from the MCP registry into
+`sdk/typescript/src/generated/mcp_catalog.ts`. `npm test` remains CI-only on
+this Windows host (no Node.js); the deterministic mock assertions in
+`tests/run.ts` are not locally verified here.
 
 ### 11.3 Python package (`sdk/python/`)
 
 Pure stdlib (`urllib`) pip package — works in LangChain/AutoGen/CrewAI without
 a Rust toolchain; framework wrappers import lazily and report
 `FrameworkNotInstalled` when absent. ACP uses `agent_acpSend` with a bearer
-session; sponsored tx remains a typed Stage 5 stub. Typed catalog is generated
+session. S5-core-P06 makes `RpcClient.sponsor_tx` and `AcpClient.sponsored_tx`
+live `agent_sponsorTx` wrappers; typed paymaster errors and a deterministic
+mock round-trip are covered in `sdk/python/tests/test_sdk.py` (locally
+verified). Typed catalog is generated
 into `strangecoin_sdk/generated/mcp_catalog.py`. Optional Rust FFI over `strangecoin-sdk` is a
 Stage 5+ option, not required by any Stage 4 test.
 
@@ -232,8 +243,10 @@ transfer, and emits JSONL
 The cookbook lives in `crates/strangecoin-sdk/examples/agent_cookbook.rs` (Rust)
 and `examples/agent_cookbook/{typescript,python}/`; there is no `rust/`
 subdirectory (BF-S4-P05 path correction). It holds the single-agent MCP read,
-the executable batched-tx scenario (b′) and the honest-sponsor stub, plus the
-three-party ACP code path. The root test
+the executable batched-tx scenario (b′), the live zero-balance-agent sponsor
+scenario (d′, S5-core-P06) and the three-party ACP code path. The live RPC and
+paymaster contract belong to the node side (`src/**`,
+`crates/strangecoin-api/**`), not the SDK examples. The root test
 `tests/agents_three_party.rs::three_agent_acp_chain_settle` drives A → B → C
 with two on-chain escrows using SDK-built envelopes and the chain-backed test
 settlement adapter; final balances are read from the real facade.
@@ -262,10 +275,13 @@ settlement adapter; final balances are read from the real facade.
    `crates/strangecoin-sdk/tests/mcp_catalog_sync.rs`. The codegen example
    runs in CI with a regeneration-diff check (CI result not locally
    verifiable on this host).
-5. Sponsored tx stays a typed stub; the cookbook's scenario (b′) demonstrates
-   a real three-entry batch through `core::batch` + the shared `BatchExecutor`
+7. Sponsored tx is **live** since S5-core-P06 / ADR-0032 (the earlier typed
+   stub is superseded). The cookbook's (b′) batch scenario remains valid: a
+   real three-entry batch through `core::batch` + the shared `BatchExecutor`
    WAT on the in-process devnet. The live `agent_signAndSubmitBatch` RPC needs
    `[rpc] agent_signer = "node_seed"` and a deployed executor; it is covered by
-   `tests/agent_rpc.rs` and the env-gated TS/Python examples.
+   `tests/agent_rpc.rs` and the env-gated TS/Python examples. Sponsor SDK tests
+   use deterministic mock transports; the live sponsor RPC/contract is owned
+   by the node prompts, not verified from this SDK host.
 6. SLIP-44 `coin_type = 1234` remains an unsubmitted ops draft; no PR link is
    fabricated.

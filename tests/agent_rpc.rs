@@ -245,13 +245,15 @@ async fn keyless_node_fails_closed_and_stubs_stay_typed() {
     assert!(err.to_string().contains("no agent signing key"));
     assert!(facade.mempool_transactions().is_empty());
 
+    // ADR-0032: an unwired paymaster fails closed with a typed error, never
+    // -32601 and never a fabricated sponsorship.
     for method in ["agent_sponsorTx", "agent_sponsorTransaction"] {
         let err = methods
             .execute_method(method, &session, Some(json!({})))
             .await
-            .expect_err("sponsorship stays a Stage 5 stub");
-        assert_eq!(err.json_rpc_code(), -32601);
-        assert!(err.to_string().contains("Stage 5 paymaster"));
+            .expect_err("sponsorship must fail closed without a paymaster");
+        assert_eq!(err.json_rpc_code(), -32021);
+        assert!(err.to_string().contains("paymaster backend is not wired"));
     }
 
     let err = methods

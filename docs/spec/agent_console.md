@@ -53,8 +53,10 @@ typed unavailable marker.
   `acp_settle`/`acp_revoke`/`batch`/`faucet`), height range. `agentId` and
   `counterparty` are symmetric filters in the indexer (`docs/spec/indexer.md`
   §4); the UI labels them accordingly rather than pretending directionality.
-- Sponsor activity has no producer before Stage 5 — shown as `available=false`,
-  never fabricated.
+- Sponsor activity is produced live by a successful S5-core-P06 / ADR-0032
+  `agent_sponsorTx` (kind `sponsor_tx`, sorted with the other indexed rows).
+  Rejects (`-32020/-32021/-32022`) and nodes without the live surface produce
+  **no** row — never a fabricated "sponsored" marker.
 
 ### 3.2 ACP inspector (`#/acp/:id`)
 
@@ -96,10 +98,15 @@ typed unavailable marker.
   browser signs the 32-byte challenge with RFC 6979 via pinned
   `@noble/curves`, checks that the recovered pubkey equals the entered one, and
   holds `SessionToken` in memory only (never localStorage/config/logs).
-- Write methods (`agent_signAndSubmitBatch`, `agent_acpSend`) require the user
-  to explicitly re-enter a bearer session token and confirm a warning; the UI
-  never auto-submits. Sponsor methods are registered stubs returning `-32601`
-  until Stage 5 and are rendered `NotImplemented`.
+- Write methods (`agent_signAndSubmitBatch`, `agent_acpSend` and, since
+  S5-core-P06, `agent_sponsorTx`, `agent_sponsorTransaction`,
+  `agent_getSponsorships`, `agent_revokeSponsorship`) require the user to
+  explicitly re-enter a bearer session token and confirm a warning; the UI
+  never auto-submits. Sponsor methods go through the real client: a genuine
+  `-32601` surfaces as typed `NotAvailable`, `-32020/-32021/-32022` as typed
+  paymaster errors. The `playground.notImplemented` catalogue key is retained
+  for genuinely unimplemented methods only; the full AA/fee UX closeout is
+  owned by S5-ui-P02, not this prompt.
 - Honesty markers passed through verbatim: `receipts_available=false`,
   `pending_available=false`, `fee_market_active` (false before SCIP-3,
   otherwise a real base fee + tip quote from `agent_estimateTaskCost`;

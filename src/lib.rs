@@ -1434,6 +1434,8 @@ pub async fn run_async() {
             mempool: Default::default(),
             sync: Default::default(),
             aa: Default::default(),
+            // S5-core-P06: `[paymaster]` absent in the migrated config → off.
+            paymaster: Default::default(),
             log_level: "info".into(),
             data_dir: exe_dir.join("data"),
             allow_grant_blocks: false,
@@ -1992,7 +1994,7 @@ pub async fn run_async() {
             .unwrap_or_else(|| Arc::new(UnavailableIndex) as Arc<dyn ActivityIndex>);
         #[cfg(not(all(feature = "rpc", feature = "indexer", feature = "net")))]
         let activity: Arc<dyn ActivityIndex> = Arc::new(UnavailableIndex);
-        let context = Arc::new(ApiContext::new_live(
+        let mut context = ApiContext::new_live(
             sessions,
             auth,
             challenges,
@@ -2003,7 +2005,19 @@ pub async fn run_async() {
             Arc::new(MetaBatchStore::new(Arc::clone(&engine))) as Arc<dyn BatchStore>,
             signer_mode,
             acp_relay,
-        ));
+        );
+        // ADR-0032: opt-in live paymaster. Disabled = no backend wired, so
+        // every sponsor method fails closed with a typed error.
+        if config.paymaster.enabled {
+            let quota = Arc::new(crate::storage::PaymasterQuota::new(Arc::clone(&engine)));
+            let paymaster = Arc::new(crate::blockchain::NodePaymaster::new(
+                Arc::clone(&node.blockchain),
+                quota,
+                config.paymaster.clone(),
+            ));
+            context = context.with_paymaster(paymaster);
+        }
+        let context = Arc::new(context);
         match AgentApiServer::new_live(agent_config, context).await {
             Ok(server) => {
                 let agent_shutdown = Arc::clone(&shutdown);

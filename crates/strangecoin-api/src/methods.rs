@@ -11,7 +11,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use secp256k1::ecdsa::{RecoverableSignature, RecoveryId};
-use secp256k1::{Message, PublicKey, Secp256k1};
+use secp256k1::{Message, PublicKey, Secp256k1, SecretKey};
+use strangecoin_core::aa::{
+    encode_paymaster_data, quota_window, sponsor_policy_allowed, sponsor_signing_bytes,
+    user_op_hash, validate_user_op_admission, verify_sponsor_signature, PaymasterError,
+    PaymasterSponsor, UserGasLimits, UserOperation, VALIDATE_USER_OP_GAS_LIMIT,
+};
 use strangecoin_core::batch::{derive_batch_txid, encode_execute, BatchEntry, MAX_BATCH_ENTRIES};
 use strangecoin_core::serialize::serialize_transaction;
 use strangecoin_core::types::{AgentId, CallTx, Transaction};
@@ -21,6 +26,7 @@ use crate::activity::ActivityIndex;
 use crate::backend::{BackendError, TxConfirmation};
 use crate::context::{derive_session_subkey, subkey_address, ApiContext, BatchRecord};
 use crate::error::{AgentError, AgentResult};
+use crate::paymaster::PaymasterBackend;
 use crate::session::{AgentSession, AgentSessionManager, SessionMetadata, SessionPermission};
 
 /// Method registry for the `agent_*` namespace.
@@ -77,12 +83,6 @@ impl AgentMethodImpl {
                 "agent_* live surface is not wired (enable [rpc] agent_enabled)".into(),
             )
         })
-    }
-
-    fn stale(&self) -> AgentResult<Value> {
-        Err(AgentError::NotImplemented(
-            "agent_sponsorTx not implemented until Stage 5 paymaster (ADR-0032)".into(),
-        ))
     }
 }
 
@@ -321,10 +321,11 @@ impl AgentMethod for AgentMethodImpl {
             MethodKind::GetNonce => self.get_nonce(session, params).await,
             MethodKind::EstimateTaskCost => self.estimate_task_cost(session, params).await,
             MethodKind::AcpSend => self.acp_send(params).await,
-            MethodKind::SponsorTx
-            | MethodKind::SponsorTransaction
-            | MethodKind::GetSponsorships
-            | MethodKind::RevokeSponsorship => self.stale(),
+            MethodKind::SponsorTx | MethodKind::SponsorTransaction => {
+                self.sponsor_tx(session, params).await
+            }
+            MethodKind::GetSponsorships => self.get_sponsorships(params).await,
+            MethodKind::RevokeSponsorship => self.revoke_sponsorship(params).await,
         }
     }
 }
@@ -924,6 +925,370 @@ struct TaskCostRequest {
     task_spec: Value,
     #[serde(default)]
     from: Option<String>,
+}
+
+// ---------------------------------------------------------------- sponsor (ADR-0032)
+
+#[derive(Clone, Debug, Deserialize)]
+struct SponsorUserOpRequest {
+    sender: String,
+    #[serde(default)]
+    nonce: u64,
+    /// Hex-encoded call data (the delegated `execute` payload).
+    call_data: String,
+    #[serde(default)]
+    validation_gas: Option<u64>,
+    #[serde(default)]
+    execution_gas: Option<u64>,
+    #[serde(default)]
+    max_fee_per_gas: Option<u64>,
+    #[serde(default)]
+    max_priority_fee_per_gas: Option<u64>,
+    #[serde(default)]
+    signature: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct SponsorRequest {
+    #[serde(default)]
+    paymaster_address: Option<String>,
+    #[serde(default)]
+    agent: Option<String>,
+    /// Spec §5.3 alias for `agent`.
+    #[serde(default)]
+    agent_id: Option<String>,
+    /// Hex selector or method name (empty = derive from calldata).
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    user_op: Option<SponsorUserOpRequest>,
+    /// Legacy shape from `docs/spec/agent_integration.md` §5.3.
+    #[serde(default)]
+    unsigned_tx: Option<Value>,
+}
+
+fn paymaster_error(err: PaymasterError) -> AgentError {
+    match err {
+        PaymasterError::QuotaExhausted { .. } => AgentError::QuotaExceeded(err.to_string()),
+        PaymasterError::Insolvent { .. } | PaymasterError::BelowFloor { .. } => {
+            AgentError::PaymasterInsolvent(err.to_string())
+        }
+        _ => AgentError::PolicyDenied(err.to_string()),
+    }
+}
+
+fn parse_hex_field(value: &Value, names: &[&str]) -> Option<String> {
+    names
+        .iter()
+        .find_map(|name| value.get(name).and_then(Value::as_str).map(str::to_string))
+}
+
+fn unsigned_tx_to_user_op(value: &Value) -> AgentResult<SponsorUserOpRequest> {
+    let sender = parse_hex_field(value, &["from", "sender"])
+        .ok_or_else(|| AgentError::InvalidParameters("unsigned_tx.from is required".into()))?;
+    let call_data = parse_hex_field(value, &["data", "callData", "call_data"])
+        .ok_or_else(|| AgentError::InvalidParameters("unsigned_tx.data is required".into()))?;
+    let num = |names: &[&str]| -> Option<u64> {
+        names.iter().find_map(|name| {
+            value
+                .get(*name)
+                .and_then(Value::as_u64)
+                .or_else(|| value.get(*name).and_then(Value::as_str)?.parse().ok())
+        })
+    };
+    Ok(SponsorUserOpRequest {
+        sender,
+        nonce: num(&["nonce"]).unwrap_or(0),
+        call_data,
+        validation_gas: num(&["validationGas", "validation_gas"]),
+        execution_gas: num(&["gas", "executionGas", "execution_gas"]),
+        max_fee_per_gas: num(&["maxFeePerGas", "max_fee_per_gas"]),
+        max_priority_fee_per_gas: num(&["maxPriorityFeePerGas", "max_priority_fee_per_gas"]),
+        signature: parse_hex_field(value, &["signature"]),
+    })
+}
+
+fn derive_paymaster_key(server_seed: &[u8; 32]) -> SecretKey {
+    let secp = Secp256k1::new();
+    let mut counter = 0u32;
+    loop {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(server_seed);
+        hasher.update(b"paymaster_v1");
+        hasher.update(&counter.to_le_bytes());
+        let digest = hasher.finalize();
+        if let Ok(key) = SecretKey::from_slice(digest.as_bytes()) {
+            let _ = PublicKey::from_secret_key(&secp, &key);
+            return key;
+        }
+        counter = counter.wrapping_add(1);
+    }
+}
+
+impl AgentMethodImpl {
+    /// ADR-0032: real sponsorship. Policy + quota + deposit floor are checked
+    /// before any UserOp is built, then a deterministic node paymaster key
+    /// signs the sponsor envelope and the op enters the isolated pool.
+    async fn sponsor_tx(
+        &self,
+        session: &AgentSession,
+        params: Option<Value>,
+    ) -> AgentResult<Value> {
+        let ctx = self.runtime()?;
+        let pm: Arc<dyn PaymasterBackend> = ctx.paymaster.clone().ok_or_else(|| {
+            AgentError::PaymasterInsolvent("paymaster backend is not wired".into())
+        })?;
+        let request: SponsorRequest = serde_json::from_value(object_params(params))
+            .map_err(|err| AgentError::InvalidParameters(err.to_string()))?;
+        let hints = SponsorHints {
+            agent: request.agent.clone().or(request.agent_id.clone()),
+            method: request.method.clone(),
+            paymaster: request.paymaster_address.clone(),
+        };
+        let (op_request, raw) = match (request.user_op.as_ref(), request.unsigned_tx.as_ref()) {
+            (Some(op), _) => (op.clone(), Value::Null),
+            (None, Some(raw)) => (unsigned_tx_to_user_op(raw)?, raw.clone()),
+            (None, None) => {
+                return Err(AgentError::InvalidParameters(
+                    "user_op or unsigned_tx required".into(),
+                ))
+            }
+        };
+        self.sponsor_tx_from_request(session, pm, &op_request, &raw, &hints)
+            .await
+    }
+
+    async fn sponsor_tx_from_request(
+        &self,
+        session: &AgentSession,
+        pm: Arc<dyn PaymasterBackend>,
+        op_request: &SponsorUserOpRequest,
+        raw: &Value,
+        hints: &SponsorHints,
+    ) -> AgentResult<Value> {
+        let ctx = self.runtime()?;
+        let agent = hints
+            .agent
+            .clone()
+            .unwrap_or_else(|| hex::encode(session.agent_id.0));
+
+        let chain_id = ctx.backend.chain_id();
+        let height = (ctx.height_now)();
+        let window = quota_window(height, pm.window_blocks());
+
+        let call_data = hex::decode(op_request.call_data.trim_start_matches("0x"))
+            .map_err(|_| AgentError::InvalidParameters("call_data must be hex".into()))?;
+        let method = parse_method(&hints.method.clone().unwrap_or_else(|| {
+            raw.get("method")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    if call_data.len() >= 4 {
+                        hex::encode(&call_data[..4])
+                    } else {
+                        String::new()
+                    }
+                })
+        }))?;
+        let validation = op_request
+            .validation_gas
+            .unwrap_or(VALIDATE_USER_OP_GAS_LIMIT);
+        let execution = op_request.execution_gas.unwrap_or(0);
+        let gas = validation.saturating_add(execution);
+        let max_fee = op_request.max_fee_per_gas.unwrap_or(0);
+        let tip = op_request.max_priority_fee_per_gas.unwrap_or(0);
+
+        sponsor_policy_allowed(
+            pm.whitelist(),
+            pm.allowed_methods(),
+            &method,
+            gas,
+            pm.max_gas_per_op(),
+            &agent,
+        )
+        .map_err(paymaster_error)?;
+        let used = pm
+            .consume_quota(&agent, height)
+            .map_err(AgentError::QuotaExceeded)?;
+        let paymaster = hints
+            .paymaster
+            .clone()
+            .unwrap_or_else(|| pm.contract().to_string());
+        let deposit = pm.deposit(&paymaster);
+        if deposit < gas || deposit < pm.floor() {
+            return Err(AgentError::PaymasterInsolvent(format!(
+                "deposit {deposit} below required {gas} / floor {}",
+                pm.floor()
+            )));
+        }
+
+        let signature = hex::decode(
+            op_request
+                .signature
+                .as_deref()
+                .unwrap_or("")
+                .trim_start_matches("0x"),
+        )
+        .map_err(|_| AgentError::InvalidParameters("user signature must be hex".into()))?;
+        let mut op = UserOperation {
+            sender: op_request.sender.clone(),
+            nonce: op_request.nonce,
+            init_code: Vec::new(),
+            call_data,
+            gas_limits: UserGasLimits {
+                validation,
+                execution,
+            },
+            max_fee_per_gas: max_fee,
+            max_priority_fee_per_gas: tip,
+            paymaster_and_data: Vec::new(),
+            signature,
+        };
+        let hash = user_op_hash(&op);
+
+        let paymaster_key = derive_paymaster_key(&ctx.config.effective_subkey_seed());
+        let signer_address = subkey_address(&paymaster_key, chain_id)?;
+        let digest = blake3::hash(&sponsor_signing_bytes(&hash, &agent, window));
+        let secp = Secp256k1::new();
+        let recoverable = secp.sign_ecdsa_recoverable(
+            &Message::from_digest_slice(digest.as_bytes())
+                .map_err(|err| AgentError::InternalError(err.to_string()))?,
+            &paymaster_key,
+        );
+        let (id, compact) = recoverable.serialize_compact();
+        let mut sponsor_signature = [0u8; 65];
+        sponsor_signature[..64].copy_from_slice(&compact);
+        sponsor_signature[64] = id.to_i32() as u8;
+
+        let mut policy = signer_address.as_bytes().to_vec();
+        policy.extend_from_slice(&method);
+        op.paymaster_and_data =
+            encode_paymaster_data(&paymaster, window, sponsor_signature, &policy)
+                .map_err(paymaster_error)?;
+
+        // Defensive self-check: the produced signature must recover to the
+        // deterministic node paymaster identity. Never emit an unverifiable
+        // sponsor envelope.
+        let check = PaymasterSponsor {
+            address: signer_address.clone(),
+            window,
+            signature: sponsor_signature,
+            policy: Vec::new(),
+        };
+        if !verify_sponsor_signature(&check, &hash, &agent, chain_id) {
+            return Err(AgentError::PolicyDenied(
+                "sponsor signature self-check failed".into(),
+            ));
+        }
+
+        let fee = ctx
+            .backend
+            .current_fee()
+            .unwrap_or(crate::backend::FeeQuote {
+                base_fee_per_gas: 0,
+                suggested_tip_per_gas: 0,
+                active: false,
+            });
+        validate_user_op_admission(&op, fee.base_fee_per_gas, fee.active, deposit).map_err(
+            |err| match err {
+                strangecoin_core::UserOpError::PaymasterInsolvent { .. } => {
+                    AgentError::PaymasterInsolvent(err.to_string())
+                }
+                other => AgentError::PolicyDenied(other.to_string()),
+            },
+        )?;
+
+        let id = ctx
+            .backend
+            .submit_user_op(op)
+            .map_err(|err| AgentError::TransactionValidation(err.to_string()))?;
+        let sponsorship_id = format!("spon_{}", &hex::encode(hash)[..16]);
+        let record = serde_json::json!({
+            "sponsorship_id": sponsorship_id,
+            "user_op_hash": hex::encode(hash),
+            "pool_id": hex::encode(id),
+            "agent": agent,
+            "paymaster": paymaster,
+            "signer": signer_address,
+            "height": height,
+            "window": window,
+            "quota_used": used,
+            "status": "pooled",
+        });
+        ctx.sponsorships
+            .write()
+            .await
+            .insert(hex::encode(hash), record.clone());
+        Ok(record)
+    }
+
+    async fn get_sponsorships(&self, params: Option<Value>) -> AgentResult<Value> {
+        let ctx = self.runtime()?;
+        let params = object_params(params);
+        let agent_filter = params
+            .get("agent")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let rows: Vec<Value> = ctx
+            .sponsorships
+            .read()
+            .await
+            .values()
+            .filter(|row| match &agent_filter {
+                Some(agent) => row.get("agent").and_then(Value::as_str) == Some(agent.as_str()),
+                None => true,
+            })
+            .cloned()
+            .collect();
+        Ok(serde_json::json!({ "sponsorships": rows }))
+    }
+
+    async fn revoke_sponsorship(&self, params: Option<Value>) -> AgentResult<Value> {
+        let ctx = self.runtime()?;
+        let params = object_params(params);
+        let id = params
+            .get("sponsorship_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| AgentError::InvalidParameters("sponsorship_id is required".into()))?;
+        let mut store = ctx.sponsorships.write().await;
+        let key = store
+            .iter()
+            .find(|(_, row)| row.get("sponsorship_id").and_then(Value::as_str) == Some(id))
+            .map(|(key, _)| key.clone())
+            .ok_or_else(|| AgentError::SponsorshipNotFound(id.to_string()))?;
+        store.remove(&key);
+        Ok(serde_json::json!({ "revoked": true, "sponsorship_id": id }))
+    }
+}
+
+struct SponsorHints {
+    agent: Option<String>,
+    method: Option<String>,
+    paymaster: Option<String>,
+}
+
+fn parse_method(value: &str) -> AgentResult<[u8; 4]> {
+    let trimmed = value.trim_start_matches("0x");
+    if trimmed.len() == 8 {
+        let bytes = hex::decode(trimmed)
+            .map_err(|_| AgentError::InvalidParameters("method selector must be hex".into()))?;
+        return bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| AgentError::InvalidParameters("method must be 4 bytes".into()));
+    }
+    // Spec §5.3 accepts a plain ABI method name; derive its selector with the
+    // canonical ABI helper (no hand-written hashing).
+    if !trimmed.is_empty()
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Ok(strangecoin_core::abi::method_selector(trimmed, &[]));
+    }
+    Err(AgentError::InvalidParameters(
+        "method must be a 4-byte hex selector or an ABI method name".into(),
+    ))
 }
 
 #[cfg(test)]

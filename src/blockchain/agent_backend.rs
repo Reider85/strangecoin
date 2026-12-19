@@ -77,6 +77,14 @@ impl AgentBackend for BlockchainFacade {
         Ok(id)
     }
 
+    fn submit_user_op(
+        &self,
+        op: strangecoin_core::UserOperation,
+    ) -> Result<[u8; 32], BackendError> {
+        BlockchainFacade::submit_user_op(self, op)
+            .map_err(|err| BackendError::Rejected(err.to_string()))
+    }
+
     fn tx_confirmation(&self, txid_hex: &str) -> Result<TxConfirmation, BackendError> {
         let raw = txid_hex.strip_prefix("0x").unwrap_or(txid_hex);
         let bytes =

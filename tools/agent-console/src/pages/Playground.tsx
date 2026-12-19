@@ -15,14 +15,15 @@ const READ_METHODS = [
   'agent_getBatchReceipts',
   'agent_estimateTaskCost',
 ];
-const WRITE_METHODS = ['agent_signAndSubmitBatch', 'agent_acpSend'];
-const STUB_METHODS = [
+const WRITE_METHODS = [
+  'agent_signAndSubmitBatch',
+  'agent_acpSend',
   'agent_sponsorTx',
   'agent_sponsorTransaction',
   'agent_getSponsorships',
   'agent_revokeSponsorship',
 ];
-const METHODS = [...READ_METHODS, ...WRITE_METHODS, ...STUB_METHODS];
+const METHODS = [...READ_METHODS, ...WRITE_METHODS];
 
 function describe(err: unknown): string {
   return err instanceof ApiFailure ? `${err.code}: ${err.message}` : String(err);
@@ -81,10 +82,6 @@ export function Playground() {
     setError(null);
     setResult(null);
     const selected = method();
-    if (STUB_METHODS.includes(selected)) {
-      setError(t('playground.notImplemented'));
-      return;
-    }
     if (WRITE_METHODS.includes(selected) && manualBearer().trim().length === 0) {
       setError(t('playground.warning'));
       return;

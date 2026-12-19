@@ -45,6 +45,7 @@ pub mod event_index;
 #[cfg(feature = "explorer")]
 pub mod explorer;
 pub mod methods;
+pub mod paymaster;
 pub mod rate_limit;
 pub mod sc;
 pub mod server;

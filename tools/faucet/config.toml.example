@@ -25,3 +25,9 @@ allowed_origins = ["http://127.0.0.1:3000"]
 # overwrites X-Forwarded-For; CIDRs must be loopback-only (see docs/spec/faucet.md).
 trusted_proxy_headers = false
 trusted_proxy_cidrs = []
+# S5-core-P06 (ADR-0032) — `faucet fund-paymaster` deposits into the paymaster
+# contract with the faucet's own hot wallet (testnet/regtest only, like /fund).
+# Loosely validated: non-empty, <= 80 bytes, no whitespace, sc1/tsc1/rsc1 or 0x.
+paymaster_address = "sc1paymaster"
+# Value credited on-chain via sc.value() when --amount is omitted (must be > 0).
+paymaster_deposit_amount = 1000

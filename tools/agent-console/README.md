@@ -45,5 +45,10 @@ The playground signs a session challenge in memory with an RFC 6979
 secp256k1 signature (`@noble/curves`) and builds the matching bearer token
 (`@noble/hashes/blake3`). Secrets and tokens are never written to config,
 localStorage or logs. Write methods require an explicitly pasted session token
-and a warning confirmation; sponsor methods remain typed `-32601` stubs until
-Stage 5 paymaster.
+and a warning confirmation. Since S5-core-P06 / ADR-0032 the sponsor methods
+(`agent_sponsorTx`, `agent_sponsorTransaction`, `agent_getSponsorships`,
+`agent_revokeSponsorship`) run through the real client in the same write flow;
+a node without the live surface still answers typed `-32601` (surfaced as
+`NotAvailable`), and `-32020/-32021/-32022` are typed paymaster errors. The
+`playground.notImplemented` catalogue key is retained for genuinely
+unimplemented methods only. Full AA/fee UX closeout stays with S5-ui-P02.

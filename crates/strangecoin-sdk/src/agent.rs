@@ -7,9 +7,10 @@
 //! is never passed to an operator/node signing path (invariant #26).
 //!
 //! `AgentClient` is a thin convenience layer over the `agent_*` JSON-RPC
-//! namespace. The node server is wired in AI-P06; until then every call maps
-//! a `-32601 MethodNotFound` to a typed `NotAvailable` error instead of
-//! returning fabricated data (honesty rule).
+//! namespace. The node server is wired in AI-P06; a `-32601 MethodNotFound`
+//! maps to a typed `NotAvailable` error instead of returning fabricated data
+//! (honesty rule). S5-core-P06 / ADR-0032 turns the sponsor methods live and
+//! maps `-32020/-32021/-32022` to typed paymaster errors.
 
 use std::path::Path;
 
@@ -174,6 +175,18 @@ impl AgentClient {
             Err(SdkError::Rpc { code: -32601, .. }) => Err(SdkError::NotAvailable(format!(
                 "{method}: node does not expose agent_* JSON-RPC (AI-P06)"
             ))),
+            Err(SdkError::Rpc {
+                code: -32020,
+                message,
+            }) => Err(SdkError::SponsorQuotaExceeded(message)),
+            Err(SdkError::Rpc {
+                code: -32021,
+                message,
+            }) => Err(SdkError::PaymasterInsolvent(message)),
+            Err(SdkError::Rpc {
+                code: -32022,
+                message,
+            }) => Err(SdkError::SponsorPolicyDenied(message)),
             Err(err) => Err(err),
         }
     }
@@ -231,12 +244,27 @@ impl AgentClient {
             .collect()
     }
 
-    /// Sponsored transactions are an explicit Stage 5 stub (ADR-0032). The
-    /// SDK does not make a node call and never reports a fake txid.
-    pub async fn sponsor_tx(&self, _request: Value) -> Result<Value> {
-        Err(SdkError::NotAvailable(
-            "agent_sponsorTx: Stage 5 paymaster (ADR-0032)".into(),
-        ))
+    /// Live S5-core-P06 paymaster sponsorship (ADR-0032). The node returns
+    /// `{user_op_hash, sponsorship_id, status}`; typed -32020/-32021/-32022
+    /// failures are mapped by `agent_call`, while -32601 stays `NotAvailable`
+    /// for a node without the live `agent_*` surface.
+    pub async fn sponsor_tx(&self, request: Value) -> Result<Value> {
+        self.agent_call("agent_sponsorTx", json!([request])).await
+    }
+
+    pub async fn sponsor_transaction(&self, request: Value) -> Result<Value> {
+        self.agent_call("agent_sponsorTransaction", json!([request]))
+            .await
+    }
+
+    pub async fn get_sponsorships(&self, request: Value) -> Result<Value> {
+        self.agent_call("agent_getSponsorships", json!([request]))
+            .await
+    }
+
+    pub async fn revoke_sponsorship(&self, request: Value) -> Result<Value> {
+        self.agent_call("agent_revokeSponsorship", json!([request]))
+            .await
     }
 }
 

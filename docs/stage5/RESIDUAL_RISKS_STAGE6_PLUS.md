@@ -9,9 +9,15 @@
    Stage 6+ (inclusion lists are PoS-phase / Stage 7+ in ROADMAP).
 2. **Global bundler/paymaster reputation and slashing**: v1 is local,
    height-based and bounded by pool caps; slashing requires PoS (Stage 7).
-3. **On-chain paymaster + postOp accounting**: ADR-0032 / `S5-core-P06`.
-   The token-paymaster WAT is a v1 stub that traps (typed failure), and
-   `agent_sponsorTx` remains a typed stub until P06.
+3. **On-chain paymaster + postOp accounting**: ADR-0032 / `S5-core-P06`
+   delivers the live sponsor RPC (`agent_sponsorTx` and the three helper
+   methods) with quota/rate/solvency-floor admission, typed
+   `-32020/-32021/-32022` errors and indexed `sponsor_tx` activity rows.
+   Residual: the WASM paymaster enforces deposit/withdraw and signature-checked
+   withdrawal on-chain, while sponsor-signature verification and quota are
+   enforced at admission (`src/**`, `crates/strangecoin-api/**`); global
+   cross-agent quota/reputation and slashing remain Stage 6+/7 work. Full
+   AA/fee UX is S5-ui-P02.
 4. **Session-key / social-recovery policy sophistication**: the examples
    enforce a height TTL + selector scope and a guardian threshold over
    pre-verified approvals; arbitrary validator modules and key rotation are

@@ -371,13 +371,22 @@ mod tests {
     }
 
     #[test]
-    fn default_backend_supplies_seven_stub_aware_rows() {
+    fn default_backend_supplies_seven_live_rows() {
         let screen = AgentActivityScreen::new();
         assert_eq!(screen.activities().len(), 7);
         assert!(screen
             .activities()
             .iter()
-            .any(|item| !item.available && item.txid.is_none()));
+            .all(|item| item.available && item.txid.is_some()));
+        let sponsor = screen
+            .activities()
+            .iter()
+            .find(|item| item.event_type == ActivityEventType::SponsorTx)
+            .expect("sponsor row");
+        assert_eq!(
+            sponsor.txid.as_deref(),
+            Some("0x0000000000000000000000000000000000000000000000000000000000000006")
+        );
         assert!(screen
             .activities()
             .windows(2)

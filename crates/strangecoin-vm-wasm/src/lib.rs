@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use strangecoin_core::aa::{
-    decode_bundle, encode_user_op, validate_user_op_selector, UserOperation,
-    VALIDATE_USER_OP_GAS_LIMIT,
+    decode_bundle, encode_user_op, parse_paymaster_data, post_op_settle, validate_user_op_selector,
+    UserOperation, PAYMASTER_DEPOSIT_FLOOR, VALIDATE_USER_OP_GAS_LIMIT,
 };
 use strangecoin_core::abi::ContractAbi;
 use strangecoin_core::address::is_precompile_address;
+use strangecoin_core::state::ContractStorageMap;
 use strangecoin_core::types::AccountState;
 use strangecoin_core::vm::limits::{MAX_CALL_DEPTH, MAX_STACK_HEIGHT};
 use strangecoin_core::vm::{
@@ -137,25 +138,29 @@ impl WasmiExecutor {
     /// consume unbounded block gas during validation. No state writes from a
     /// validation frame are committed — the child uses `read_only = true` and
     /// its storage overlay is discarded on return.
-    fn validate_user_ops(&self, ctx: &ExecutionContext) -> Result<(), WasmiError> {
+    fn validate_user_ops(
+        &self,
+        ctx: &ExecutionContext,
+    ) -> Result<(Vec<UserOperation>, Vec<u64>), WasmiError> {
         let ops = decode_bundle(&ctx.input)
             .map_err(|err| WasmiError::UserOpValidation(format!("bad bundle: {err}")))?;
+        let mut actual_gases = Vec::with_capacity(ops.len());
         for op in &ops {
-            self.validate_one_user_op(ctx, op)?;
+            actual_gases.push(self.validate_one_user_op(ctx, op)?);
         }
-        Ok(())
+        Ok((ops, actual_gases))
     }
 
     fn validate_one_user_op(
         &self,
         ctx: &ExecutionContext,
         op: &UserOperation,
-    ) -> Result<(), WasmiError> {
+    ) -> Result<u64, WasmiError> {
         let code = match self.code.get(&op.sender) {
             Some(code) => code,
             // A not-yet-deployed account (initCode path) has no validator yet;
             // the bundler/EntryPoint handles deployment separately.
-            None if !op.init_code.is_empty() => return Ok(()),
+            None if !op.init_code.is_empty() => return Ok(op.gas_limits.validation),
             None => {
                 return Err(WasmiError::UserOpValidation(format!(
                     "no account code for sender {}",
@@ -201,7 +206,68 @@ impl WasmiExecutor {
                 op.sender
             )));
         }
-        Ok(())
+        Ok(outcome.result.gas_used)
+    }
+
+    /// ADR-0032 §5: same-block `postOp` settlement. Sponsored operations carry
+    /// an opaque paymaster envelope; the sponsor's on-chain deposit (41-byte
+    /// `balance || pubkey` record under `blake3(address)`) is credited when
+    /// validation used less than declared gas and debited when it used more.
+    /// Integer arithmetic only; a missing record, an insolvent debit or a
+    /// post-settlement drop below the consensus floor fails closed.
+    fn settle_paymasters(
+        &self,
+        ctx: &ExecutionContext,
+        ops: &[UserOperation],
+        actual_gases: &[u64],
+    ) -> Result<ContractStorageMap, WasmiError> {
+        let mut overlay: ContractStorageMap = HashMap::new();
+        for (op, actual) in ops.iter().zip(actual_gases.iter().copied()) {
+            if op.paymaster_and_data.is_empty() {
+                continue;
+            }
+            let sponsor = parse_paymaster_data(&op.paymaster_and_data)
+                .map_err(|err| WasmiError::UserOpValidation(format!("bad sponsor hook: {err}")))?;
+            let key = *blake3::hash(op.sender.as_bytes()).as_bytes();
+            let record = ctx
+                .storage
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&sponsor.address)
+                .and_then(|storage| storage.get(&key))
+                .cloned()
+                .ok_or_else(|| {
+                    WasmiError::UserOpValidation(format!(
+                        "paymaster {} has no on-chain deposit",
+                        sponsor.address
+                    ))
+                })?;
+            if record.len() < 8 {
+                return Err(WasmiError::UserOpValidation(
+                    "corrupt paymaster deposit record".into(),
+                ));
+            }
+            let mut balance_bytes = [0u8; 8];
+            balance_bytes.copy_from_slice(&record[..8]);
+            let deposit = u64::from_le_bytes(balance_bytes);
+            let declared = op.gas_limits.validation;
+            let settlement = post_op_settle(
+                deposit,
+                declared,
+                actual,
+                op.effective_tip(ctx.block.base_fee_per_gas),
+                PAYMASTER_DEPOSIT_FLOOR,
+            )
+            .map_err(|err| WasmiError::UserOpValidation(format!("postOp failed: {err}")))?;
+            let mut updated = Vec::with_capacity(record.len());
+            updated.extend_from_slice(&settlement.deposit_after.to_le_bytes());
+            updated.extend_from_slice(&record[8..]);
+            overlay
+                .entry(sponsor.address.clone())
+                .or_default()
+                .insert(key, updated);
+        }
+        Ok(overlay)
     }
 
     fn execute_precompile(&self, ctx: &ExecutionContext) -> Result<ExecutionResult, WasmiError> {
@@ -220,15 +286,17 @@ impl WasmiExecutor {
                 if out.gas_used > ctx.gas_limit {
                     return Err(WasmiError::OutOfFuel);
                 }
+                let mut storage_overlay = HashMap::new();
                 if ctx.callee == "0x08" && ctx.depth == 0 {
-                    self.validate_user_ops(ctx)?;
+                    let (ops, actual_gases) = self.validate_user_ops(ctx)?;
+                    storage_overlay = self.settle_paymasters(ctx, &ops, &actual_gases)?;
                 }
                 Ok(ExecutionResult {
                     gas_used: out.gas_used,
                     logs: Vec::new(),
                     status: TxStatus::Success,
                     return_data: out.output,
-                    storage_overlay: HashMap::new(),
+                    storage_overlay,
                     value_transfers: entry_transfer(),
                 })
             }

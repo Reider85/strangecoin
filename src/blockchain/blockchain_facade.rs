@@ -97,9 +97,8 @@ pub struct Blockchain {
     /// Separate UserOperation pool — never read by plain block assembly
     /// (candidate invariant #32).
     pub(crate) userop_mempool: crate::mempool::userop::UserOperationMempool,
-    /// Paymaster solvency ledger (v1, node-side). Deposits are recorded before
-    /// inclusion; ADR-0032 moves them into the on-chain paymaster contract.
-    pub(crate) paymaster_deposits: std::collections::HashMap<String, u64>,
+    /// ADR-0032: no node-side deposit ledger. Solvency reads the on-chain
+    /// paymaster contract storage (`blake3(agent)` -> `balance || pubkey`).
     /// Optional bundler signing key. Without one the bundler stays idle —
     /// no unsigned "system" transaction is ever fabricated.
     pub(crate) bundler_key: Option<secp256k1::SecretKey>,
@@ -311,7 +310,6 @@ impl BlockchainFacade {
             sealed_announcer: None,
             aa_mode: false,
             userop_mempool: crate::mempool::userop::UserOperationMempool::new(),
-            paymaster_deposits: std::collections::HashMap::new(),
             bundler_key: None,
         };
 
@@ -743,14 +741,27 @@ impl BlockchainFacade {
         self.inner.write().expect(BLOCKCHAIN_LOCK).bundler_key = key;
     }
 
-    /// v1 paymaster deposit ledger (devnet/test seam). Records the recorded
-    /// deposit used by the solvency pre-check (#33).
-    pub fn set_paymaster_deposit(&self, address: String, amount: u64) {
-        self.inner
-            .write()
-            .expect(BLOCKCHAIN_LOCK)
-            .paymaster_deposits
-            .insert(address, amount);
+    /// DEVNET/TEST seam: seed an on-chain paymaster deposit. The record is the
+    /// same `balance:u64 LE || pubkey:33` value the WASM paymaster contract
+    /// writes at key `blake3(address)` (ADR-0032 §2).
+    pub fn seed_paymaster_deposit(
+        &self,
+        paymaster: &str,
+        agent: &str,
+        amount: u64,
+        pubkey: [u8; 33],
+    ) {
+        let key = *blake3::hash(agent.as_bytes()).as_bytes();
+        let mut bc = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        let slots = bc
+            .balances
+            .contract_storage_mut()
+            .entry(paymaster.to_string())
+            .or_default();
+        let mut record = Vec::with_capacity(41);
+        record.extend_from_slice(&amount.to_le_bytes());
+        record.extend_from_slice(&pubkey);
+        slots.insert(key, record);
     }
 
     /// DEVNET ONLY: set the tip header's base fee for fee-market tests. Never
@@ -771,13 +782,20 @@ impl BlockchainFacade {
         Ok(())
     }
 
-    pub fn paymaster_deposit(&self, address: &str) -> u64 {
-        self.inner
-            .read()
-            .expect(BLOCKCHAIN_LOCK)
-            .paymaster_deposits
-            .get(address)
-            .copied()
+    /// On-chain deposit of `agent` at `paymaster` (ADR-0032 §2). Zero when no
+    /// contract record exists — solvency then fails closed at admission.
+    pub fn paymaster_deposit(&self, paymaster: &str, agent: &str) -> u64 {
+        let key = *blake3::hash(agent.as_bytes()).as_bytes();
+        self.state_snapshot()
+            .contract_storage()
+            .get(paymaster)
+            .and_then(|slots| slots.get(&key))
+            .and_then(|record| record.get(..8))
+            .map(|bytes| {
+                let mut value = [0u8; 8];
+                value.copy_from_slice(bytes);
+                u64::from_le_bytes(value)
+            })
             .unwrap_or(0)
     }
 
@@ -804,9 +822,29 @@ impl BlockchainFacade {
             });
         }
         let base_fee = bc.chain.last().map(|tip| tip.base_fee_per_gas).unwrap_or(0);
-        let deposit = strangecoin_core::aa::paymaster_address(&op)
-            .and_then(|addr| bc.paymaster_deposits.get(&addr).copied())
-            .unwrap_or(0);
+        // ADR-0032: read the deposit from on-chain contract storage. A broken
+        // sponsor envelope yields 0, so admission fails closed (#33).
+        let deposit = if op.paymaster_and_data.is_empty() {
+            0
+        } else {
+            match strangecoin_core::aa::parse_paymaster_data(&op.paymaster_and_data) {
+                Ok(sponsor) => {
+                    let key = *blake3::hash(op.sender.as_bytes()).as_bytes();
+                    bc.balances
+                        .contract_storage()
+                        .get(&sponsor.address)
+                        .and_then(|slots| slots.get(&key))
+                        .and_then(|record| record.get(..8))
+                        .map(|bytes| {
+                            let mut value = [0u8; 8];
+                            value.copy_from_slice(bytes);
+                            u64::from_le_bytes(value)
+                        })
+                        .unwrap_or(0)
+                }
+                Err(_) => 0,
+            }
+        };
         let ctx = UserOpAdmission {
             base_fee,
             fee_active: version >= FEE_MARKET_CONSENSUS_VERSION,

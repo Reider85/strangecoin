@@ -354,7 +354,7 @@ Takes `txid` parameter (navigated from Wallet History row click).
   - `ACP_SETTLE` (released/received)
   - `ACP_REVOKE` (refunded/refunded-by)
   - `batched_tx` (submitted, with N txids)
-  - `sponsor_tx` (stub status)
+  - `sponsor_tx` (live since S5-core-P06 / ADR-0032; deterministic txid)
   - `transfer` (sent/received)
 - Click → tx detail (UI-P04) or ACP message detail modal (negotiate/task/
   settle/revoke with all fields).
@@ -488,8 +488,10 @@ screen, and reviewed in PR review.
   be announced, not inferred from a missing panel.
 - **Agent Activity** — filter changes update the feed without a page load;
   the screen reader must announce the new match count. The ACP detail modal
-  (opened from a stub row) must trap and restore focus, and stub markers must
-  be read as text ("stub - live source unavailable").
+  (opened from an unavailable/legacy-index row) must trap and restore focus,
+  and stub markers must be read as text ("stub - live source unavailable").
+  `sponsor_tx` rows are live (deterministic txid) since S5-core-P06 / ADR-0032;
+  the full AA/fee UX remains owned by S5-ui-P02.
 - **Settings** — Save-and-Restart confirmation and all fail-closed operator
   errors (ban/unban, seed, MCP/ACP toggles, config validation) must be
   announced as text. The Operator/Agent keystore tabs must expose their names

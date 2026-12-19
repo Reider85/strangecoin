@@ -43,6 +43,8 @@ pub enum FaucetError {
     InvalidAddress(String),
     #[error("agent funding failed: {0}")]
     Agent(String),
+    #[error("paymaster funding failed: {0}")]
+    Paymaster(String),
 }
 
 impl FaucetError {
@@ -57,6 +59,7 @@ impl FaucetError {
             Self::WalletLow { .. } => "wallet_low",
             Self::InvalidAddress(_) => "invalid_address",
             Self::Agent(_) => "agent_funding_failed",
+            Self::Paymaster(_) => "paymaster_funding_failed",
             Self::Rpc(_) | Self::Io(_) | Self::Storage(_) => "upstream_unavailable",
             Self::Wallet(_) | Self::Core(_) | Self::Json(_) | Self::Hex(_) => "internal_error",
         }

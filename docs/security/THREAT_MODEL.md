@@ -1507,7 +1507,7 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 
 | Risk | Deferred To | Mitigation Status (Stage 4) | Impact |
 |------|-------------|-----------------------------|--------|
-| Paymaster / AA / social recovery (V-23) | Stage 5 | `agent_sponsorTx` и stubs → typed `-32601`; no bundler/paymaster | Medium |
+| Paymaster / AA / social recovery (V-23) | Stage 5 | Historical Stage 4 snapshot: `agent_sponsorTx` и stubs → typed `-32601`; no bundler/paymaster. S5-core-P05/P06 закрыли AA + live paymaster (ADR-0041/0032); актуальный статус — `docs/stage5/THREAT_MODEL_STAGE5.md` | Medium |
 | EIP-1559 dynamic base fee / fee split (#20) | Stage 5 (SCIP) | fee=0, degenerate; `FEE_SC_PER_GAS = 0` | Medium |
 | Threshold encryption mempool (V-08/V-10) | Stage 5 | Нет скрытия tx до включения | Medium |
 | Mobile UI / Go/Java/C++ SDK | Stage 5+ | Только web SPA + Rust/TS/Python SDK | Low |

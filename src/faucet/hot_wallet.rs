@@ -157,6 +157,35 @@ impl HotWallet {
         );
         ledger.submit(&raw).await
     }
+
+    /// S5-core-P06 (ADR-0032): sign a value-bearing `Call` with an explicit
+    /// nonce — the paymaster deposit path. Same key/derivation and raw-tx
+    /// encoding as `fund_with_nonce`; never touches node keys.
+    pub async fn call_with_nonce(
+        &self,
+        ledger: &Ledger,
+        to: &str,
+        data: Vec<u8>,
+        value: u64,
+        gas_limit: u64,
+        nonce: u64,
+    ) -> Result<String, FaucetError> {
+        if gas_limit == 0 {
+            return Err(FaucetError::Config(
+                "call gas_limit must be positive".into(),
+            ));
+        }
+        let from = self.address()?;
+        let mut transaction =
+            Transaction::call(&from, to, data, value, gas_limit, nonce, self.chain_id);
+        self.keystore
+            .sign_transaction(&mut transaction, &self.derivation_path)?;
+        let raw = format!(
+            "0x{}",
+            hex::encode(serialize_transaction_signed(&transaction))
+        );
+        ledger.submit(&raw).await
+    }
 }
 
 pub fn keystore_address(keystore: &HdKeystore, chain_id: u32) -> Result<String, FaucetError> {

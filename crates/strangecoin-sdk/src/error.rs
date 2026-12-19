@@ -38,6 +38,12 @@ pub enum SdkError {
     SettlementNotWired(String),
     #[error("session error: {0}")]
     Session(String),
+    #[error("sponsor quota exceeded: {0}")]
+    SponsorQuotaExceeded(String),
+    #[error("paymaster insolvent: {0}")]
+    PaymasterInsolvent(String),
+    #[error("sponsor policy denied: {0}")]
+    SponsorPolicyDenied(String),
     #[error("{0}")]
     Other(String),
 }

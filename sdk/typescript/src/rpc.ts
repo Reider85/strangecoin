@@ -129,8 +129,21 @@ export class RpcClient {
     try {
       return await this.call(method, params, bearer);
     } catch (error) {
-      if (error instanceof SdkError && error.code === -32601) {
-        throw new SdkError('NotAvailable', `${method}: node has no agent_* surface`, -32601);
+      if (error instanceof SdkError) {
+        if (error.code === -32601) {
+          throw new SdkError('NotAvailable', `${method}: node has no agent_* surface`, -32601);
+        }
+        // S5-core-P06 / ADR-0032: typed paymaster failures; a genuine -32601
+        // still maps to NotAvailable (no fabricated sponsorship).
+        if (error.code === -32020) {
+          throw new SdkError('SponsorQuotaExceeded', error.message, error.code);
+        }
+        if (error.code === -32021) {
+          throw new SdkError('PaymasterInsolvent', error.message, error.code);
+        }
+        if (error.code === -32022) {
+          throw new SdkError('SponsorPolicyDenied', error.message, error.code);
+        }
       }
       throw error;
     }
@@ -154,6 +167,34 @@ export class RpcClient {
     bearer?: string,
   ): Promise<JsonRpcValue> {
     return this.agentCall('agent_signAndSubmitBatch', [request], bearer);
+  }
+
+  /** S5-core-P06 / ADR-0032: live paymaster sponsorship.
+   * The node returns `{user_op_hash, sponsorship_id, status}`; -32020/-32021/-32022
+   * are typed by `agentCall`, and -32601 stays NotAvailable. */
+  async sponsorTx(request: JsonRpcValue, bearer?: string): Promise<JsonRpcValue> {
+    return this.agentCall('agent_sponsorTx', [request], bearer);
+  }
+
+  async sponsorTransaction(
+    request: JsonRpcValue,
+    bearer?: string,
+  ): Promise<JsonRpcValue> {
+    return this.agentCall('agent_sponsorTransaction', [request], bearer);
+  }
+
+  async getSponsorships(
+    request: JsonRpcValue,
+    bearer?: string,
+  ): Promise<JsonRpcValue> {
+    return this.agentCall('agent_getSponsorships', [request], bearer);
+  }
+
+  async revokeSponsorship(
+    request: JsonRpcValue,
+    bearer?: string,
+  ): Promise<JsonRpcValue> {
+    return this.agentCall('agent_revokeSponsorship', [request], bearer);
   }
 }
 

@@ -505,6 +505,86 @@ pub struct AaConfig {
     pub bundler_enabled: bool,
 }
 
+/// Paymaster operator surface (S5-core-P06, ADR-0032 `[paymaster]`).
+///
+/// Opt-in (`enabled = false`): agent sponsorship stays fail-closed until an
+/// operator explicitly configures a contract and restarts the node (never a
+/// live toggle). Quota windows are height-based — no wall clock enters any
+/// sponsorship decision (V-21 determinism).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PaymasterConfig {
+    /// Master switch for `agent_sponsorTx`. Default off; enabling is a
+    /// config.toml + restart operation.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Paymaster contract holding on-chain agent deposits (ADR-0032 §2).
+    #[serde(default = "default_paymaster_contract")]
+    pub contract: String,
+    /// Length of one height window for the per-agent quota (default: the
+    /// SCIP window of 2016 blocks).
+    #[serde(default = "default_paymaster_quota_window_blocks")]
+    pub quota_window_blocks: u64,
+    /// Maximum sponsored operations per agent per height window.
+    #[serde(default = "default_paymaster_per_agent_quota")]
+    pub per_agent_quota: u64,
+    /// Maximum declared gas of a sponsored UserOperation.
+    #[serde(default = "default_paymaster_max_gas_per_op")]
+    pub max_gas_per_op: u64,
+    /// Minimum on-chain deposit required before sponsorship. Never below the
+    /// consensus floor `strangecoin_core::aa::PAYMASTER_DEPOSIT_FLOOR`.
+    #[serde(default = "default_paymaster_deposit_floor")]
+    pub deposit_floor: u64,
+    /// Agent ids/addresses allowed to request sponsorship (empty = deny all).
+    #[serde(default)]
+    pub whitelist: Vec<String>,
+    /// Hex method selectors allowed for sponsorship (empty = deny all).
+    #[serde(default)]
+    pub allowed_methods: Vec<String>,
+    /// Per-minute rate limit for sponsored operations (V-48 mitigation #2).
+    #[serde(default = "default_paymaster_rate_limit_per_minute")]
+    pub rate_limit_per_minute: u64,
+}
+
+fn default_paymaster_contract() -> String {
+    "sc1paymaster".into()
+}
+
+fn default_paymaster_quota_window_blocks() -> u64 {
+    2016
+}
+
+fn default_paymaster_per_agent_quota() -> u64 {
+    10
+}
+
+fn default_paymaster_max_gas_per_op() -> u64 {
+    500_000
+}
+
+fn default_paymaster_deposit_floor() -> u64 {
+    strangecoin_core::aa::PAYMASTER_DEPOSIT_FLOOR
+}
+
+fn default_paymaster_rate_limit_per_minute() -> u64 {
+    60
+}
+
+impl Default for PaymasterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            contract: default_paymaster_contract(),
+            quota_window_blocks: default_paymaster_quota_window_blocks(),
+            per_agent_quota: default_paymaster_per_agent_quota(),
+            max_gas_per_op: default_paymaster_max_gas_per_op(),
+            deposit_floor: default_paymaster_deposit_floor(),
+            whitelist: Vec::new(),
+            allowed_methods: Vec::new(),
+            rate_limit_per_minute: default_paymaster_rate_limit_per_minute(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     // Scalar keys first, tables last: TOML emission (and therefore the
@@ -566,6 +646,10 @@ pub struct Config {
     /// Account abstraction (S5-core-P05, ADR-0041 `[aa]`). Table — last.
     #[serde(default)]
     pub aa: AaConfig,
+    /// Paymaster / sponsorship surface (S5-core-P06, ADR-0032 `[paymaster]`).
+    /// Table — last (TOML `ValueAfterTable` rule above).
+    #[serde(default)]
+    pub paymaster: PaymasterConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1151,6 +1235,27 @@ impl Config {
                     .into(),
             ));
         }
+        // S5-core-P06 (ADR-0032): `[paymaster]` fail-closed surface. The
+        // deposit floor can never sit below the consensus floor (checked
+        // unconditionally), and an enabled paymaster must have usable
+        // quota/gas budgets — a zero would silently deny every sponsor op.
+        if self.paymaster.deposit_floor < strangecoin_core::aa::PAYMASTER_DEPOSIT_FLOOR {
+            return Err(StrangecoinError::ConfigError(format!(
+                "paymaster.deposit_floor must be >= {} (core consensus floor), got {}",
+                strangecoin_core::aa::PAYMASTER_DEPOSIT_FLOOR,
+                self.paymaster.deposit_floor
+            )));
+        }
+        if self.paymaster.enabled
+            && (self.paymaster.quota_window_blocks == 0
+                || self.paymaster.per_agent_quota == 0
+                || self.paymaster.max_gas_per_op == 0)
+        {
+            return Err(StrangecoinError::ConfigError(
+                "[paymaster] enabled requires quota_window_blocks, per_agent_quota and max_gas_per_op > 0"
+                    .into(),
+            ));
+        }
         if self.data_dir.as_os_str().is_empty() {
             return Err(StrangecoinError::ConfigError(
                 "data_dir must not be empty".into(),
@@ -1459,6 +1564,7 @@ impl Default for Config {
             mempool: MempoolConfig::default(),
             sync: SyncConfig::default(),
             aa: AaConfig::default(),
+            paymaster: PaymasterConfig::default(),
             log_level: "info".into(),
             data_dir: "./data".into(),
             allow_grant_blocks: false,
@@ -2603,5 +2709,90 @@ encrypted_mode = true
             err.to_string().contains("rate_limit_per_type.encrypted_tx"),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn paymaster_config_defaults_parse_and_validate_fail_closed() {
+        // S5-core-P06 (ADR-0032): opt-in, deterministic height windows.
+        let cfg = Config::default();
+        assert!(!cfg.paymaster.enabled);
+        assert_eq!(cfg.paymaster.contract, "sc1paymaster");
+        assert_eq!(cfg.paymaster.quota_window_blocks, 2016);
+        assert_eq!(cfg.paymaster.per_agent_quota, 10);
+        assert_eq!(cfg.paymaster.max_gas_per_op, 500_000);
+        assert_eq!(cfg.paymaster.deposit_floor, 1000);
+        assert!(cfg.paymaster.whitelist.is_empty());
+        assert!(cfg.paymaster.allowed_methods.is_empty());
+        assert_eq!(cfg.paymaster.rate_limit_per_minute, 60);
+        cfg.validate().expect("default config is valid");
+
+        let parsed: Config = toml::from_str(
+            r#"
+network_id = 3
+log_level = "info"
+data_dir = "./data"
+
+[network]
+listen_addr = "127.0.0.1:8081"
+seeds = []
+max_peers = 50
+
+[storage]
+path = "./data/rocksdb"
+
+[paymaster]
+enabled = true
+contract = "sc1custom"
+quota_window_blocks = 100
+per_agent_quota = 3
+max_gas_per_op = 200_000
+deposit_floor = 2000
+whitelist = ["sc1agent"]
+allowed_methods = ["0xa9059cbb"]
+rate_limit_per_minute = 30
+"#,
+        )
+        .expect("[paymaster] table");
+        assert!(parsed.paymaster.enabled);
+        assert_eq!(parsed.paymaster.contract, "sc1custom");
+        assert_eq!(parsed.paymaster.whitelist, vec!["sc1agent"]);
+        assert_eq!(parsed.paymaster.allowed_methods, vec!["0xa9059cbb"]);
+        parsed.validate().expect("valid paymaster config");
+
+        let mut below_floor = Config::default();
+        below_floor.paymaster.deposit_floor = strangecoin_core::aa::PAYMASTER_DEPOSIT_FLOOR - 1;
+        let err = below_floor
+            .validate()
+            .expect_err("floor below consensus floor fails closed");
+        assert!(
+            err.to_string().contains("paymaster.deposit_floor"),
+            "{err:?}"
+        );
+
+        for bad in [
+            PaymasterConfig {
+                quota_window_blocks: 0,
+                ..PaymasterConfig::default()
+            },
+            PaymasterConfig {
+                per_agent_quota: 0,
+                ..PaymasterConfig::default()
+            },
+            PaymasterConfig {
+                max_gas_per_op: 0,
+                ..PaymasterConfig::default()
+            },
+        ] {
+            let mut bad = bad;
+            bad.enabled = true;
+            let cfg = Config {
+                paymaster: bad,
+                ..Config::default()
+            };
+            let err = cfg
+                .validate()
+                .expect_err("enabled requires nonzero budgets");
+            assert!(err.to_string().contains("[paymaster] enabled"), "{err:?}");
+        }
     }
 }
