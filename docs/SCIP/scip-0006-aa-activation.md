@@ -7,7 +7,7 @@ activation_height: TBD (signaled via the S5-core-P01 mechanism; regtest/devnet o
 author: strangecoin team
 discussions: https://github.com/Reider85/strangecoin/issues
 created: 2026-12-13
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # SCIP-0006: Account Abstraction activation
@@ -50,8 +50,8 @@ in `S5-core-P05` / `S5-core-P06`.
 4. Bundler is opt-in (`[aa] bundler_enabled`, default off, config.toml +
    restart); batch semantics of `agent_signAndSubmitBatch` remain intact.
 5. `sc_getValidatorSet` and sponsor RPC surfaces report honest live state;
-   staking types (S5-core-P07) activate through SCIP-0002 if that slot is
-   reassigned, otherwise through a dedicated SCIP (decided in ADR-0042).
+   staking types (S5-core-P07) activate through the dedicated SCIP-0007
+   (`consensus_version >= 6`), not through this AA packet — ADR-0042 decision.
 6. Activation via the `S5-core-P01` registry; before the height, UserOps and
    EntryPoint dispatch are rejected as unknown.
 

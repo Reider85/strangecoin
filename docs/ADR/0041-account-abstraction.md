@@ -197,7 +197,8 @@ Facts that constrain the design:
 ### Neutral
 
 - `current_consensus_version` and `STAGE5_SCIP_VERSIONS` remain as in ADR-0037.
-- `sc_getValidatorSet` stays a PoW-only stub until `S5-core-P07`.
+- `sc_getValidatorSet` stayed a PoW-only stub until `S5-core-P07`; ADR-0042 /
+  SCIP-0007 replaced it with the real deposit list and `pos_active: false`.
 
 ## Alternatives
 
@@ -214,6 +215,7 @@ Facts that constrain the design:
 - ADR-0037 (SCIP signaling + registry), ADR-0039 (EIP-1559 fee floor),
   ADR-0040 (sealed mempool), ADR-0015 (precompiles), ADR-0028 (agent identity),
   ADR-0032 (paymaster, Accepted — `S5-core-P06`: on-chain deposits, sponsor
-  policy and same-block `postOp`), ADR-0042 (staking).
+  policy and same-block `postOp`), ADR-0042 (staking skeleton, Accepted —
+  `S5-core-P07`: `ValidatorDeposit`, SCIP-0007, `pos_active: false`).
 - SCIP-0006 (AA activation), `analytics/prompt-stage5.md` §S5-core-P05/P06.
 - `docs/stage5/INVARIANTS_ENFORCED.md` (#32, #33), `THREAT_MODEL_STAGE5.md` (V-62).
