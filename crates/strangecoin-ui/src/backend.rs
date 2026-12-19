@@ -936,13 +936,17 @@ mod tests {
     }
 
     #[test]
-    fn agent_activity_mock_is_deterministic_and_marks_stubs() {
+    fn agent_activity_mock_is_deterministic_and_sponsor_is_live() {
         let backend: Arc<dyn AgentActivityBackend> = Arc::new(MockAgentActivityBackend::new());
         let first = backend.activities().unwrap();
         assert_eq!(first, backend.activities().unwrap());
         assert_eq!(first.len(), 7);
         assert!(first.windows(2).all(|w| w[0].timestamp >= w[1].timestamp));
-        assert!(first.iter().any(|row| !row.available));
+        // ADR-0032: the sponsor row is live data, never a stub marker.
+        assert!(first.iter().all(|row| row.available));
+        assert!(first
+            .iter()
+            .any(|row| row.event_type == ActivityEventType::SponsorTx && row.txid.is_some()));
     }
 
     #[test]
