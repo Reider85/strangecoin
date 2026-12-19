@@ -7,8 +7,10 @@ server scaffold in commit `[S4-AI-P02]` (`crates/strangecoin-mcp/`: 7 tools,
 4 resources, stdio + HTTP+SSE transports, deterministic signed output,
 `mcp-cli` round-trip). Production hardening (determinism audit, pagination,
 EventBus subscriptions, write-tool session auth, V-44 rate limit) ratified
-as amendment 13 with `[AI-P07]` (2026-12-05). Originally Proposed
-(2026-11-04); the acceptance gate (scaffold land) closed with that commit.
+as amendment 13 with `[AI-P07]` (2026-12-05). The Stage 5 economy toolset
+(fee/UserOp/paymaster) was ratified as amendment 15 with `[S5-mcp-P01]`
+(2026-12-20), before its code land. Originally Proposed (2026-11-04); the
+acceptance gate (scaffold land) closed with that commit.
 Implementation-level deviations from the original text are recorded in
 [Implementation amendments](#implementation-amendments-ai-p02--ai-p07-land) below.
 
@@ -313,6 +315,58 @@ Deviations from the original (2026-11-04) text, recorded per FBP:
       `tests/mcp_catalog_sync.rs` fails on drift. Manual name literals in SDK
       helper files are replaced by generated constants; the MCP wire protocol
       itself and spec version 2024-11-05 are unchanged.
+
+15. **S5-mcp-P01 economy toolset** — agent-native fee/UserOp UX over the
+    Stage 5 core economy (EIP-1559 `S5-core-P03`, AA `S5-core-P05`, paymaster
+    `S5-core-P06`). Recorded BEFORE code per the amendment-first gate
+    (`prompt-stage5.md` §3 #2). The MCP wire protocol and the pinned spec
+    version 2024-11-05 are **unchanged**; the upgrade decision belongs to
+    `S5-mcp-P02` (Amendment 16).
+    - **Extended toolset (5 new tools).** `estimate_fee {to, data, gas_limit}`
+      returns `{base_fee, suggested_tip, max_fee}` (existing output fields are
+      retained for client compatibility); `fee_history {blocks, cursor, limit}`
+      is paginated and mirrors `eth::fee_history` (cap `FEE_HISTORY_BLOCKS=16`,
+      `max_page`, nearest-rank percentiles); `get_userop_status {hash}`;
+      `paymaster_quote {agent, op}` reports deposit/floor/quota/policy verdict;
+      `submit_userop` is a **write** tool. New resources: `chain://fees`,
+      `chain://userop/{hash}`, `chain://paymaster/{addr}`.
+    - **Strangler boundary.** `strangecoin-mcp` cannot depend on
+      `strangecoin-api` (api → mcp dependency cycle), so UserOp/paymaster facts
+      cross as neutral `McpBackend` methods (`user_op_view`,
+      `paymaster_quote`, `submit_user_op`) implemented on `BlockchainFacade`
+      in `src/blockchain/mcp_backend.rs`, with an optional paymaster policy
+      snapshot (`PaymasterConfig` + `Arc<PaymasterQuota>`) injected at wiring
+      only when `[paymaster] enabled`; unconfigured => typed unavailability,
+      never fabricated data. Fee tools stay pure over the existing
+      `tip_header()`/`block_by_height()` + `core::economics::fee_market`
+      functions (same pattern as the current `estimate_fee`).
+    - **Determinism (invariant #23).** All new outputs are pure functions of
+      chain state: no `SystemTime`/RNG/peer state; fee forecasts are derived
+      from the parent header by the fixed-point `fee_market` formula, never
+      an "opinion". `paymaster_quote` uses the read-only `PaymasterQuota::used`
+      and never calls `consume_quota`; quota windows and policy checks are the
+      core pure functions. Byte-identical N=3 coverage and the fuzz
+      `mcp_determinism` arm set are extended.
+    - **Write auth fail-closed.** `submit_userop` requires `session_token` and
+      reuses AI-P07's `SessionAuthorizer` seam with
+      `SessionPermission::SubmitTransaction` (no new permission variant — no
+      change to the root authorizer or API session enum); missing/invalid
+      token or missing authorizer yields signed `Rejected` (`-32002`) on
+      **every** transport, stdio included.
+    - **FBP (explicit deviations).** (a) Parity compares **unit prices**
+      (`base_fee_per_gas`/`suggested_tip_per_gas`) across `estimate_fee`,
+      `agent_estimateTaskCost` and `eth_feeHistory`/`eth_gasPrice`: the gas
+      models differ (MCP transfer = `TRANSFER_GAS_COST` 21 000, agent transfer
+      = 0; `active` is the consensus-version gate vs `unit_price > 0`), so
+      total `fee_sc` equality is not asserted. (b) There is no core
+      `UserOpStatus` enum yet: `get_userop_status` derives a neutral
+      `{pooled|included|rejected|not_found}` view from the pool/receipt reads;
+      `bundled` is not distinguishable in P01 and is deferred to the lifecycle
+      subscriptions of `S5-mcp-P02`. (c) `docs/spec/mcp_server.md` documents
+      the new tool/resource schemas but keeps `Spec version: 1.3`; v1.4 is
+      reserved for the spec-upgrade decision in P02. (d) The catalog
+      "no manual literals" gate is an extended `mcp_catalog_sync` source scan
+      (crate registries + generated files remain the single source of truth).
 
 ## Consequences
 
