@@ -145,8 +145,9 @@ Facts that constrain the design:
 
 - Reference WAT examples (`crates/strangecoin-vm-wasm/examples/`): session-key
   validator (scope = target + method selector, TTL = block height), social
-  recovery multisig (guardians + threshold, signatures sorted), and a v1
-  token-paymaster hook (a deliberate stub for ADR-0032 / `S5-core-P06`).
+  recovery multisig (guardians + threshold, signatures sorted), and the
+  paymaster hook (v1 stub in this prompt; the real on-chain deposit/sponsor/
+  `postOp` contract lands with ADR-0032 / `S5-core-P06`).
   Follow the `escrow_vault.rs`/`batch_executor.rs` self-dispatch pattern with
   selector-sync guard tests.
 - `cargo strangecoin new <name> --account` scaffolds the account template
@@ -212,6 +213,7 @@ Facts that constrain the design:
 
 - ADR-0037 (SCIP signaling + registry), ADR-0039 (EIP-1559 fee floor),
   ADR-0040 (sealed mempool), ADR-0015 (precompiles), ADR-0028 (agent identity),
-  ADR-0032 (paymaster, reserved), ADR-0042 (staking).
+  ADR-0032 (paymaster, Accepted — `S5-core-P06`: on-chain deposits, sponsor
+  policy and same-block `postOp`), ADR-0042 (staking).
 - SCIP-0006 (AA activation), `analytics/prompt-stage5.md` §S5-core-P05/P06.
 - `docs/stage5/INVARIANTS_ENFORCED.md` (#32, #33), `THREAT_MODEL_STAGE5.md` (V-62).

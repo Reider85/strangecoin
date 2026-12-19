@@ -90,6 +90,7 @@ only apply after activation. Existing batch contract path is not removed.
   (version 4) to activate before version 5.
 - Bundler is off by default (`[aa] bundler_enabled = false`); enabling is a
   config.toml + restart operation, never a live toggle.
-- Honest gaps left for S5-core-P06 / later: the token-paymaster example is a
-  v1 hook stub; `agent_sponsorTx` remains a typed stub until ADR-0032; bundler
-  reputation is local and height-based with no slashing (V-62 residual).
+- Paymaster sponsorship is a separate `S5-core-P06` / ADR-0032 step on the same
+  SCIP-6-gated path: on-chain deposits, a sponsor policy hook and same-block
+  `postOp` accounting, with V-48/V-64 quota + rate-limit + floor mitigations.
+  Bundler reputation is local and height-based with no slashing (V-62 residual).
