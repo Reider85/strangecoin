@@ -1706,6 +1706,17 @@ pub async fn run_async() {
             max_page: config.mcp.max_page,
             ..Default::default()
         };
+        // S5-mcp-P01: the economy tools read the same read-only paymaster
+        // policy/quota as the agent API (config+restart, never a live toggle).
+        if config.paymaster.enabled {
+            node.blockchain
+                .set_paymaster_policy(crate::blockchain::PaymasterPolicySnapshot {
+                    config: config.paymaster.clone(),
+                    quota: Arc::new(crate::storage::PaymasterQuota::new(
+                        node.blockchain.storage_engine(),
+                    )),
+                });
+        }
         let mcp_server = strangecoin_mcp::McpServer::with_limits(
             node.blockchain.clone(),
             identity.clone(),

@@ -127,6 +127,37 @@ print(result["user_op_hash"], result["sponsorship_id"])
 реализация RPC-методов и контракта находится на стороне узла (`src/**`,
 `crates/strangecoin-api/**`), этот cookbook описывает только клиентский вызов.
 
+## (d″) Fee-aware агент: оценка задачи ДО negotiate (S5-mcp-P01)
+
+Перед `AcpClient.negotiate_message` (секция (c)) агент считает реальную цену
+через MCP-инструменты экономики — это детерминированная формула от заголовка
+родительского блока, а не «мнение» модели и не системные часы:
+
+```rust
+use strangecoin_sdk::mcp_client::McpClient;
+
+let mut mcp = McpClient::connect_stdio(server).await?;
+let quote: serde_json::Value = mcp
+    .tool_estimate_fee(serde_json::json!({"type": "call", "to": target}))
+    .await?;
+let base = quote["base_fee_per_gas"].as_u64().unwrap_or(0);
+let tip = quote["suggested_tip_per_gas"].as_u64().unwrap_or(0);
+let max_fee = quote["max_fee"].as_u64().unwrap_or(0); // base + tip
+assert_eq!(max_fee, base + tip);
+
+let history = mcp.tool_fee_history(8, None, Some(8)).await?;
+let costs: serde_json::Value = rpc.estimate_task_cost(&task_spec).await?;
+assert_eq!(costs["base_fee_per_gas"], base); // parity с agent_estimateTaskCost
+```
+
+`fee_history` — постраничный (`cursor`/`limit`, `nextCursor`), его
+`baseFeePerGas` совпадает с `eth_feeHistory`. Для zero-balance агента после
+оценки вызывается `paymaster_quote` (read-only, квоту не расходует) и только
+затем `agent_sponsorTx` из секции (d′). `submit_userop` — write-инструмент,
+требует `session_token` на обоих транспортах; без него typed `-32002`.
+Все имена инструментов берутся из сгенерированного каталога
+(`sdk/catalog/catalog.json`), ручные литералы в SDK-хелперах запрещены.
+
 ## (b′) Batched transfer (BF-S4-P05) — остаётся корректным
 
 Batched transfer по-прежнему допустим и не заменяется спонсорством: один

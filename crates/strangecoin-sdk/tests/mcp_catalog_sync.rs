@@ -67,6 +67,34 @@ fn generated_catalogs_match_the_mcp_registry() {
     }
 }
 
+/// S5-mcp-P01 КГ: economy tool names must never be hand-written in SDK
+/// helper/client sources — the generated catalog constants are the only
+/// source of truth (ADR-0029 amendments 14/15).
+#[test]
+fn economy_tool_names_are_not_hand_written_in_sdk_helpers() {
+    const ECONOMY_TOOLS: [&str; 4] = [
+        "fee_history",
+        "get_userop_status",
+        "paymaster_quote",
+        "submit_userop",
+    ];
+    const SDK_SOURCES: [(&str, &str); 2] = [
+        (
+            "mcp_catalog_helpers.rs",
+            include_str!("../src/mcp_catalog_helpers.rs"),
+        ),
+        ("mcp_client.rs", include_str!("../src/mcp_client.rs")),
+    ];
+    for (file, source) in SDK_SOURCES {
+        for name in ECONOMY_TOOLS {
+            assert!(
+                !source.contains(&format!("\"{name}\"")),
+                "{file} has a manual `{name}` literal; use MCP_TOOL_NAMES instead"
+            );
+        }
+    }
+}
+
 #[test]
 fn generated_required_fields_match_tool_schemas() {
     let catalog: Value = serde_json::from_str(CATALOG).expect("catalog json");

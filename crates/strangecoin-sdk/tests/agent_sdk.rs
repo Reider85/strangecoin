@@ -11,7 +11,8 @@ use strangecoin_core::types::{Block, Transaction};
 use strangecoin_core::vm::TxStatus;
 use strangecoin_mcp::stdio::serve_stdio;
 use strangecoin_mcp::{
-    CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, TxRecord,
+    CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, PaymasterInfoView,
+    PaymasterQuoteView, TxRecord, UserOpStatusView,
 };
 use strangecoin_net::NodeKeypair;
 use strangecoin_sdk::{tool_output, McpClient};
@@ -94,6 +95,22 @@ impl McpBackend for MockBackend {
         let (_tx, rx) = tokio::sync::mpsc::channel(1);
         rx
     }
+    fn user_op_status(&self, hash_hex: &str) -> Result<UserOpStatusView, McpError> {
+        Err(McpError::NotFound(format!("mock userop: {hash_hex}")))
+    }
+    fn paymaster_info(&self) -> Result<PaymasterInfoView, McpError> {
+        Err(McpError::Unsupported("mock has no paymaster".into()))
+    }
+    fn paymaster_quote(
+        &self,
+        _: &str,
+        _: &strangecoin_core::UserOperation,
+    ) -> Result<PaymasterQuoteView, McpError> {
+        Err(McpError::Unsupported("mock has no paymaster".into()))
+    }
+    fn submit_user_op(&self, _: strangecoin_core::UserOperation) -> Result<[u8; 32], McpError> {
+        Err(McpError::Rejected("mock".into()))
+    }
 }
 
 fn test_address() -> String {
@@ -127,15 +144,10 @@ async fn mcp_client_tools_and_resources_round_trip_with_signed_responses() {
     let tools = client.tools().await.expect("tools/list");
     assert_eq!(
         tools,
-        vec![
-            "get_block",
-            "get_balance",
-            "get_nonce",
-            "submit_tx",
-            "call_contract",
-            "estimate_fee",
-            "subscribe_events",
-        ]
+        strangecoin_sdk::mcp_catalog::MCP_TOOL_NAMES
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
     );
 
     let balance = client

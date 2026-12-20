@@ -32,9 +32,12 @@ pub fn schema() -> Value {
                         "calldata": {"type": "string"}
                     },
                     "required": ["type"]
-                }
+                },
+                "to": {"type": "string", "description": "S5-mcp-P01 flat form: destination address (implies a call)"},
+                "data": {"type": "string", "description": "S5-mcp-P01 flat form: hex calldata"},
+                "gas_limit": {"type": "integer", "description": "S5-mcp-P01 flat form: optional declared gas cap"}
             },
-            "required": ["tx"]
+            "required": []
         },
         "outputSchema": {
             "type": "object",
@@ -43,7 +46,10 @@ pub fn schema() -> Value {
                 "fee_sc": {"type": "string"},
                 "base_fee_per_gas": {"type": "integer"},
                 "suggested_tip_per_gas": {"type": "integer"},
-                "fee_market_active": {"type": "boolean"}
+                "fee_market_active": {"type": "boolean"},
+                "base_fee": {"type": "integer", "description": "alias of base_fee_per_gas (S5-mcp-P01)"},
+                "suggested_tip": {"type": "integer", "description": "alias of suggested_tip_per_gas"},
+                "max_fee": {"type": "integer", "description": "base_fee + suggested_tip (unit price)"}
             }
         }
     })
@@ -77,32 +83,53 @@ pub fn fee_quote(backend: &dyn McpBackend) -> (u64, u64, bool) {
 }
 
 pub fn call(backend: &dyn McpBackend, args: &Value) -> Result<Value, McpError> {
-    let tx = args
-        .get("tx")
-        .ok_or_else(|| McpError::InvalidParams("missing `tx` object".into()))?;
-    let kind = tx
-        .get("type")
-        .and_then(Value::as_str)
-        .ok_or_else(|| McpError::InvalidParams("missing `tx.type`".into()))?;
+    // Both wire forms share one quote path; the flat `{to, data, gas_limit}`
+    // form is the S5-mcp-P01 economy-tool shape, `tx` stays for existing
+    // clients (ADR-0029 amendment 15).
+    let (kind, tx): (String, Value) = if let Some(flat_to) = super::opt_str(args, "to") {
+        let data = super::opt_str(args, "data").unwrap_or("0x");
+        (
+            "call".into(),
+            json!({"type": "call", "to": flat_to, "calldata": data}),
+        )
+    } else if let Some(legacy) = args.get("tx") {
+        let kind = legacy
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| McpError::InvalidParams("missing `tx.type`".into()))?;
+        (kind.to_string(), legacy.clone())
+    } else {
+        return Err(McpError::InvalidParams(
+            "missing `to` (flat form) or `tx` object".into(),
+        ));
+    };
 
-    let gas_units = match kind {
+    let declared_gas = args
+        .get("gas_limit")
+        .and_then(Value::as_u64)
+        .or_else(|| tx.get("gas_limit").and_then(Value::as_u64));
+    let gas_units = match kind.as_str() {
         "transfer" => TRANSFER_GAS_COST,
         "call" => {
             let to = tx
                 .get("to")
                 .and_then(Value::as_str)
-                .ok_or_else(|| McpError::InvalidParams("`tx.to` required for type=call".into()))?;
+                .ok_or_else(|| McpError::InvalidParams("`to` required for a call".into()))?;
             strangecoin_core::address::decode_address(to)
-                .map_err(|err| McpError::InvalidParams(format!("invalid `tx.to`: {err}")))?;
-            let calldata = build_calldata(tx)?;
-            backend
-                .call_contract(to, calldata, BLOCK_GAS_LIMIT)?
-                .gas_used
+                .map_err(|err| McpError::InvalidParams(format!("invalid `to`: {err}")))?;
+            match declared_gas {
+                Some(limit) => limit,
+                None => {
+                    backend
+                        .call_contract(to, build_calldata(&tx)?, BLOCK_GAS_LIMIT)?
+                        .gas_used
+                }
+            }
         }
         "create" => BLOCK_GAS_LIMIT,
         other => {
             return Err(McpError::InvalidParams(format!(
-                "unknown `tx.type` `{other}` (expected transfer|call|create)"
+                "unknown `type` `{other}` (expected transfer|call|create)"
             )))
         }
     };
@@ -115,6 +142,9 @@ pub fn call(backend: &dyn McpBackend, args: &Value) -> Result<Value, McpError> {
         "base_fee_per_gas": base_fee,
         "suggested_tip_per_gas": tip,
         "fee_market_active": active,
+        "base_fee": base_fee,
+        "suggested_tip": tip,
+        "max_fee": unit_price,
         "transfer_gas_cost": TRANSFER_GAS_COST,
     }))
 }

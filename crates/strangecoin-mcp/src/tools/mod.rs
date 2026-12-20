@@ -1,12 +1,16 @@
-//! The 7 MCP tools (spec `docs/spec/mcp_server.md` §2): schemas for
+//! The 11 MCP tools (spec `docs/spec/mcp_server.md` §2): schemas for
 //! `tools/list` and pure dispatch for `tools/call`.
 
 pub mod call_contract;
 pub mod estimate_fee;
+pub mod fee_history;
 pub mod get_balance;
 pub mod get_block;
 pub mod get_nonce;
+pub mod get_userop_status;
+pub mod paymaster_quote;
 pub mod submit_tx;
+pub mod submit_userop;
 pub mod subscribe_events;
 
 use serde_json::Value;
@@ -24,10 +28,16 @@ pub fn schemas() -> Vec<Value> {
         call_contract::schema(),
         estimate_fee::schema(),
         subscribe_events::schema(),
+        // S5-mcp-P01 economy tools appended (positional SDK helpers for the
+        // original 7 stay stable — ADR-0029 amendment 14/15).
+        fee_history::schema(),
+        get_userop_status::schema(),
+        paymaster_quote::schema(),
+        submit_userop::schema(),
     ]
 }
 
-pub fn names() -> [&'static str; 7] {
+pub fn names() -> [&'static str; 11] {
     [
         "get_block",
         "get_balance",
@@ -36,6 +46,10 @@ pub fn names() -> [&'static str; 7] {
         "call_contract",
         "estimate_fee",
         "subscribe_events",
+        "fee_history",
+        "get_userop_status",
+        "paymaster_quote",
+        "submit_userop",
     ]
 }
 
@@ -56,6 +70,10 @@ pub fn call(
         "call_contract" => call_contract::call(backend, args),
         "estimate_fee" => estimate_fee::call(backend, args),
         "subscribe_events" => subscribe_events::call(server, ctx, args),
+        "fee_history" => fee_history::call(backend, args),
+        "get_userop_status" => get_userop_status::call(backend, args),
+        "paymaster_quote" => paymaster_quote::call(backend, args),
+        "submit_userop" => submit_userop::call(backend, args, server.authorizer()),
         other => Err(McpError::NotFound(format!("unknown tool `{other}`"))),
     }
 }

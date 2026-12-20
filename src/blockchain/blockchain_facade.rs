@@ -219,6 +219,15 @@ fn sealed_commitment_in_chain(chain: &[Block], txid: &[u8; 32]) -> bool {
     false
 }
 
+/// Optional read-only paymaster policy snapshot for the MCP economy seam
+/// (S5-mcp-P01, ADR-0029 amendment 15). Injected at wiring only when
+/// `[paymaster] enabled`; the facade otherwise reports honest unavailability.
+#[derive(Clone)]
+pub struct PaymasterPolicySnapshot {
+    pub config: crate::config::PaymasterConfig,
+    pub quota: Arc<crate::storage::PaymasterQuota>,
+}
+
 /// Public entry point over `Arc<RwLock<Blockchain>>`.
 ///
 /// Every method takes the lock itself; callers must never hold the lock across
@@ -227,6 +236,8 @@ fn sealed_commitment_in_chain(chain: &[Block], txid: &[u8; 32]) -> bool {
 pub struct BlockchainFacade {
     inner: Arc<RwLock<Blockchain>>,
     event_bus: Arc<crate::events::EventBus>,
+    /// Shared across clones: a config+restart operation, never a live toggle.
+    paymaster_policy: Arc<std::sync::RwLock<Option<PaymasterPolicySnapshot>>>,
 }
 
 impl BlockchainFacade {
@@ -238,6 +249,7 @@ impl BlockchainFacade {
         Self {
             inner: Arc::new(RwLock::new(Blockchain::new(port, chain_id, &storage))),
             event_bus: Arc::new(crate::events::EventBus::new()),
+            paymaster_policy: Arc::new(std::sync::RwLock::new(None)),
         }
     }
 
@@ -250,6 +262,7 @@ impl BlockchainFacade {
         Self {
             inner: Arc::new(RwLock::new(Blockchain::new(port, chain_id, &storage))),
             event_bus,
+            paymaster_policy: Arc::new(std::sync::RwLock::new(None)),
         }
     }
 
@@ -257,6 +270,7 @@ impl BlockchainFacade {
         Self {
             inner: Arc::new(RwLock::new(bc)),
             event_bus: Arc::new(crate::events::EventBus::new()),
+            paymaster_policy: Arc::new(std::sync::RwLock::new(None)),
         }
     }
 
@@ -809,6 +823,23 @@ impl BlockchainFacade {
                 u64::from_le_bytes(value)
             })
             .unwrap_or(0)
+    }
+
+    /// Install the read-only paymaster policy snapshot used by the MCP
+    /// economy tools (S5-mcp-P01). Config+restart operation; clones share it.
+    pub fn set_paymaster_policy(&self, snapshot: PaymasterPolicySnapshot) {
+        *self
+            .paymaster_policy
+            .write()
+            .expect("paymaster policy lock poisoned") = Some(snapshot);
+    }
+
+    /// Current policy snapshot (shared with every facade clone).
+    pub fn paymaster_policy(&self) -> Option<PaymasterPolicySnapshot> {
+        self.paymaster_policy
+            .read()
+            .expect("paymaster policy lock poisoned")
+            .clone()
     }
 
     /// Admit a UserOperation into the separate pool. Fails closed while the

@@ -1,9 +1,10 @@
 # Strangecoin MCP (Model Context Protocol) Server Spec
 
 **Status:** Implemented (2026-11-18 `[S4-AI-P02]`; hardened 2026-12-05 `[AI-P07]`;
-typed SDK catalog codegen 2026-12-05 `[AI-P09]` — implementation notes in §11)
+typed SDK catalog codegen 2026-12-05 `[AI-P09]`; Stage 5 economy toolset
+`[S5-mcp-P01]` (ADR-0029 amendment 15) — implementation notes in §11)
 **Implementation prompts:** `analytics/prompt-stage3.md` §9 `AI-P02`,
-`analytics/prompt-stage4.md` §AI-P07, §AI-P09
+`analytics/prompt-stage4.md` §AI-P07, §AI-P09, `analytics/prompt-stage5.md` §S5-mcp-P01
 **Authoritative ADR:** [ADR-0029](../ADR/0029-mcp-server.md) (Accepted)
 **Related specs:** [agent_integration.md](agent_integration.md), [acp_messages.md](acp_messages.md)
 **Invariants enforced:** #23 (MCP tool output determinism — ARCHITECT §19.5 numbering)
@@ -23,8 +24,10 @@ can read chain state and submit transactions without a custom plugin.
 
 This spec defines:
 
-- The **7 tools** (callable functions) the server exposes.
-- The **4 resources** (read-only URIs) the server exposes.
+- The **11 tools** (callable functions) the server exposes (7 baseline +
+  4 economy tools from Stage 5; `estimate_fee` is extended with unit-price
+  fields, ADR-0029 amendment 15).
+- The **7 resources** (read-only URIs) the server exposes.
 - The **2 transports** (stdio + HTTP+SSE) and their auth.
 - The **output determinism** requirement (invariant #23).
 - The **response signing** mechanism (V-43 mitigation).
@@ -36,7 +39,7 @@ MCP serves LLM tool-calling consumers; `eth_*` serves Ethereum tooling
 
 ---
 
-## 2. Tools (7)
+## 2. Tools (11)
 
 Tools are callable functions exposed via `tools/list` and invoked via
 `tools/call`. Each tool has a JSON schema (input + output).
@@ -186,7 +189,7 @@ Same `height` → byte-identical JSON on every node at the same chain tip.
 ```json
 {
   "name": "estimate_fee",
-  "description": "Estimate gas and fee for a transaction. Stage 4 uses fixed gas price; Stage 5 will use EIP-1559.",
+  "description": "Estimate gas and EIP-1559 fee (base fee + suggested tip) from the committed tip header.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -197,22 +200,38 @@ Same `height` → byte-identical JSON on every node at the same chain tip.
           "to": {"type": "string"},
           "amount": {"type": "string"},
           "method": {"type": "string"},
-          "args": {"type": "array"}
+          "args": {"type": "array"},
+          "calldata": {"type": "string"}
         },
         "required": ["type"]
-      }
+      },
+      "to": {"type": "string", "description": "flat form (S5-mcp-P01): destination of a call"},
+      "data": {"type": "string", "description": "flat form: hex calldata"},
+      "gas_limit": {"type": "integer", "description": "flat form: optional declared gas cap"}
     },
-    "required": ["tx"]
+    "required": []
   },
   "outputSchema": {
     "type": "object",
     "properties": {
       "gas_units": {"type": "integer"},
-      "fee_sc": {"type": "string"}
+      "fee_sc": {"type": "string"},
+      "base_fee_per_gas": {"type": "integer"},
+      "suggested_tip_per_gas": {"type": "integer"},
+      "fee_market_active": {"type": "boolean"},
+      "base_fee": {"type": "integer", "description": "alias of base_fee_per_gas (S5-mcp-P01)"},
+      "suggested_tip": {"type": "integer", "description": "alias of suggested_tip_per_gas"},
+      "max_fee": {"type": "integer", "description": "base fee + suggested tip (unit price)"}
     }
   }
 }
 ```
+
+Either the legacy `tx` form or the flat `{to, data, gas_limit}` form is
+accepted. All fields are derived from the tip header and its transactions via
+`core::economics::fee_market` pure functions — no fixed price constant and no
+wall clock (S5-core-P03 closeout, ADR-0029 amendment 15). Parity: `max_fee`
+equals `eth_gasPrice` and the `agent_estimateTaskCost` unit price.
 
 ### 2.7. `subscribe_events`
 
@@ -263,9 +282,69 @@ Same `height` → byte-identical JSON on every node at the same chain tip.
 - `EventLog` — fires on contract event logs (filtered by `event_sigs` and
   `addresses`).
 
+### 2.8. `fee_history` (S5-mcp-P01)
+
+```json
+{
+  "name": "fee_history",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "blocks": {"type": "integer", "description": "requested span, capped at 16"},
+      "cursor": {"type": "string", "description": "decimal height of the newest block in this page (defaults to tip)"},
+      "limit": {"type": "integer", "description": "page size (<= blocks)"},
+      "percentiles": {"type": "array", "items": {"type": "integer"}, "description": "tip percentiles, default [50]"}
+    },
+    "required": []
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "oldestBlock": {"type": "integer"},
+      "baseFeePerGas": {"type": "array", "items": {"type": "integer"}},
+      "gasUsedRatio": {"type": "array", "items": {"type": "string"}},
+      "reward": {"type": "array"},
+      "nextCursor": {"type": ["string", "null"]}
+    }
+  }
+}
+```
+
+Mirrors `eth_feeHistory` exactly (same nearest-rank percentiles and gas
+reservation-derived `gasUsedRatio`; historical receipts are not persisted —
+FBP in ADR-0039). Pagination is deterministic; no clock or RNG.
+
+### 2.9. `get_userop_status` (S5-mcp-P01)
+
+Input `{hash}` (32-byte hex), output
+`{hash, status: pooled|included|rejected|not_found, height, sender, nonce}`.
+Status is derived from the isolated UserOp pool and the honest tip-only
+EntryPoint receipt lookup; unknown hashes return typed `-32001`. There is no
+core `UserOpStatus` enum yet and `bundled` is not distinguishable in P01
+(FBP in ADR-0029 amendment 15; lifecycle subscriptions arrive in P02).
+
+### 2.10. `paymaster_quote` (S5-mcp-P01)
+
+Input `{agent, op}` where `op` is a hex-encoded canonical UserOperation;
+output `{contract, agent, deposit, floor, quota_used, quota_limit, window,
+max_gas_per_op, verdict}` with verdict one of `ok`, `insufficient_deposit`,
+`quota_exhausted`, `policy_denied`, `unavailable`. This tool is **read-only**:
+the quota is read via `PaymasterQuota::used`; real consumption stays inside
+`agent_sponsorTx`. An unconfigured paymaster returns `unavailable` (honesty).
+
+### 2.11. `submit_userop` (S5-mcp-P01, write)
+
+Input `{user_op, session_token}`; output
+`{user_op_hash, status: pooled|rejected, reason?}`. Session authorization
+reuses the AI-P07 `SessionAuthorizer` seam with
+`SessionPermission::SubmitTransaction`; missing/invalid token yields signed
+`-32002` on **every** transport (stdio included). Admission to the isolated
+pool is performed by the node facade; rejections are honest `rejected`
+results, never fabricated success.
+
 ---
 
-## 3. Resources (4)
+## 3. Resources (7)
 
 Resources are read-only URIs exposed via `resources/list` and read via
 `resources/read`. URI scheme: `chain://`.
@@ -293,6 +372,24 @@ Returns a transaction + its receipt (status, gas used, logs).
 ### 3.4. `chain://contract/{address}`
 
 Returns contract info: code (WASM bytes, base64), storage root, ABI (JSON).
+
+### 3.5. `chain://fees` (S5-mcp-P01)
+
+Current fee-market snapshot `{base_fee_per_gas, suggested_tip_per_gas,
+max_fee_per_gas, fee_market_active}` — the same pure derivation as
+`estimate_fee`.
+
+### 3.6. `chain://userop/{hash}` (S5-mcp-P01)
+
+UserOp status view (`status`, `height`, `sender`, `nonce`), derived exactly as
+`get_userop_status`.
+
+### 3.7. `chain://paymaster/{address}` (S5-mcp-P01)
+
+Read-only operator policy for the configured paymaster contract
+(`deposit_floor`, `quota_window_blocks`, `per_agent_quota`, `max_gas_per_op`,
+`whitelist`, `allowed_methods`, `rate_limit_per_minute`, `enabled`). A
+non-configured address returns typed `-32001`; no values are fabricated.
 
 ---
 
@@ -428,11 +525,11 @@ The server implements the standard MCP lifecycle (spec 2024-11-05):
 1. **`initialize`** — client sends capabilities; server responds with its
    capabilities (tools, resources, prompts-disabled, version).
 2. **`initialized`** — client confirms initialization complete.
-3. **`tools/list`** — client requests tool list; server returns 7 tool
+3. **`tools/list`** — client requests tool list; server returns 11 tool
    schemas.
 4. **`tools/call`** — client invokes a tool with args; server returns
    result (signed).
-5. **`resources/list`** — client requests resource URIs; server returns 4
+5. **`resources/list`** — client requests resource URIs; server returns 7
    resource URI templates.
 6. **`resources/read`** — client reads a resource by URI; server returns
    content (signed).
@@ -504,6 +601,10 @@ mcp crate, ADR-0029 amendment 3):
 | `mcp_large_block_page_is_bounded` | 200-tx block: one page ≪ whole resource, `totalItems`/`nextCursor` | ✅ green (AI-P07 extra) |
 | `mcp_eventsubscription_frame_bounded` | SSE frame ≤64 events, frame/compat signatures, height-keyed history page | ✅ green (AI-P07) |
 | `mcp_applied_block_notification_is_one_bounded_frame` | real committed block → one signed event frame (height/hash from the applied block) | ✅ green (AI-P07 extra) |
+| `mcp_economy_tools_round_trip` | flat `estimate_fee`, paginated `fee_history`, `chain://fees`, typed unknown UserOp | ✅ green (S5-mcp-P01) |
+| `mcp_submit_userop_auth_fail_closed` | `submit_userop` without/invalid session → signed `-32002` on stdio | ✅ green (S5-mcp-P01) |
+| `mcp_paymaster_quote_is_read_only_and_honest` | quote is read-only, unconfigured paymaster honest, policy resource | ✅ green (S5-mcp-P01) |
+| `mcp_economy_parity_with_eth_and_agent_fee_quote` | `estimate_fee.max_fee` == `eth_gasPrice` == agent unit price; fee history base fees byte-equal | ✅ green (S5-mcp-P01) |
 
 Crate-level (`crates/strangecoin-mcp/`):
 
@@ -654,7 +755,25 @@ ADR-0029 «Implementation amendments»):
   `sdk/catalog/catalog.json`; `crates/strangecoin-sdk/tests/mcp_catalog_sync.rs`
   proves exact name/URI/required-field parity, and CI verifies regeneration
   produces no diff. SDK typed helpers consume those constants; manual
-  duplicate name literals in `mcp_client.rs`/`mcp.ts`/`mcp.py` were removed.
+   duplicate name literals in `mcp_client.rs`/`mcp.ts`/`mcp.py` were removed.
+
+### S5-mcp-P01 notes (ADR-0029 amendment 15)
+
+- Wire protocol and MCP spec version stay pinned at 2024-11-05; the upgrade
+  decision (streamable HTTP, version negotiation) is S5-mcp-P02 / amendment
+  16. This document stays at v1.3 while describing the economy tools; v1.4 is
+  reserved for that decision (explicit FBP).
+- New tools/resources read exclusively via `McpBackend` neutral methods
+  implemented on `BlockchainFacade` (`user_op_status`, `paymaster_info`,
+  `paymaster_quote`, `submit_user_op`). The paymaster policy snapshot is
+  injected only when `[paymaster] enabled`; otherwise the tools report
+  `unavailable` instead of fabricating values.
+- Determinism: fee values are fixed-point pure functions of the parent
+  header; `paymaster_quote` never consumes quota; all new dispatch arms are
+  covered by N=3 byte-identity tests and the extended `mcp_determinism` fuzz
+  corpus (17 arms).
+- Honesty/parity FBPs: compare unit prices rather than total `fee_sc` (MCP
+  transfer gas 21 000 vs agent 0); UserOp `bundled` state is deferred to P02.
 
 ## 12. References
 

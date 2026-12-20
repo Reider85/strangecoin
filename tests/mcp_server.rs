@@ -19,15 +19,20 @@ use std::time::Duration;
 use common::*;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
+use strangecoin::blockchain::PaymasterPolicySnapshot;
+use strangecoin::config::PaymasterConfig;
 use strangecoin::events::NodeEvent;
+use strangecoin::storage::PaymasterQuota;
 use strangecoin::BlockchainFacade;
+use strangecoin_api::backend::AgentBackend;
+use strangecoin_api::eth;
 use strangecoin_core::types::BlockHeader;
 use strangecoin_mcp::auth;
 use strangecoin_mcp::axum;
 use strangecoin_mcp::limits::McpLimits;
 use strangecoin_mcp::{
-    signing, CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, RequestCtx,
-    TransportKind, TxRecord,
+    signing, CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer,
+    PaymasterInfoView, PaymasterQuoteView, RequestCtx, TransportKind, TxRecord, UserOpStatusView,
 };
 use strangecoin_net::protocol::{decrypt_frame, encrypt_frame};
 use strangecoin_net::NodeKeypair;
@@ -683,8 +688,12 @@ async fn mcp_lifecycle_mcp_cli_sequence() {
             "call_contract",
             "estimate_fee",
             "subscribe_events",
+            "fee_history",
+            "get_userop_status",
+            "paymaster_quote",
+            "submit_userop",
         ],
-        "7 tools in spec order"
+        "11 tools in spec order"
     );
 
     let resources = client
@@ -704,8 +713,11 @@ async fn mcp_lifecycle_mcp_cli_sequence() {
             "chain://block/{height_or_hash}",
             "chain://tx/{txid}",
             "chain://contract/{address}",
+            "chain://fees",
+            "chain://userop/{hash}",
+            "chain://paymaster/{address}",
         ],
-        "4 resources in spec order"
+        "7 resources in spec order"
     );
 
     let read = client
@@ -1163,6 +1175,23 @@ impl McpBackend for LargeBlockBackend {
         drop(tx);
         rx
     }
+
+    fn user_op_status(&self, hash_hex: &str) -> Result<UserOpStatusView, McpError> {
+        Err(McpError::NotFound(format!("mock userop: {hash_hex}")))
+    }
+    fn paymaster_info(&self) -> Result<PaymasterInfoView, McpError> {
+        Err(McpError::Unsupported("mock has no paymaster".into()))
+    }
+    fn paymaster_quote(
+        &self,
+        _: &str,
+        _: &strangecoin_core::UserOperation,
+    ) -> Result<PaymasterQuoteView, McpError> {
+        Err(McpError::Unsupported("mock has no paymaster".into()))
+    }
+    fn submit_user_op(&self, _: strangecoin_core::UserOperation) -> Result<[u8; 32], McpError> {
+        Err(McpError::Rejected("mock".into()))
+    }
 }
 
 #[test]
@@ -1298,4 +1327,257 @@ async fn mcp_applied_block_notification_is_one_bounded_frame() {
         params["frameSignature"].as_str().unwrap(),
     )
     .expect("frame signature verifies");
+}
+
+// ------------------------------------------- S5-mcp-P01: economy toolset
+
+fn direct_tool(server: &McpServer, id: u64, name: &str, args: Value) -> Value {
+    let ctx = RequestCtx::new(TransportKind::Stdio);
+    let response = server
+        .handle(
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+                   "params":{"name":name,"arguments":args}}),
+            &ctx,
+        )
+        .expect("responds");
+    signing::verify_envelope(&response).expect("signed envelope");
+    response
+}
+
+fn direct_resource(server: &McpServer, id: u64, uri: &str) -> Value {
+    let ctx = RequestCtx::new(TransportKind::Stdio);
+    let response = server
+        .handle(
+            json!({"jsonrpc":"2.0","id":id,"method":"resources/read","params":{"uri":uri}}),
+            &ctx,
+        )
+        .expect("responds");
+    signing::verify_envelope(&response).expect("signed envelope");
+    response
+}
+
+fn tool_output(response: &Value) -> Value {
+    serde_json::from_str(
+        response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("canonical tool text"),
+    )
+    .expect("tool JSON")
+}
+
+fn resource_output(response: &Value) -> Value {
+    serde_json::from_str(
+        response["result"]["contents"][0]["text"]
+            .as_str()
+            .expect("canonical resource text"),
+    )
+    .expect("resource JSON")
+}
+
+fn sample_userop(sender: &str) -> String {
+    let op = strangecoin_core::UserOperation {
+        sender: sender.to_string(),
+        nonce: 0,
+        init_code: Vec::new(),
+        call_data: vec![0xaa, 0xbb, 0xcc, 0xdd],
+        gas_limits: strangecoin_core::UserGasLimits {
+            validation: 10_000,
+            execution: 100_000,
+        },
+        max_fee_per_gas: 1_000,
+        max_priority_fee_per_gas: 10,
+        paymaster_and_data: Vec::new(),
+        signature: vec![0x11; 64],
+    };
+    hex::encode(strangecoin_core::encode_user_op(&op).expect("op encodes"))
+}
+
+fn fee_market_facade(prefix: &str) -> (TestDir, BlockchainFacade, String) {
+    let dir = TestDir::new(prefix);
+    let facade = create_test_blockchain(dir.path());
+    let address = generate_keypairs(1)[0].0.clone();
+    facade.set_devnet_enabled(true).expect("devnet gate");
+    facade
+        .force_scip_activation(3, facade.tip_height() + 1)
+        .expect("SCIP-3 activation");
+    craft_block_at_with_signals(&facade, vec![], 1, 0);
+    craft_block_at_with_signals(&facade, vec![], 2, 0);
+    (dir, facade, address)
+}
+
+#[test]
+fn mcp_economy_tools_round_trip() {
+    let (_dir, facade, address) = fee_market_facade("mcp_econ");
+    let server = server_for(&facade);
+
+    let quote = tool_output(&direct_tool(
+        &server,
+        1,
+        "estimate_fee",
+        json!({"to":address,
+               "data":"0xaabbccdd","gas_limit":21000}),
+    ));
+    assert!(quote.get("base_fee").is_some(), "new output field");
+    assert!(quote.get("suggested_tip").is_some(), "new output field");
+    assert_eq!(
+        quote["max_fee"],
+        quote["base_fee"].as_u64().unwrap() + quote["suggested_tip"].as_u64().unwrap()
+    );
+    assert_eq!(
+        quote["base_fee_per_gas"], quote["base_fee"],
+        "legacy alias retained"
+    );
+
+    let history = tool_output(&direct_tool(
+        &server,
+        2,
+        "fee_history",
+        json!({"blocks":4,"limit":2,"percentiles":[50]}),
+    ));
+    assert_eq!(history["baseFeePerGas"].as_array().unwrap().len(), 2);
+    assert_eq!(history["reward"].as_array().unwrap().len(), 2);
+    assert!(history["nextCursor"].is_string(), "pagination hint");
+
+    let second_page = tool_output(&direct_tool(
+        &server,
+        3,
+        "fee_history",
+        json!({"blocks":4,"limit":2,"percentiles":[50],
+               "cursor":history["nextCursor"].as_str().unwrap()}),
+    ));
+    assert_ne!(
+        second_page["oldestBlock"], history["oldestBlock"],
+        "second page moves back through history"
+    );
+
+    let fees = direct_resource(&server, 4, "chain://fees");
+    let fees_value = resource_output(&fees);
+    assert_eq!(fees_value["max_fee_per_gas"], quote["max_fee"]);
+
+    let unknown = direct_tool(
+        &server,
+        5,
+        "get_userop_status",
+        json!({"hash":"ab".repeat(32)}),
+    );
+    assert_eq!(
+        unknown["result"]["isError"], true,
+        "unknown UserOp is an honest isError result"
+    );
+    assert!(
+        unknown["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("not found"),
+        "message stays typed, never fabricated"
+    );
+}
+
+#[test]
+fn mcp_submit_userop_auth_fail_closed() {
+    let (_dir, facade, address) = fee_market_facade("mcp_econ_auth");
+    let server = server_for(&facade);
+    let op = sample_userop(&address);
+    for args in [
+        json!({"user_op":op.clone()}),
+        json!({"user_op":op.clone(),"session_token":"forged"}),
+    ] {
+        let response = direct_tool(&server, 1, "submit_userop", args);
+        assert_eq!(
+            response["error"]["code"], -32002,
+            "fail-closed on stdio too"
+        );
+    }
+}
+
+#[test]
+fn mcp_paymaster_quote_is_read_only_and_honest() {
+    let (_dir, facade, _address) = fee_market_facade("mcp_econ_pm");
+    let agent = "agent-1";
+    facade.seed_paymaster_deposit("sc1paymaster", agent, 1_000_000, [2u8; 33]);
+    facade.set_paymaster_policy(PaymasterPolicySnapshot {
+        config: PaymasterConfig {
+            enabled: true,
+            contract: "sc1paymaster".into(),
+            whitelist: vec![agent.into()],
+            ..PaymasterConfig::default()
+        },
+        quota: Arc::new(PaymasterQuota::new(facade.storage_engine())),
+    });
+    let server = server_for(&facade);
+    let op = sample_userop(agent);
+    let args = json!({"agent":agent,"op":op});
+
+    let first = tool_output(&direct_tool(&server, 1, "paymaster_quote", args.clone()));
+    assert_eq!(first["verdict"], "ok");
+    assert_eq!(first["deposit"], 1_000_000);
+    assert_eq!(first["quota_used"], 0);
+    let second = tool_output(&direct_tool(&server, 2, "paymaster_quote", args));
+    assert_eq!(second, first, "a quote never consumes quota");
+
+    let info = resource_output(&direct_resource(
+        &server,
+        3,
+        "chain://paymaster/sc1paymaster",
+    ));
+    assert_eq!(info["enabled"], true);
+    assert_eq!(info["contract"], "sc1paymaster");
+    let foreign = direct_resource(&server, 4, "chain://paymaster/unconfigured");
+    assert_eq!(
+        foreign["error"]["code"], -32001,
+        "unconfigured paymaster is honest"
+    );
+}
+
+#[test]
+fn mcp_economy_parity_with_eth_and_agent_fee_quote() {
+    let (_dir, facade, address) = fee_market_facade("mcp_econ_parity");
+    let server = server_for(&facade);
+    let quote = tool_output(&direct_tool(
+        &server,
+        1,
+        "estimate_fee",
+        json!({"to":address,"data":"0xaabbccdd","gas_limit":21000}),
+    ));
+    let agent_fee = facade.current_fee().expect("fee market active");
+    let agent_unit = agent_fee
+        .base_fee_per_gas
+        .saturating_add(agent_fee.suggested_tip_per_gas);
+    assert_eq!(
+        quote["max_fee"], agent_unit,
+        "MCP == agent_estimateTaskCost unit price"
+    );
+    assert_eq!(
+        quote["max_fee"],
+        eth::gas_price(&facade),
+        "MCP == eth_gasPrice"
+    );
+
+    let eth_history = eth::fee_history(&facade, 8, &[50]);
+    let mcp_history = tool_output(&direct_tool(
+        &server,
+        2,
+        "fee_history",
+        json!({"blocks":8,"percentiles":[50]}),
+    ));
+    let parse_quantity = |value: &Value| -> u64 {
+        let hex = value.as_str().unwrap().trim_start_matches("0x");
+        u64::from_str_radix(hex, 16).unwrap()
+    };
+    let eth_bases: Vec<u64> = eth_history["baseFeePerGas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(parse_quantity)
+        .collect();
+    let mcp_bases: Vec<u64> = mcp_history["baseFeePerGas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        mcp_bases, eth_bases,
+        "MCP fee history == eth_feeHistory base fees"
+    );
 }

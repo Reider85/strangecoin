@@ -322,7 +322,7 @@ Deviations from the original (2026-11-04) text, recorded per FBP:
     (`prompt-stage5.md` §3 #2). The MCP wire protocol and the pinned spec
     version 2024-11-05 are **unchanged**; the upgrade decision belongs to
     `S5-mcp-P02` (Amendment 16).
-    - **Extended toolset (5 new tools).** `estimate_fee {to, data, gas_limit}`
+    - **Extended toolset (5 economy tools: 1 extended, 4 new).** `estimate_fee {to, data, gas_limit}`
       returns `{base_fee, suggested_tip, max_fee}` (existing output fields are
       retained for client compatibility); `fee_history {blocks, cursor, limit}`
       is paginated and mirrors `eth::fee_history` (cap `FEE_HISTORY_BLOCKS=16`,

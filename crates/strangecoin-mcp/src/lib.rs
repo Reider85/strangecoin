@@ -1,6 +1,6 @@
 //! Strangecoin MCP (Model Context Protocol) server — ADR-0029 (AI-P02).
 //!
-//! Exposes chain state as MCP **tools** (7) and **resources** (4) over two
+//! Exposes chain state as MCP **tools** (11) and **resources** (7) over two
 //! transports (spec [`docs/spec/mcp_server.md`](../../docs/spec/mcp_server.md)):
 //!
 //! - **stdio** ([`stdio`]): newline-delimited JSON-RPC on stdin/stdout, local
@@ -49,6 +49,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use strangecoin_core::types::{Block, BlockHeader, Transaction};
 use strangecoin_core::vm::{Log, Receipt, TxStatus};
+use strangecoin_core::UserOperation;
 use strangecoin_net::NodeKeypair;
 
 use crate::history::EventHistory;
@@ -144,6 +145,56 @@ pub struct ContractInfo {
     /// Always `None` on Stage 4: the node never persists ABIs (pre-existing
     /// gap — `WasmiExecutor::insert_abi` is never called by the monolith).
     pub abi_json: Option<String>,
+}
+
+/// Neutral UserOp status view (S5-mcp-P01, ADR-0029 amendment 15).
+///
+/// Derived by the backend from the isolated UserOp pool and the honest
+/// tip-only EntryPoint receipt lookup — no core `UserOpStatus` enum exists
+/// yet, and `bundled` is not distinguishable in P01 (FBP in the amendment).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserOpStatusView {
+    /// Canonical UserOp hash (32-byte hex reported by the tool).
+    pub hash: [u8; 32],
+    /// One of `pooled` | `included` | `rejected` | `not_found`.
+    pub state: String,
+    /// Inclusion height when a receipt exists.
+    pub height: Option<u64>,
+    pub sender: Option<String>,
+    pub nonce: Option<u64>,
+}
+
+/// Operator-facing paymaster facts (S5-mcp-P01). Never fabricated: an
+/// unconfigured paymaster yields `enabled: false` and no quota verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymasterInfoView {
+    pub contract: String,
+    pub enabled: bool,
+    pub floor: u64,
+    pub window_blocks: u64,
+    pub per_agent_quota: u64,
+    pub max_gas_per_op: u64,
+    pub whitelist: Vec<String>,
+    pub allowed_methods: Vec<String>,
+    pub rate_limit_per_minute: u64,
+}
+
+/// Read-only sponsorship quote (S5-mcp-P01). The quota counter is read with
+/// `PaymasterQuota::used`; `try_consume` is reserved for the real
+/// `agent_sponsorTx` path and is NEVER called here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymasterQuoteView {
+    pub contract: String,
+    pub agent: String,
+    pub deposit: u64,
+    pub floor: u64,
+    pub quota_used: u64,
+    pub quota_limit: u64,
+    pub window: u64,
+    pub max_gas_per_op: u64,
+    /// `ok` | `insufficient_deposit` | `quota_exhausted` | `policy_denied` |
+    /// `unavailable`.
+    pub verdict: String,
 }
 
 /// Chain events surfaced through `subscribe_events` (spec §2.7).
@@ -285,6 +336,22 @@ pub trait McpBackend: Send + Sync {
     fn contract_info(&self, address: &str) -> Result<ContractInfo, McpError>;
     /// Fresh event subscription (`subscribe_events`).
     fn subscribe_events(&self) -> tokio::sync::mpsc::Receiver<McpEvent>;
+
+    // ---- Stage 5 economy surface (S5-mcp-P01, ADR-0029 amendment 15) ----
+
+    /// Neutral UserOp status derived from the isolated pool + tip receipt.
+    /// `NotFound` when the hash is unknown on both surfaces.
+    fn user_op_status(&self, hash_hex: &str) -> Result<UserOpStatusView, McpError>;
+    /// Read-only operator policy facts for the configured paymaster contract.
+    fn paymaster_info(&self) -> Result<PaymasterInfoView, McpError>;
+    /// Read-only sponsorship quote. Must not mutate the quota counter.
+    fn paymaster_quote(
+        &self,
+        agent: &str,
+        op: &UserOperation,
+    ) -> Result<PaymasterQuoteView, McpError>;
+    /// Validate + queue a UserOperation in the isolated pool (write seam).
+    fn submit_user_op(&self, op: UserOperation) -> Result<[u8; 32], McpError>;
 }
 
 /// Which transport a request arrived on — `subscribe_events` behaves

@@ -107,6 +107,51 @@ macro_rules! catalog_methods {
             let uri = crate::mcp_catalog_helpers::resource_uri("contract", Some(address))?;
             self.read_resource(&uri).await
         }
+
+        // S5-mcp-P01 economy surface (catalog-derived names/URIs only).
+        pub async fn tool_fee_history(
+            &mut self,
+            blocks: u64,
+            cursor: Option<&str>,
+            limit: Option<u64>,
+        ) -> Result<Value> {
+            let (name, args) = crate::mcp_catalog_helpers::fee_history(blocks, cursor, limit)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_get_userop_status(&mut self, hash: &str) -> Result<Value> {
+            let (name, args) = crate::mcp_catalog_helpers::get_userop_status(hash)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_paymaster_quote(&mut self, agent: &str, op: &str) -> Result<Value> {
+            let (name, args) = crate::mcp_catalog_helpers::paymaster_quote(agent, op)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn tool_submit_userop(
+            &mut self,
+            user_op: &str,
+            session_token: &str,
+        ) -> Result<Value> {
+            let (name, args) = crate::mcp_catalog_helpers::submit_userop(user_op, session_token)?;
+            self.tool(name, args).await
+        }
+
+        pub async fn resource_fees(&mut self) -> Result<String> {
+            let uri = crate::mcp_catalog_helpers::resource_uri("fees", None)?;
+            self.read_resource(&uri).await
+        }
+
+        pub async fn resource_userop(&mut self, hash: &str) -> Result<String> {
+            let uri = crate::mcp_catalog_helpers::resource_uri("userop", Some(hash))?;
+            self.read_resource(&uri).await
+        }
+
+        pub async fn resource_paymaster(&mut self, address: &str) -> Result<String> {
+            let uri = crate::mcp_catalog_helpers::resource_uri("paymaster", Some(address))?;
+            self.read_resource(&uri).await
+        }
     };
 }
 

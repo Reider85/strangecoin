@@ -11,12 +11,19 @@ MCP_TOOL_NAMES = (
     "call_contract",
     "estimate_fee",
     "subscribe_events",
+    "fee_history",
+    "get_userop_status",
+    "paymaster_quote",
+    "submit_userop",
 )
 MCP_RESOURCE_URIS = (
     "chain://tip",
     "chain://block/{height_or_hash}",
     "chain://tx/{txid}",
     "chain://contract/{address}",
+    "chain://fees",
+    "chain://userop/{hash}",
+    "chain://paymaster/{address}",
 )
 MCP_TOOL_REQUIRED = {
     "get_block": (),
@@ -24,6 +31,10 @@ MCP_TOOL_REQUIRED = {
     "get_nonce": ("address",),
     "submit_tx": ("signed_tx_bytes", "session_token"),
     "call_contract": ("address", "method", "args"),
-    "estimate_fee": ("tx",),
+    "estimate_fee": (),
     "subscribe_events": (),
+    "fee_history": (),
+    "get_userop_status": ("hash",),
+    "paymaster_quote": ("agent", "op"),
+    "submit_userop": ("user_op", "session_token"),
 }

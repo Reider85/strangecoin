@@ -123,7 +123,7 @@ fn cookbook_mcp_json_works_against_devnet() {
         .collect();
     actual.sort();
     assert_eq!(actual, catalog_tool_names());
-    assert_eq!(actual.len(), 7);
+    assert_eq!(actual.len(), 11, "7 baseline + 4 Stage 5 economy tools");
 
     let _ = child.kill();
     let _ = child.wait();

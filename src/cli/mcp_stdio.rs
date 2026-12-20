@@ -60,6 +60,15 @@ pub async fn run(args: &[String], config: &Config) -> Result<(), StrangecoinErro
     facade.set_allow_zero_state_root(config.zero_state_root_allowed());
     facade.set_pruning(config.pruning_config());
 
+    // S5-mcp-P01: read-only paymaster policy for the economy tools, injected
+    // only when [paymaster] is enabled (same rule as the live agent API).
+    if config.paymaster.enabled {
+        facade.set_paymaster_policy(crate::blockchain::PaymasterPolicySnapshot {
+            config: config.paymaster.clone(),
+            quota: Arc::new(crate::storage::PaymasterQuota::new(facade.storage_engine())),
+        });
+    }
+
     let identity = strangecoin_wallet::load_or_create_node_keypair(&data_dir)?;
     let backend: Arc<dyn strangecoin_mcp::McpBackend> = Arc::new(facade.clone());
     let mcp_limits = strangecoin_mcp::limits::McpLimits {

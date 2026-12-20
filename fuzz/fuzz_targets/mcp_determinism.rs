@@ -19,8 +19,8 @@ use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
 use strangecoin_core::types::{Block, BlockHeader, Transaction, TransferTx};
 use strangecoin_mcp::{
-    CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, RequestCtx,
-    TransportKind, TxRecord,
+    CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, PaymasterInfoView,
+    PaymasterQuoteView, RequestCtx, TransportKind, TxRecord, UserOpStatusView,
 };
 use strangecoin_net::NodeKeypair;
 
@@ -128,6 +128,63 @@ impl McpBackend for MockBackend {
         drop(tx); // no events — the receiver closes immediately
         rx
     }
+
+    // S5-mcp-P01 economy arms: static, honest mocks (no clock, no RNG).
+    fn user_op_status(&self, hash_hex: &str) -> Result<UserOpStatusView, McpError> {
+        Err(McpError::NotFound(format!("mock userop: {hash_hex}")))
+    }
+    fn paymaster_info(&self) -> Result<PaymasterInfoView, McpError> {
+        Ok(PaymasterInfoView {
+            contract: "sc1paymaster".into(),
+            enabled: false,
+            floor: 1000,
+            window_blocks: 2016,
+            per_agent_quota: 10,
+            max_gas_per_op: 500_000,
+            whitelist: Vec::new(),
+            allowed_methods: Vec::new(),
+            rate_limit_per_minute: 60,
+        })
+    }
+    fn paymaster_quote(
+        &self,
+        agent: &str,
+        _: &strangecoin_core::UserOperation,
+    ) -> Result<PaymasterQuoteView, McpError> {
+        Ok(PaymasterQuoteView {
+            contract: "sc1paymaster".into(),
+            agent: agent.to_string(),
+            deposit: 0,
+            floor: 1000,
+            quota_used: 0,
+            quota_limit: 10,
+            window: 0,
+            max_gas_per_op: 500_000,
+            verdict: "unavailable".into(),
+        })
+    }
+    fn submit_user_op(&self, _: strangecoin_core::UserOperation) -> Result<[u8; 32], McpError> {
+        Err(McpError::Rejected("mock".into()))
+    }
+}
+
+/// Deterministic sample UserOp bytes (same shape on all three servers).
+fn sample_userop_hex() -> String {
+    let op = strangecoin_core::UserOperation {
+        sender: "rsc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".into(),
+        nonce: 0,
+        init_code: Vec::new(),
+        call_data: vec![0xaa, 0xbb, 0xcc, 0xdd],
+        gas_limits: strangecoin_core::UserGasLimits {
+            validation: 10_000,
+            execution: 100_000,
+        },
+        max_fee_per_gas: 10,
+        max_priority_fee_per_gas: 1,
+        paymaster_and_data: Vec::new(),
+        signature: vec![0x11; 64],
+    };
+    hex::encode(strangecoin_core::encode_user_op(&op).expect("sample op encodes"))
 }
 
 fn run_case(data: &[u8]) {
@@ -158,7 +215,7 @@ fn run_case(data: &[u8]) {
 fn build_request(data: &[u8]) -> Value {
     let pick = data.first().copied().unwrap_or(0);
     let rest = data.get(1..).unwrap_or(&[]);
-    match pick % 11 {
+    match pick % 17 {
         0 => json!({"jsonrpc":"2.0","id":1,"method":"initialize",
                      "params":{"protocolVersion":"2024-11-05"}}),
         1 => json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
@@ -190,12 +247,31 @@ fn build_request(data: &[u8]) -> Value {
             json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
                    "params":{"uri":"chain://block/1","cursor":cursor,"limit":2}})
         }
-        10 => {
-            let from_height = rest.first().copied().unwrap_or(0) as u64;
-            json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
-                   "params":{"name":"subscribe_events",
-                             "arguments":{"from_height":from_height,"limit":2}}})
-        }
+         10 => {
+             let from_height = rest.first().copied().unwrap_or(0) as u64;
+             json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"subscribe_events",
+                              "arguments":{"from_height":from_height,"limit":2}}})
+         }
+         // S5-mcp-P01 economy arms (11..16).
+         11 => {
+             let blocks = 1 + (rest.first().copied().unwrap_or(0) as u64 % 16);
+             json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"fee_history","arguments":{"blocks":blocks,"limit":2}}})
+         }
+         12 => json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                      "params":{"name":"get_userop_status",
+                                "arguments":{"hash":hex::encode(rest.get(..32).unwrap_or(&[0;32]))}}}),
+         13 => json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                      "params":{"name":"paymaster_quote",
+                                "arguments":{"agent":String::from_utf8_lossy(rest).to_string(),
+                                             "op":sample_userop_hex()}}}),
+         14 => json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                      "params":{"name":"submit_userop","arguments":{"user_op":sample_userop_hex()}}}),
+         15 => json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+                      "params":{"uri":"chain://fees"}}),
+         16 => json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+                      "params":{"uri":"chain://paymaster/sc1paymaster"}}),
          _ => {
             // Malformed method / raw fuzz text — must produce a signed
             // error envelope, never a panic.

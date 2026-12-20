@@ -13,8 +13,8 @@ use std::sync::Arc;
 use serde_json::json;
 use strangecoin_core::types::{Block, BlockHeader, Transaction, TransferTx};
 use strangecoin_mcp::{
-    CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, RequestCtx,
-    TransportKind, TxRecord,
+    CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, PaymasterInfoView,
+    PaymasterQuoteView, RequestCtx, TransportKind, TxRecord, UserOpStatusView,
 };
 use strangecoin_net::NodeKeypair;
 
@@ -109,6 +109,61 @@ impl McpBackend for MockBackend {
         drop(tx);
         rx
     }
+    fn user_op_status(&self, hash_hex: &str) -> Result<UserOpStatusView, McpError> {
+        Err(McpError::NotFound(format!("mock userop: {hash_hex}")))
+    }
+    fn paymaster_info(&self) -> Result<PaymasterInfoView, McpError> {
+        Ok(PaymasterInfoView {
+            contract: "sc1paymaster".into(),
+            enabled: false,
+            floor: 1000,
+            window_blocks: 2016,
+            per_agent_quota: 10,
+            max_gas_per_op: 500_000,
+            whitelist: Vec::new(),
+            allowed_methods: Vec::new(),
+            rate_limit_per_minute: 60,
+        })
+    }
+    fn paymaster_quote(
+        &self,
+        agent: &str,
+        _: &strangecoin_core::UserOperation,
+    ) -> Result<PaymasterQuoteView, McpError> {
+        Ok(PaymasterQuoteView {
+            contract: "sc1paymaster".into(),
+            agent: agent.to_string(),
+            deposit: 0,
+            floor: 1000,
+            quota_used: 0,
+            quota_limit: 10,
+            window: 0,
+            max_gas_per_op: 500_000,
+            verdict: "unavailable".into(),
+        })
+    }
+    fn submit_user_op(&self, _: strangecoin_core::UserOperation) -> Result<[u8; 32], McpError> {
+        Err(McpError::Rejected("mock".into()))
+    }
+}
+
+/// Deterministic sample UserOp bytes for the economy-tool arms.
+fn sample_userop_hex() -> String {
+    let op = strangecoin_core::UserOperation {
+        sender: "rsc1-address-placeholder".into(),
+        nonce: 0,
+        init_code: Vec::new(),
+        call_data: vec![0xaa, 0xbb, 0xcc, 0xdd],
+        gas_limits: strangecoin_core::UserGasLimits {
+            validation: 10_000,
+            execution: 100_000,
+        },
+        max_fee_per_gas: 10,
+        max_priority_fee_per_gas: 1,
+        paymaster_and_data: Vec::new(),
+        signature: vec![0x11; 64],
+    };
+    hex::encode(strangecoin_core::encode_user_op(&op).expect("sample op encodes"))
 }
 
 fn three_servers() -> Vec<Arc<McpServer>> {
@@ -124,6 +179,8 @@ fn three_servers() -> Vec<Arc<McpServer>> {
 /// Every dispatch arm produces byte-identical signed envelopes across N=3.
 #[test]
 fn all_dispatch_arms_are_byte_identical_across_three_nodes() {
+    let sample_hash = "ab".repeat(32);
+    let sample_uri = format!("chain://userop/{sample_hash}");
     let requests = vec![
         json!({"jsonrpc":"2.0","id":1,"method":"initialize",
                "params":{"protocolVersion":"2024-11-05"}}),
@@ -157,7 +214,26 @@ fn all_dispatch_arms_are_byte_identical_across_three_nodes() {
         json!({"jsonrpc":"2.0","id":21,"method":"tools/call",
                "params":{"name":"subscribe_events","arguments":{"from_height":1,"limit":2}}}),
         json!({"jsonrpc":"2.0","id":22,"method":"tools/call",
-               "params":{"name":"subscribe_events","arguments":{"cursor":3,"limit":2}}}),
+                "params":{"name":"subscribe_events","arguments":{"cursor":3,"limit":2}}}),
+        // S5-mcp-P01 economy arms (new tools/resources, byte-identical N=3).
+        json!({"jsonrpc":"2.0","id":23,"method":"tools/call",
+                "params":{"name":"fee_history","arguments":{"blocks":2,"limit":1}}}),
+        json!({"jsonrpc":"2.0","id":24,"method":"tools/call",
+                "params":{"name":"fee_history","arguments":{"blocks":2,"cursor":"1","limit":2}}}),
+        json!({"jsonrpc":"2.0","id":25,"method":"tools/call",
+                "params":{"name":"estimate_fee","arguments":{"to":"rsc1-address-placeholder","data":"0xaabbccdd","gas_limit":21000}}}),
+        json!({"jsonrpc":"2.0","id":26,"method":"tools/call",
+                "params":{"name":"get_userop_status","arguments":{"hash":sample_hash}}}),
+        json!({"jsonrpc":"2.0","id":27,"method":"tools/call",
+                "params":{"name":"paymaster_quote","arguments":{"agent":"agent-1","op":sample_userop_hex()}}}),
+        json!({"jsonrpc":"2.0","id":28,"method":"tools/call",
+                "params":{"name":"submit_userop","arguments":{"user_op":sample_userop_hex()}}}),
+        json!({"jsonrpc":"2.0","id":29,"method":"resources/read",
+                "params":{"uri":"chain://fees"}}),
+        json!({"jsonrpc":"2.0","id":30,"method":"resources/read",
+                "params":{"uri":sample_uri}}),
+        json!({"jsonrpc":"2.0","id":31,"method":"resources/read",
+                "params":{"uri":"chain://paymaster/sc1paymaster"}}),
         json!({"jsonrpc":"2.0","id":13,"method":"tools/call",
                "params":{"name":"no_such_tool","arguments":{}}}),
         json!({"jsonrpc":"2.0","id":14,"method":"shutdown"}),

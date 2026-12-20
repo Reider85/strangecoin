@@ -179,8 +179,9 @@ locally (FBP-5).
   `POST /mcp/handshake` plus encrypted `POST /mcp`, hand-rolled HTTP/1.1 (no
   `reqwest`). Every response envelope is verified with
   `strangecoin_mcp::signing::verify_envelope` (V-43); an optional `node_id`
-  binding checks `node_id = blake3(signer)`. All 7 tools and 4 resources are
-  reachable via `call`.
+  binding checks `node_id = blake3(signer)`. All 11 tools and 7 resources
+  (7/4 baseline + 4/3 Stage 5 economy, ADR-0029 amendment 15) are reachable
+  via `call`.
 - `AcpClient` — signs/encodes/decodes the four ACP envelopes (`0x0E..=0x11`)
   using the P02 agent key, signing `blake3(escrow_id_bytes)` for release/refund;
   `AcpWire` is an injected byte pipe (direct P2P connection or test pair).
@@ -213,7 +214,7 @@ one the client fails closed with kind `Mcp`. ACP relay mode uses
 S5-core-P06 adds `RpcClient.sponsorTx` / `sponsorTransaction` /
 `getSponsorships` / `revokeSponsorship` with typed `-32020/-32021/-32022`
 errors and `NotAvailable` for a node without the surface. Typed tool/resource
-helpers (7 tools + 4 resources) are generated from the MCP registry into
+helpers (11 tools + 7 resources after S5-mcp-P01) are generated from the MCP registry into
 `sdk/typescript/src/generated/mcp_catalog.ts`. `npm test` remains CI-only on
 this Windows host (no Node.js); the deterministic mock assertions in
 `tests/run.ts` are not locally verified here.

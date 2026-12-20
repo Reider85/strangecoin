@@ -96,12 +96,60 @@ pub fn subscribe_events(
     Ok((MCP_TOOL_NAMES[6], args))
 }
 
+// S5-mcp-P01 economy helpers — new tool names are appended in registry order
+// so the original 0..6 indices above stay stable (ADR-0029 amendments 14/15).
+pub fn fee_history(
+    blocks: u64,
+    cursor: Option<&str>,
+    limit: Option<u64>,
+) -> Result<(&'static str, Value)> {
+    let mut args = json!({ "blocks": blocks });
+    if let Some(cursor) = cursor {
+        args.as_object_mut()
+            .expect("fee_history args is an object")
+            .insert("cursor".into(), json!(cursor));
+    }
+    if let Some(limit) = limit {
+        args.as_object_mut()
+            .expect("fee_history args is an object")
+            .insert("limit".into(), json!(limit));
+    }
+    Ok((MCP_TOOL_NAMES[7], args))
+}
+
+pub fn get_userop_status(hash: &str) -> Result<(&'static str, Value)> {
+    Ok((
+        MCP_TOOL_NAMES[8],
+        tool_args(MCP_TOOL_NAMES[8], json!({ "hash": hash }))?,
+    ))
+}
+
+pub fn paymaster_quote(agent: &str, op: &str) -> Result<(&'static str, Value)> {
+    Ok((
+        MCP_TOOL_NAMES[9],
+        tool_args(MCP_TOOL_NAMES[9], json!({ "agent": agent, "op": op }))?,
+    ))
+}
+
+pub fn submit_userop(user_op: &str, session_token: &str) -> Result<(&'static str, Value)> {
+    Ok((
+        MCP_TOOL_NAMES[10],
+        tool_args(
+            MCP_TOOL_NAMES[10],
+            json!({ "user_op": user_op, "session_token": session_token }),
+        )?,
+    ))
+}
+
 pub fn resource_uri(kind: &str, id: Option<&str>) -> Result<String> {
     let template = match kind {
         "tip" => MCP_RESOURCE_URIS[0],
         "block" => MCP_RESOURCE_URIS[1],
         "tx" => MCP_RESOURCE_URIS[2],
         "contract" => MCP_RESOURCE_URIS[3],
+        "fees" => MCP_RESOURCE_URIS[4],
+        "userop" => MCP_RESOURCE_URIS[5],
+        "paymaster" => MCP_RESOURCE_URIS[6],
         _ => return Err(SdkError::Mcp(format!("unknown resource kind `{kind}`"))),
     };
     match (template.contains('{'), id) {
@@ -109,6 +157,7 @@ pub fn resource_uri(kind: &str, id: Option<&str>) -> Result<String> {
         (true, Some(id)) => Ok(template
             .replace("{height_or_hash}", id)
             .replace("{txid}", id)
+            .replace("{hash}", id)
             .replace("{address}", id)),
         (true, None) => Err(SdkError::Mcp(format!("resource `{kind}` needs an id"))),
     }

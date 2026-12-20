@@ -23,6 +23,24 @@
       "mimeType": "application/json",
       "name": "contract",
       "uri": "chain://contract/{address}"
+    },
+    {
+      "description": "Current base fee, suggested priority tip and activation state.",
+      "mimeType": "application/json",
+      "name": "fee market",
+      "uri": "chain://fees"
+    },
+    {
+      "description": "Pool/inclusion state of a UserOperation by its 32-byte hex hash.",
+      "mimeType": "application/json",
+      "name": "user operation status",
+      "uri": "chain://userop/{hash}"
+    },
+    {
+      "description": "Read-only operator policy for the configured paymaster contract.",
+      "mimeType": "application/json",
+      "name": "paymaster policy",
+      "uri": "chain://paymaster/{address}"
     }
   ],
   "source": "crates/strangecoin-mcp",
@@ -152,6 +170,18 @@
     {
       "inputSchema": {
         "properties": {
+          "data": {
+            "description": "S5-mcp-P01 flat form: hex calldata",
+            "type": "string"
+          },
+          "gas_limit": {
+            "description": "S5-mcp-P01 flat form: optional declared gas cap",
+            "type": "integer"
+          },
+          "to": {
+            "description": "S5-mcp-P01 flat form: destination address (implies a call)",
+            "type": "string"
+          },
           "tx": {
             "properties": {
               "amount": {
@@ -184,15 +214,11 @@
             "type": "object"
           }
         },
-        "required": [
-          "tx"
-        ],
+        "required": [],
         "type": "object"
       },
       "name": "estimate_fee",
-      "required": [
-        "tx"
-      ]
+      "required": []
     },
     {
       "inputSchema": {
@@ -245,6 +271,101 @@
       },
       "name": "subscribe_events",
       "required": []
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "blocks": {
+            "description": "requested span (capped at 16)",
+            "type": "integer"
+          },
+          "cursor": {
+            "description": "decimal height of the newest block in this page (defaults to tip)",
+            "type": "string"
+          },
+          "limit": {
+            "description": "maximum number of blocks in one page",
+            "type": "integer"
+          },
+          "percentiles": {
+            "description": "tip percentiles (default [50])",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "fee_history",
+      "required": []
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "hash": {
+            "description": "32-byte hex UserOp hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hash"
+        ],
+        "type": "object"
+      },
+      "name": "get_userop_status",
+      "required": [
+        "hash"
+      ]
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "agent": {
+            "description": "agent id whose deposit/quota is inspected",
+            "type": "string"
+          },
+          "op": {
+            "description": "hex-encoded canonical UserOperation bytes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "op"
+        ],
+        "type": "object"
+      },
+      "name": "paymaster_quote",
+      "required": [
+        "agent",
+        "op"
+      ]
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "session_token": {
+            "description": "AI-P06 session token; required on every transport",
+            "type": "string"
+          },
+          "user_op": {
+            "description": "hex-encoded canonical UserOperation bytes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_op",
+          "session_token"
+        ],
+        "type": "object"
+      },
+      "name": "submit_userop",
+      "required": [
+        "user_op",
+        "session_token"
+      ]
     }
   ],
   "version": 1
