@@ -211,7 +211,7 @@ components:
         txid: { type: string }
         height: { type: integer, format: uint64 }
         index: { type: integer }
-        kind: { type: string, enum: [transfer, create, call] }
+        kind: { type: string, enum: [transfer, create, call, sealed, reveal, validator_deposit] }
         from: { type: string }
         to: { type: string, nullable: true }
         value: { type: integer, format: uint64 }

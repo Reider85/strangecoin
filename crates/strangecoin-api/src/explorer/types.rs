@@ -33,7 +33,7 @@ pub struct TxSummary {
     pub txid: String,
     pub height: u64,
     pub index: u32,
-    /// `transfer` / `create` / `call`.
+    /// `transfer` / `create` / `call` / `sealed` / `reveal` / `validator_deposit`.
     pub kind: &'static str,
     pub from: String,
     /// `null` for contract creation.

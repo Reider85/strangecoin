@@ -35,13 +35,10 @@ impl UserOperationMempool {
     }
 
     fn find_replaceable(&self, op: &UserOperation) -> Vec<[u8; 32]> {
-        let Some(by_nonce) = self.by_sender.get(&op.sender) else {
-            return Vec::new();
-        };
-        by_nonce
-            .iter()
-            .filter(|(nonce, _)| **nonce >= op.nonce)
-            .map(|(_, id)| *id)
+        self.by_sender
+            .get(&op.sender)
+            .and_then(|by_nonce| by_nonce.get(&op.nonce).copied())
+            .into_iter()
             .collect()
     }
 
@@ -79,11 +76,11 @@ impl MempoolTrait for UserOperationMempool {
     ) -> Result<Self::Outcome, Self::Error> {
         validate_admission(&op, ctx)?;
         let id = user_op_id(&op);
+        if self.ops.contains_key(&id) {
+            return Err(UserOpAdmissionError::Duplicate);
+        }
         let replaceable = self.find_replaceable(&op);
         if replaceable.is_empty() {
-            if self.ops.contains_key(&id) {
-                return Err(UserOpAdmissionError::Duplicate);
-            }
             if self.ops.len() >= MAX_PENDING_USEROPS {
                 return Err(UserOpAdmissionError::PoolFull);
             }
@@ -92,14 +89,15 @@ impl MempoolTrait for UserOperationMempool {
         }
         let mut evicted = Vec::with_capacity(replaceable.len());
         let mut old_tip = 0u64;
+        let mut new_generation = 0u32;
         for old_id in &replaceable {
             let old = self
                 .ops
                 .get(old_id)
                 .ok_or(UserOpAdmissionError::Duplicate)?;
             old_tip = old_tip.max(old.effective_tip(ctx.base_fee));
-            let generation = self.generations.get(old_id).copied().unwrap_or(0) + 1;
-            if generation > MAX_RBF_REPLACEMENTS {
+            new_generation = self.generations.get(old_id).copied().unwrap_or(0) + 1;
+            if new_generation > MAX_RBF_REPLACEMENTS {
                 return Err(UserOpAdmissionError::RbfReplacementLimit);
             }
             evicted.push(*old_id);
@@ -127,7 +125,7 @@ impl MempoolTrait for UserOperationMempool {
                 self.generations.remove(old_id);
             }
         }
-        self.generations.insert(id, 1);
+        self.generations.insert(id, new_generation);
         self.store(id, op);
         Ok(UserOpInsertOutcome::Replaced(evicted))
     }

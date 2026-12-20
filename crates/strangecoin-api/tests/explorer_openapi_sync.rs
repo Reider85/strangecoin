@@ -63,6 +63,31 @@ fn every_code_route_is_documented_and_vice_versa() {
 }
 
 #[test]
+fn tx_kind_enum_documents_every_emitted_kind() {
+    let tx_summary = SPEC
+        .split("    TxSummary:")
+        .nth(1)
+        .expect("TxSummary schema in explorer_api.yaml");
+    let kind_line = tx_summary
+        .lines()
+        .find(|line| line.contains("kind:"))
+        .expect("TxSummary.kind in explorer_api.yaml");
+    for kind in [
+        "transfer",
+        "create",
+        "call",
+        "sealed",
+        "reveal",
+        "validator_deposit",
+    ] {
+        assert!(
+            kind_line.contains(kind),
+            "kind `{kind}` is missing from explorer_api.yaml TxSummary.kind enum"
+        );
+    }
+}
+
+#[test]
 fn every_query_parameter_used_by_handlers_is_documented() {
     for name in [
         "cursor",

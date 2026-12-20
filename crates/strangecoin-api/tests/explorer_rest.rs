@@ -14,7 +14,7 @@ use strangecoin_api::backend::{ChainBackend, ChainEvent, ConfirmedTx, MockChainB
 use strangecoin_api::event_index::{EventLogIndex, EventPage, EventQuery, IndexedLog};
 use strangecoin_api::explorer::{ExplorerConfig, ExplorerServer, ExplorerState};
 use strangecoin_core::state::witness::StateWitness;
-use strangecoin_core::types::{AccountState, Block, Transaction};
+use strangecoin_core::types::{AccountState, Block, Transaction, ValidatorDepositTx};
 use strangecoin_core::vm::{ExecutionResult, Receipt};
 use tokio::sync::mpsc;
 use tower::ServiceExt;
@@ -250,6 +250,70 @@ async fn search_golden_vectors_and_point_lookups() {
     assert!(unknown.3["hit"].is_null());
     let bad = call(&server, Method::GET, "/api/v1/search?q=").await;
     assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn validator_deposit_projects_deterministically() {
+    let deposit_tx = Transaction::ValidatorDeposit(ValidatorDepositTx {
+        from: "sc1alice".into(),
+        validator: "sc1validator".into(),
+        amount: 1_000,
+        max_fee_per_gas: 0,
+        max_priority_fee_per_gas: 0,
+        nonce: 1,
+        chain_id: 1337,
+        signature: Vec::new(),
+    });
+    let txid = format!(
+        "0x{}",
+        hex::encode(strangecoin_core::serialize::txid(&deposit_tx))
+    );
+    let mut backend = fixture();
+    backend.confirmed.push(ConfirmedTx {
+        tx: deposit_tx.clone(),
+        height: 7,
+        index: 1,
+    });
+    let block7 = backend
+        .chain
+        .iter_mut()
+        .find(|block| block.index == 7)
+        .expect("fixture block 7");
+    block7.transactions.push(deposit_tx);
+    let server = ExplorerServer::new(
+        ExplorerConfig {
+            max_limit: 20,
+            scan_blocks: 50,
+            ..ExplorerConfig::default()
+        },
+        Arc::new(backend),
+    );
+
+    let first = call(&server, Method::GET, &format!("/api/v1/txs/{txid}")).await;
+    let second = call(&server, Method::GET, &format!("/api/v1/txs/{txid}")).await;
+    assert_eq!(first.0, StatusCode::OK);
+    assert_eq!(
+        first.1, second.1,
+        "repeated requests must be byte-identical"
+    );
+    assert_eq!(first.3["kind"], "validator_deposit");
+    assert_eq!(first.3["height"], 7);
+    assert_eq!(first.3["index"], 1);
+    assert_eq!(first.3["from"], "sc1alice");
+    assert_eq!(first.3["to"], "sc1validator");
+    assert_eq!(first.3["value"], 1_000);
+    assert_eq!(first.3["nonce"], 1);
+    assert_eq!(first.3["input"], "0x");
+    assert_eq!(first.3["gas_limit"], 0);
+
+    let txs = call(&server, Method::GET, "/api/v1/blocks/7/txs").await;
+    assert_eq!(txs.0, StatusCode::OK);
+    let items = txs.3["items"].as_array().expect("tx items");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[1]["txid"], txid);
+    assert_eq!(items[1]["kind"], "validator_deposit");
+    assert_eq!(items[1]["to"], "sc1validator");
+    assert_eq!(items[1]["value"], 1_000);
 }
 
 #[tokio::test]

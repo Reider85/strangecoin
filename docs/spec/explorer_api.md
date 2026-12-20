@@ -46,6 +46,11 @@ for events) and `limit` (default 20, clamped to `[explorer] max_limit ≤ 100`).
 bound. All JSON structs have fixed field order, so repeated requests are
 byte-identical (invariant #23).
 
+Transaction `kind` is the public projection of the core transaction enum:
+`transfer`, `create`, `call`, `sealed`, `reveal`, `validator_deposit`
+(S5-core-P07). A validator deposit is gas-free and carries no calldata
+(`input="0x"`, `gas_limit=0`); its `to` is the validator address.
+
 ## 3. Determinism and safety
 
 - No `SystemTime::now()` / `Instant::now()` / RNG in any handler or response
@@ -123,9 +128,10 @@ the CI job itself is not locally verifiable (no CI run from this host).
   search golden vectors, O(1) lookup proof with a counting backend, deterministic
   rate limiting, 405 write refusal, honest-caveat fields, plus BF-S4-P01:
   read-only call golden + oversized calldata + 405, indexed history below tip,
-  tip-only truncation flags, unknown-bech32 address, `verification` marker.
+  tip-only truncation flags, unknown-bech32 address, `verification` marker,
+  and `validator_deposit` detail/list projection.
 - `tests/explorer_openapi_sync.rs`: code ↔ YAML route/parameter sync (incl.
-  `data`/`input`/`gas`).
+  `data`/`input`/`gas`) and `TxSummary.kind` enum coverage.
 - `tests/indexer.rs`: `EventLogIndex` coverage envelope over historical rows
   and fail-closed rejection of `INDEXER_FORMAT_VERSION=2`.
 - `src/config.rs` unit tests: `[explorer]` parsing, defaults, invalid settings

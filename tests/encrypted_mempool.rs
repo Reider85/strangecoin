@@ -64,6 +64,7 @@ struct Fixture {
     sealed_id: [u8; 32],
     opens: Arc<AtomicUsize>,
     reveal_builds: Arc<AtomicUsize>,
+    _dir: common::TestDir,
 }
 
 fn encrypted_fixture(tag: &str) -> Fixture {
@@ -106,6 +107,7 @@ fn encrypted_fixture(tag: &str) -> Fixture {
         sealed_id,
         opens,
         reveal_builds,
+        _dir: dir,
     }
 }
 
