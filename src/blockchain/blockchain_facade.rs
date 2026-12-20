@@ -25,6 +25,7 @@ use super::chain_selector::ChainSelector;
 use super::consensus_manager::ConsensusManager;
 use super::state_cache::StateCache;
 use crate::error::StrangecoinError;
+use crate::events::{NodeEvent, REASON_REPLACED};
 use crate::storage::{
     block_by_height_key, block_hash_index_key, codec, contract_storage_root_key,
     decode_tx_index_value, tx_index_key, tx_raw_key, Cf,
@@ -854,12 +855,34 @@ impl BlockchainFacade {
         use strangecoin_core::mempool::MempoolTrait;
 
         let mut bc = self.inner.write().expect(BLOCKCHAIN_LOCK);
+        let next_height = bc.chain.last().map(|tip| tip.index + 1).unwrap_or(0);
+        let id = user_op_id(&op);
+        let hash_hex = hex::encode(id);
+        let sender = op.sender.clone();
+        let nonce = op.nonce;
+        let bus = self.event_bus();
+        let emit = |state: &str, reason: Option<String>| {
+            bus.publish(NodeEvent::UserOpLifecycle {
+                hash_hex: hash_hex.clone(),
+                state: state.to_string(),
+                height: next_height,
+                sender: Some(sender.clone()),
+                nonce: Some(nonce),
+                reason,
+            });
+        };
         if !bc.aa_mode {
+            drop(bc);
+            emit("rejected", Some("AaDisabled".into()));
             return Err(StrangecoinError::AaDisabled);
         }
-        let next_height = bc.chain.last().map(|tip| tip.index + 1).unwrap_or(0);
         let version = bc.rules.expected_version(next_height);
         if version < ACCOUNT_ABSTRACTION_CONSENSUS_VERSION {
+            drop(bc);
+            emit(
+                "rejected",
+                Some(format!("AaNotActive at height {next_height}")),
+            );
             return Err(StrangecoinError::AaNotActive {
                 height: next_height,
             });
@@ -894,10 +917,33 @@ impl BlockchainFacade {
             deposit,
             active: true,
         };
-        let id = user_op_id(&op);
-        bc.userop_mempool
-            .insert(op, &ctx)
-            .map_err(|err| StrangecoinError::InvalidUserOp(err.to_string()))?;
+        let outcome = match bc.userop_mempool.insert(op, &ctx) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let reason = err.to_string();
+                drop(bc);
+                emit("rejected", Some(reason.clone()));
+                return Err(StrangecoinError::InvalidUserOp(reason));
+            }
+        };
+        drop(bc);
+        // S5-mcp-P02: real submission lifecycle — `submitted` then `pooled`
+        // in a fixed order (deterministic for identical inputs).
+        emit("submitted", None);
+        emit("pooled", None);
+        if let crate::mempool::userop::UserOpInsertOutcome::Replaced(mut evicted) = outcome {
+            evicted.sort_unstable();
+            for old in evicted {
+                bus.publish(NodeEvent::UserOpLifecycle {
+                    hash_hex: hex::encode(old),
+                    state: "rejected".into(),
+                    height: next_height,
+                    sender: None,
+                    nonce: None,
+                    reason: Some(REASON_REPLACED.into()),
+                });
+            }
+        }
         Ok(id)
     }
 

@@ -37,12 +37,21 @@ impl EventHistory {
     }
 
     pub fn push_many(&self, events: &[McpEvent]) {
+        let _ = self.push_many_seqs(events);
+    }
+
+    /// Push events and return the history sequence id assigned to each one
+    /// (deduplicated events reuse the id of the last entry). Streamable HTTP
+    /// uses these ids as SSE `id:` values for `Last-Event-ID` resumption.
+    pub fn push_many_seqs(&self, events: &[McpEvent]) -> Vec<u64> {
         let Ok(mut entries) = self.entries.lock() else {
-            return;
+            return Vec::new();
         };
+        let mut seqs = Vec::with_capacity(events.len());
         for event in events {
             let fingerprint = serde_json::to_string(event).unwrap_or_default();
             if entries.back().map(|last| last.fingerprint.as_str()) == Some(fingerprint.as_str()) {
+                seqs.push(entries.back().map(|last| last.seq).unwrap_or(0));
                 continue;
             }
             let height = event_height(event);
@@ -56,7 +65,9 @@ impl EventHistory {
             while entries.len() > self.cap {
                 entries.pop_front();
             }
+            seqs.push(seq);
         }
+        seqs
     }
 
     pub fn len(&self) -> usize {
@@ -73,6 +84,18 @@ impl EventHistory {
         cursor: Option<u64>,
         limit: usize,
     ) -> (Vec<McpEvent>, Option<u64>) {
+        let (entries, next) = self.page_entries(from_height, cursor, limit);
+        (entries.into_iter().map(|(_, event)| event).collect(), next)
+    }
+
+    /// Same as [`Self::page`] but keeps the sequence ids for streamable HTTP
+    /// SSE `id:` fields and `Last-Event-ID` replay.
+    pub fn page_entries(
+        &self,
+        from_height: Option<u64>,
+        cursor: Option<u64>,
+        limit: usize,
+    ) -> (Vec<(u64, McpEvent)>, Option<u64>) {
         let entries = match self.entries.lock() {
             Ok(guard) => guard,
             Err(_) => return (Vec::new(), None),
@@ -97,7 +120,7 @@ impl EventHistory {
         };
         let events = selected
             .drain(..)
-            .map(|entry| entry.event.clone())
+            .map(|entry| (entry.seq, entry.event.clone()))
             .collect();
         (events, next_cursor)
     }
@@ -107,7 +130,10 @@ pub fn event_height(event: &McpEvent) -> u64 {
     match event {
         McpEvent::BlockApplied { height, .. }
         | McpEvent::TxConfirmed { height, .. }
-        | McpEvent::EventLog { height, .. } => *height,
+        | McpEvent::EventLog { height, .. }
+        | McpEvent::FeeDelta { height, .. }
+        | McpEvent::UserOpLifecycle { height, .. }
+        | McpEvent::EscrowFeeContext { height, .. } => *height,
     }
 }
 
@@ -155,5 +181,49 @@ mod tests {
         history.push_many(&[block(1), block(2), block(3)]);
         let (page, _) = history.page(Some(2), None, 8);
         assert_eq!(page.len(), 2);
+    }
+
+    #[test]
+    fn s5_subscription_events_keep_height_order_and_seq_ids() {
+        let history = EventHistory::new(16);
+        let events = [
+            block(4),
+            McpEvent::FeeDelta {
+                height: 4,
+                base_fee_before: 9,
+                base_fee_after: 10,
+                suggested_tip: 2,
+                fee_market_active: true,
+            },
+            McpEvent::UserOpLifecycle {
+                height: 4,
+                hash: "ab".repeat(32),
+                state: "submitted".into(),
+                sender: None,
+                nonce: None,
+                reason: None,
+            },
+            McpEvent::EscrowFeeContext {
+                height: 4,
+                task_hash: "cd".repeat(32),
+                state: "Settled".into(),
+                base_fee: 10,
+                suggested_tip: 2,
+                fee_market_active: true,
+            },
+        ];
+        let seqs = history.push_many_seqs(&events);
+        assert_eq!(seqs.len(), 4);
+        assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]));
+        let (page, next) = history.page_entries(None, Some(seqs[0]), 8);
+        assert_eq!(page.len(), 4);
+        assert_eq!(next, None);
+        assert!(page
+            .iter()
+            .all(|(seq, event)| event_height(event) == 4 && *seq >= seqs[0]));
+        assert_eq!(
+            serde_json::to_string(&page).unwrap(),
+            serde_json::to_string(&history.page_entries(None, Some(seqs[0]), 8).0).unwrap()
+        );
     }
 }

@@ -92,6 +92,20 @@ pub enum NodeEvent {
         /// `None` only when the emitting build predates the payload seam.
         payload: Option<serde_json::Value>,
     },
+    /// S5-mcp-P02: real UserOp state transition observed at the node's
+    /// admission / bundle / receipt call sites. Consumed by MCP
+    /// `subscribe_events` (ADR-0029 amendment 16). All fields are
+    /// chain/call-derived: no wall clock and no RNG. States: `submitted`,
+    /// `pooled`, `bundled`, `included`, `rejected`.
+    UserOpLifecycle {
+        hash_hex: String,
+        state: String,
+        /// Deterministic height of the tip at emit time (0 before genesis).
+        height: u64,
+        sender: Option<String>,
+        nonce: Option<u64>,
+        reason: Option<String>,
+    },
     /// S4-ui-P02: authoritative AI-P08 lifecycle projection, emitted after
     /// every successful `AcpLifecycleStore::put` (including timeout sweeps).
     #[cfg(feature = "indexer")]

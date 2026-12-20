@@ -147,6 +147,20 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
   `ValidatorDeposit` tag 5, `FORMAT_VERSION` 11, regen genesis hashes, SCIP-7
   gate, state-root-committed `stake/` ledger, honest `pos_active:false` RPC,
   `tests/staking.rs` core + e2e; Stage 7 PoS/rewards/slashing remain deferred).
+- `S5-mcp-P01`: economy toolset (ADR-0029 amendment 15; `estimate_fee` flat
+  form, paginated `fee_history`, `get_userop_status`, read-only
+  `paymaster_quote`, session-gated `submit_userop`, `chain://fees|userop|
+  paymaster`; spec v1.3).
+- `S5-mcp-P02`: MCP spec-upgrade decision + fee/UserOp subscriptions (ADR-0029
+  amendment 16, spec v1.4). Opt-in 2025-03-26 streamable HTTP at
+  `/mcp/stream` (`[mcp] streamable_http`, default off) alongside unchanged
+  stdio/legacy HTTP+SSE; `initialize` version negotiation, resumable SSE
+  (`id:`/`Last-Event-ID`), same Noise-XX sessions, signed envelopes and
+  fail-closed write auth. `subscribe_events` gains `FeeDelta`,
+  `UserOpLifecycle` (submitted→pooled→bundled→included/rejected) and
+  `EscrowFeeContext`; bounded ≤64-event frames, height-ordered, indexer schema
+  unchanged. FBP: opt-in separate endpoint, no OAuth 2.1, spec text not
+  fetched locally; fuzz 17→20 arms, CI-only coverage run.
 
 ---
 

@@ -58,6 +58,11 @@ pub struct McpConfig {
     /// amendment 13). Bounded at load: larger requests get a typed error.
     #[serde(default = "default_mcp_max_page")]
     pub max_page: usize,
+    /// Opt-in 2025-03-26 streamable HTTP surface (`POST|GET|DELETE
+    /// /mcp/stream`, ADR-0029 amendment 16). Default off: legacy stdio and
+    /// HTTP+SSE clients are unaffected.
+    #[serde(default)]
+    pub streamable_http: bool,
 }
 
 fn default_mcp_transport() -> String {
@@ -79,6 +84,7 @@ impl Default for McpConfig {
             transport: default_mcp_transport(),
             http_listen: default_mcp_listen(),
             max_page: default_mcp_max_page(),
+            streamable_http: false,
         }
     }
 }
@@ -2593,6 +2599,8 @@ otlp_endpoint = "http://127.0.0.1:4317"
     fn mcp_max_page_defaults_to_64_and_parses_table() {
         let cfg = Config::default();
         assert_eq!(cfg.mcp.max_page, 64);
+        // S5-mcp-P02 (amendment 16): streamable HTTP is opt-in, default off.
+        assert!(!cfg.mcp.streamable_http);
         cfg.validate().expect("default [mcp] table must validate");
 
         let parsed: Config = toml::from_str(
@@ -2614,10 +2622,12 @@ enabled = true
 transport = "http-sse"
 http_listen = "127.0.0.1:9001"
 max_page = 128
+streamable_http = true
 "#,
         )
         .expect("mcp table");
         assert_eq!(parsed.mcp.max_page, 128);
+        assert!(parsed.mcp.streamable_http);
         parsed.validate().expect("parsed [mcp] table must validate");
     }
 

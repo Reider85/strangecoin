@@ -367,6 +367,9 @@ impl EventDigest {
                 self.last_height = *local_height;
             }
             NodeEvent::MiningStarted | NodeEvent::MiningFinished => {}
+            // S5-mcp-P02: UserOp lifecycle feeds MCP subscriptions, not the
+            // operator dashboard counters.
+            NodeEvent::UserOpLifecycle { .. } => {}
             // S5-core-P02: governance activation is not a dashboard counter.
             NodeEvent::TailEmissionActivated { .. } => {}
             #[cfg(feature = "indexer")]

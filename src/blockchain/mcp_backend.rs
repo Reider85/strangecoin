@@ -11,10 +11,11 @@ use strangecoin_core::aa::{
 };
 use strangecoin_core::serialize::{deserialize_block, txid};
 use strangecoin_core::types::{Block, BlockHeader, Transaction};
+use strangecoin_core::vm::TxStatus;
 use strangecoin_core::UserOperation;
 use strangecoin_mcp::{
-    CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, PaymasterInfoView,
-    PaymasterQuoteView, TxRecord, UserOpStatusView,
+    tools::estimate_fee::fee_quote, CallOutcome, ContractInfo, McpBackend, McpError, McpEvent,
+    PaymasterInfoView, PaymasterQuoteView, TxRecord, UserOpStatusView,
 };
 
 use crate::events::NodeEvent;
@@ -142,53 +143,185 @@ impl McpBackend for BlockchainFacade {
         let facade = self.clone();
         tokio::spawn(async move {
             while let Some(event) = source.recv().await {
-                let NodeEvent::BlockApplied { height, hash } = event else {
-                    continue; // The MCP surface exposes the 3 spec §2.7 types only.
-                };
-                // Order: BlockApplied → TxConfirmed → EventLog (fixed, so
-                // two nodes replaying the same block emit the same sequence).
-                if tx
-                    .send(McpEvent::BlockApplied {
-                        height,
-                        hash: hash.clone(),
-                    })
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-                if let Some(block) = facade.block_by_height(height) {
-                    for transaction in &block.transactions {
-                        if transaction.is_coinbase() {
-                            continue;
-                        }
-                        let confirmed = McpEvent::TxConfirmed {
-                            txid: hex::encode(txid(transaction)),
-                            height,
-                        };
-                        if tx.send(confirmed).await.is_err() {
-                            return;
-                        }
-                    }
-                }
-                // EventLog needs this block's receipts — available only while
-                // it is still the tip (best-effort; see TxRecord note).
-                let is_tip = facade.tip().map(|tip| tip.hash == hash).unwrap_or(false);
-                if is_tip {
-                    for receipt in facade.tip_receipts() {
-                        for log in &receipt.logs {
-                            let entry = McpEvent::EventLog {
+                match event {
+                    NodeEvent::BlockApplied { height, hash } => {
+                        // Fixed order per block (two nodes replaying the same
+                        // block emit the same sequence):
+                        // BlockApplied → FeeDelta → UserOp(included/rejected)
+                        // → TxConfirmed → EventLog.
+                        if tx
+                            .send(McpEvent::BlockApplied {
                                 height,
-                                txid: hex::encode(receipt.txid),
-                                address: log.address.clone(),
-                                topics: log.topics.iter().map(hex::encode).collect(),
-                                data: hex::encode(&log.data),
-                            };
+                                hash: hash.clone(),
+                            })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        let base_before = height
+                            .checked_sub(1)
+                            .and_then(|parent| facade.block_by_height(parent))
+                            .map(|block| block.header().base_fee_per_gas)
+                            .unwrap_or(0);
+                        let base_after = facade
+                            .block_by_height(height)
+                            .map(|block| block.header().base_fee_per_gas)
+                            .unwrap_or(base_before);
+                        let (_, suggested_tip, fee_market_active) = fee_quote(&facade);
+                        if tx
+                            .send(McpEvent::FeeDelta {
+                                height,
+                                base_fee_before: base_before,
+                                base_fee_after: base_after,
+                                suggested_tip,
+                                fee_market_active,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        // Terminal UserOp states are receipt-derived (tip-only,
+                        // no receipts CF — pre-existing ADR-0024 limitation).
+                        let mut terminal: Vec<(String, McpEvent)> = Vec::new();
+                        if let Some(block) = facade.block_by_height(height) {
+                            for transaction in &block.transactions {
+                                if let Transaction::Call(call) = transaction {
+                                    if call.to == "0x08" {
+                                        if let Ok(ops) =
+                                            strangecoin_core::aa::decode_bundle(&call.data)
+                                        {
+                                            let txid_hex = hex::encode(txid(transaction));
+                                            let status = facade
+                                                .tip_receipts()
+                                                .into_iter()
+                                                .find(|r| hex::encode(r.txid) == txid_hex)
+                                                .map(|r| r.status);
+                                            for op in ops {
+                                                let hash = hex::encode(op.hash());
+                                                // `bundled` is observed from the
+                                                // committed EntryPoint bundle.
+                                                terminal.push((
+                                                    format!("{hash}:0"),
+                                                    McpEvent::UserOpLifecycle {
+                                                        height,
+                                                        hash: hash.clone(),
+                                                        state: "bundled".into(),
+                                                        sender: None,
+                                                        nonce: None,
+                                                        reason: None,
+                                                    },
+                                                ));
+                                                let state = match status {
+                                                    Some(TxStatus::Success) => "included",
+                                                    Some(_) => "rejected",
+                                                    None => continue,
+                                                };
+                                                terminal.push((
+                                                    format!("{hash}:1"),
+                                                    McpEvent::UserOpLifecycle {
+                                                        height,
+                                                        hash,
+                                                        state: state.into(),
+                                                        sender: None,
+                                                        nonce: None,
+                                                        reason: None,
+                                                    },
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        terminal.sort_by(|left, right| left.0.cmp(&right.0));
+                        for (_, entry) in terminal {
                             if tx.send(entry).await.is_err() {
                                 return;
                             }
                         }
+                        if let Some(block) = facade.block_by_height(height) {
+                            for transaction in &block.transactions {
+                                if transaction.is_coinbase() {
+                                    continue;
+                                }
+                                let confirmed = McpEvent::TxConfirmed {
+                                    txid: hex::encode(txid(transaction)),
+                                    height,
+                                };
+                                if tx.send(confirmed).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                        // EventLog needs this block's receipts — available only
+                        // while it is still the tip (best-effort, see TxRecord).
+                        let is_tip = facade.tip().map(|tip| tip.hash == hash).unwrap_or(false);
+                        if is_tip {
+                            for receipt in facade.tip_receipts() {
+                                for log in &receipt.logs {
+                                    let entry = McpEvent::EventLog {
+                                        height,
+                                        txid: hex::encode(receipt.txid),
+                                        address: log.address.clone(),
+                                        topics: log.topics.iter().map(hex::encode).collect(),
+                                        data: hex::encode(&log.data),
+                                    };
+                                    if tx.send(entry).await.is_err() {
+                                        return;
+                                    }
+                                }
+                            }
+                        }
                     }
+                    NodeEvent::UserOpLifecycle {
+                        hash_hex,
+                        state,
+                        height,
+                        sender,
+                        nonce,
+                        reason,
+                    } => {
+                        if tx
+                            .send(McpEvent::UserOpLifecycle {
+                                height,
+                                hash: hash_hex,
+                                state,
+                                sender,
+                                nonce,
+                                reason,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    #[cfg(feature = "indexer")]
+                    NodeEvent::AcpLifecycle {
+                        task_hash,
+                        state,
+                        updated_height,
+                        ..
+                    } => {
+                        let (base_fee, suggested_tip, fee_market_active) = fee_quote(&facade);
+                        if tx
+                            .send(McpEvent::EscrowFeeContext {
+                                height: updated_height,
+                                task_hash,
+                                state,
+                                base_fee,
+                                suggested_tip,
+                                fee_market_active,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    _ => {}
                 }
             }
         });

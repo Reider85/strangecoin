@@ -105,7 +105,40 @@ impl McpBackend for MockBackend {
         Err(McpError::NotFound(format!("mock: {addr}")))
     }
     fn subscribe_events(&self) -> tokio::sync::mpsc::Receiver<McpEvent> {
-        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        // S5-mcp-P02: deterministic event sequence so the new event types are
+        // exercised by the SSE push path (not only by filter validation).
+        for event in [
+            McpEvent::BlockApplied {
+                height: 2,
+                hash: "2222".to_string(),
+            },
+            McpEvent::FeeDelta {
+                height: 2,
+                base_fee_before: 10,
+                base_fee_after: 11,
+                suggested_tip: 2,
+                fee_market_active: true,
+            },
+            McpEvent::UserOpLifecycle {
+                height: 2,
+                hash: "ab".repeat(32),
+                state: "submitted".into(),
+                sender: Some("rsc1-address-placeholder".into()),
+                nonce: Some(0),
+                reason: None,
+            },
+            McpEvent::EscrowFeeContext {
+                height: 2,
+                task_hash: "cd".repeat(32),
+                state: "Settled".into(),
+                base_fee: 11,
+                suggested_tip: 2,
+                fee_market_active: true,
+            },
+        ] {
+            let _ = tx.try_send(event);
+        }
         drop(tx);
         rx
     }
@@ -234,6 +267,18 @@ fn all_dispatch_arms_are_byte_identical_across_three_nodes() {
                 "params":{"uri":sample_uri}}),
         json!({"jsonrpc":"2.0","id":31,"method":"resources/read",
                 "params":{"uri":"chain://paymaster/sc1paymaster"}}),
+        // S5-mcp-P02 (amendment 16): version negotiation + subscription arms.
+        json!({"jsonrpc":"2.0","id":32,"method":"initialize",
+                "params":{"protocolVersion":"2025-03-26"}}),
+        json!({"jsonrpc":"2.0","id":33,"method":"tools/call",
+                "params":{"name":"subscribe_events","arguments":{
+                    "filter":{"event_types":["FeeDelta"]},"from_height":2,"limit":2}}}),
+        json!({"jsonrpc":"2.0","id":34,"method":"tools/call",
+                "params":{"name":"subscribe_events","arguments":{
+                    "filter":{"event_types":["UserOpLifecycle"]},"cursor":1,"limit":2}}}),
+        json!({"jsonrpc":"2.0","id":35,"method":"tools/call",
+                "params":{"name":"subscribe_events","arguments":{
+                    "filter":{"event_types":["EscrowFeeContext"]},"limit":4}}}),
         json!({"jsonrpc":"2.0","id":13,"method":"tools/call",
                "params":{"name":"no_such_tool","arguments":{}}}),
         json!({"jsonrpc":"2.0","id":14,"method":"shutdown"}),

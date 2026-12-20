@@ -1731,9 +1731,15 @@ pub async fn run_async() {
         #[cfg(feature = "metrics")]
         mcp_server
             .set_metrics(Arc::clone(&node.metrics) as Arc<dyn strangecoin_mcp::RequestMetrics>);
+        let streamable_http = config.mcp.streamable_http;
         tokio::spawn(async move {
-            if let Err(err) =
-                strangecoin_mcp::http_sse::serve(mcp_server, identity, mcp_listen).await
+            if let Err(err) = strangecoin_mcp::http_sse::serve_with_options(
+                mcp_server,
+                identity,
+                mcp_listen,
+                streamable_http,
+            )
+            .await
             {
                 tracing::error!(target: "mcp", %err, "MCP HTTP+SSE server exited");
             }

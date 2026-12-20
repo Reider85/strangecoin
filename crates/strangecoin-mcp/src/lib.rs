@@ -9,6 +9,9 @@
 //!   `GET /mcp/events`, every session authenticated with the Stage 2 Noise-XX
 //!   handshake ([`auth`], ADR-0020 reuse) and payloads carried as
 //!   ChaCha20-Poly1305 frames (spec §4.2).
+//! - **Streamable HTTP** (opt-in, ADR-0029 amendment 16): `POST|GET|DELETE
+//!   /mcp/stream`, the 2025-03-26 revision served alongside the unchanged
+//!   legacy endpoints; same Noise-XX sessions, signed envelopes and auth.
 //!
 //! Three invariants shape the design (prompt-stage3.md §8.3 gates 3/4):
 //!
@@ -56,9 +59,14 @@ use crate::history::EventHistory;
 use crate::limits::{McpLimits, TokenBucketLimiter};
 use crate::session::{NoSessionAuthorizer, SessionAuthorizer};
 
-/// MCP spec version this server is pinned to (ADR-0029: upgrading requires
-/// an ADR amendment).
+/// Default MCP spec version (legacy transports). ADR-0029 amendment 16 adds
+/// an opt-in 2025-03-26 streamable HTTP surface without changing it.
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+/// Opt-in streamable HTTP revision (ADR-0029 amendment 16).
+pub const MCP_PROTOCOL_VERSION_STREAMABLE: &str = "2025-03-26";
+/// Versions accepted by `initialize` negotiation.
+pub const SUPPORTED_MCP_PROTOCOL_VERSIONS: [&str; 2] =
+    [MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_STREAMABLE];
 pub const SERVER_NAME: &str = "strangecoin-mcp";
 /// Cap for one JSON-RPC message on the stdio transport. stdio trusts the
 /// parent process (spec §4.1), so this is a protocol-ordering guard rather
@@ -219,6 +227,36 @@ pub enum McpEvent {
         topics: Vec<String>,
         data: String,
     },
+    /// S5-mcp-P02: parent→child `base_fee_per_gas` delta, emitted once per
+    /// applied block from the two headers (pure, height-derived).
+    FeeDelta {
+        height: u64,
+        base_fee_before: u64,
+        base_fee_after: u64,
+        suggested_tip: u64,
+        fee_market_active: bool,
+    },
+    /// S5-mcp-P02: real UserOp state transition from the admission/bundle/
+    /// receipt call sites. States: `submitted`, `pooled`, `bundled`,
+    /// `included`, `rejected`.
+    UserOpLifecycle {
+        height: u64,
+        hash: String,
+        state: String,
+        sender: Option<String>,
+        nonce: Option<u64>,
+        reason: Option<String>,
+    },
+    /// S5-mcp-P02: fee context attached to an AI-P08 escrow lifecycle
+    /// projection. MCP-only — the indexer schema is unchanged.
+    EscrowFeeContext {
+        height: u64,
+        task_hash: String,
+        state: String,
+        base_fee: u64,
+        suggested_tip: u64,
+        fee_market_active: bool,
+    },
 }
 
 /// Subscription filter for `subscribe_events` (spec §2.7). Pure predicate —
@@ -230,8 +268,16 @@ pub struct EventFilter {
     pub event_sigs: Option<Vec<String>>,
 }
 
-/// Event types accepted by the spec §2.7 `event_types` enum.
-pub const EVENT_TYPES: [&str; 3] = ["BlockApplied", "TxConfirmed", "EventLog"];
+/// Event types accepted by the spec §2.7 `event_types` enum (extended by
+/// S5-mcp-P02 / ADR-0029 amendment 16).
+pub const EVENT_TYPES: [&str; 6] = [
+    "BlockApplied",
+    "TxConfirmed",
+    "EventLog",
+    "FeeDelta",
+    "UserOpLifecycle",
+    "EscrowFeeContext",
+];
 
 impl EventFilter {
     /// Validate `event_types` against the spec enum; unknown names are
@@ -264,6 +310,9 @@ impl EventFilter {
                 McpEvent::BlockApplied { .. } => "BlockApplied",
                 McpEvent::TxConfirmed { .. } => "TxConfirmed",
                 McpEvent::EventLog { .. } => "EventLog",
+                McpEvent::FeeDelta { .. } => "FeeDelta",
+                McpEvent::UserOpLifecycle { .. } => "UserOpLifecycle",
+                McpEvent::EscrowFeeContext { .. } => "EscrowFeeContext",
             };
             if !types.iter().any(|t| t == name) {
                 return false;
@@ -361,6 +410,9 @@ pub trait McpBackend: Send + Sync {
 pub enum TransportKind {
     Stdio,
     HttpSse,
+    /// Opt-in streamable HTTP (2025-03-26); behaves like HTTP+SSE for
+    /// `subscribe_events` but uses `Mcp-Session-Id` and resumable SSE ids.
+    StreamableHttp,
 }
 
 /// Per-connection request context threaded through dispatch.
@@ -564,9 +616,10 @@ impl McpServer {
             .get("protocolVersion")
             .and_then(Value::as_str)
             .unwrap_or(MCP_PROTOCOL_VERSION);
-        // Pinned spec: answer with the version we implement; the client
-        // decides whether to continue (MCP 2024-11-05 handshake rule).
-        let version = if requested == MCP_PROTOCOL_VERSION {
+        // Negotiation (ADR-0029 amendment 16): legacy peers keep the pinned
+        // 2024-11-05 answer byte-identically; streamable clients may opt into
+        // 2025-03-26. Unknown versions fall back to the default, never crash.
+        let version = if SUPPORTED_MCP_PROTOCOL_VERSIONS.contains(&requested) {
             requested
         } else {
             MCP_PROTOCOL_VERSION

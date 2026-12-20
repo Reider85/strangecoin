@@ -8,6 +8,13 @@
 //! - `GET /mcp/events` — SSE stream for `subscribe_events`; every `data:`
 //!   line is an encrypted, signed `notifications/strangecoin/event`.
 //!
+//! Opt-in streamable HTTP (ADR-0029 amendment 16, 2025-03-26 revision):
+//! - `POST|GET|DELETE /mcp/stream` — `Mcp-Session-Id` (alias `X-Mcp-Session`),
+//!   `MCP-Protocol-Version`, resumable SSE via `id:`/`Last-Event-ID`.
+//!   Registered only when `[mcp] streamable_http = true`; the legacy routes
+//!   above are byte-identical in that mode. Bodies stay Noise-framed so the
+//!   existing session-auth guarantees are preserved (FBP in spec §4.3).
+//!
 //! **Session discipline (documented):** Noise enforces strictly ordered
 //! nonces, so one session carries one in-flight request at a time (use a
 //! single keep-alive connection, sequential calls). Create a *second*
@@ -36,8 +43,8 @@ use strangecoin_net::{NodeKeypair, NoiseTransport};
 use crate::auth::{self, ResponderHandshake};
 use crate::history::event_height;
 use crate::{
-    collect_frame, event_notification, resubscribe_notification, EventFilter, McpError, McpServer,
-    RequestCtx, TransportKind, MAX_MESSAGE_BYTES,
+    collect_frame, event_notification, resubscribe_notification, EventFilter, McpError, McpEvent,
+    McpServer, RequestCtx, TransportKind, MAX_MESSAGE_BYTES, SUPPORTED_MCP_PROTOCOL_VERSIONS,
 };
 
 const B64: base64::engine::general_purpose::GeneralPurpose =
@@ -56,6 +63,7 @@ struct Session {
 enum SessionKind {
     Rpc,
     Sse,
+    Stream,
 }
 
 impl SessionKind {
@@ -63,8 +71,9 @@ impl SessionKind {
         match raw.unwrap_or("rpc") {
             "rpc" => Ok(Self::Rpc),
             "sse" => Ok(Self::Sse),
+            "stream" => Ok(Self::Stream),
             other => Err(McpError::InvalidParams(format!(
-                "unknown session kind `{other}` (expected rpc|sse)"
+                "unknown session kind `{other}` (expected rpc|sse|stream)"
             ))),
         }
     }
@@ -73,6 +82,7 @@ impl SessionKind {
         match self {
             Self::Rpc => "rpc",
             Self::Sse => "sse",
+            Self::Stream => "stream",
         }
     }
 }
@@ -113,10 +123,26 @@ pub fn router(server: Arc<McpServer>, identity: NodeKeypair) -> Router {
 }
 
 pub fn router_with_state(state: Arc<HttpState>) -> Router {
-    Router::new()
+    router_with_state_and_streamable(state, false)
+}
+
+/// Router with the opt-in 2025-03-26 streamable HTTP surface enabled.
+/// With `streamable = false` the route table is byte-identical to the legacy
+/// HTTP+SSE router (no new endpoint is exposed).
+pub fn router_with_state_and_streamable(state: Arc<HttpState>, streamable: bool) -> Router {
+    let router = Router::new()
         .route("/mcp/handshake", post(handshake))
         .route("/mcp", post(rpc))
-        .route("/mcp/events", get(events))
+        .route("/mcp/events", get(events));
+    let router = if streamable {
+        router.route(
+            "/mcp/stream",
+            post(stream_rpc).get(stream_events).delete(stream_delete),
+        )
+    } else {
+        router
+    };
+    router
         .layer(DefaultBodyLimit::max(MAX_MESSAGE_BYTES * 2))
         .with_state(state)
 }
@@ -128,11 +154,21 @@ pub async fn serve(
     identity: NodeKeypair,
     addr: std::net::SocketAddr,
 ) -> Result<(), McpError> {
-    let router = router(server, identity);
+    serve_with_options(server, identity, addr, false).await
+}
+
+/// `serve` with the opt-in streamable HTTP route enabled (ADR-0029 am.16).
+pub async fn serve_with_options(
+    server: Arc<McpServer>,
+    identity: NodeKeypair,
+    addr: std::net::SocketAddr,
+    streamable: bool,
+) -> Result<(), McpError> {
+    let router = router_with_state_and_streamable(HttpState::new(server, identity), streamable);
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|err| McpError::Transport(format!("bind {addr}: {err}")))?;
-    tracing::info!(target: "mcp", %addr, "HTTP+SSE MCP listening");
+    tracing::info!(target: "mcp", %addr, streamable, "HTTP+SSE MCP listening");
     axum::serve(listener, router)
         .await
         .map_err(|err| McpError::Transport(format!("serve: {err}")))
@@ -418,6 +454,297 @@ fn filter_from_query(query: &HashMap<String, String>) -> Result<EventFilter, Mcp
         })
     };
     EventFilter::from_parts(list("types"), list("addresses"), list("event_sigs"))
+}
+
+// ---- Opt-in streamable HTTP (2025-03-26, ADR-0029 amendment 16) ----
+
+fn session_id_from_headers(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("Mcp-Session-Id")
+        .and_then(|value| value.to_str().ok())
+        .or_else(|| {
+            headers
+                .get("X-Mcp-Session")
+                .and_then(|value| value.to_str().ok())
+        })
+        .map(str::to_string)
+}
+
+fn accepts_sse(headers: &HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("text/event-stream"))
+}
+
+fn check_protocol_version(headers: &HeaderMap) -> Option<Response> {
+    if let Some(version) = headers
+        .get("MCP-Protocol-Version")
+        .and_then(|value| value.to_str().ok())
+    {
+        if !SUPPORTED_MCP_PROTOCOL_VERSIONS.contains(&version) {
+            return Some(
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({
+                        "error": format!("unsupported MCP-Protocol-Version `{version}`")
+                    })),
+                )
+                    .into_response(),
+            );
+        }
+    }
+    None
+}
+
+fn resume_cursor(raw: Option<&str>) -> Option<u64> {
+    raw.and_then(|value| value.parse::<u64>().ok())
+        .map(|id| id + 1)
+}
+
+/// `POST /mcp/stream` — streamable HTTP request. The Noise session id travels
+/// in `Mcp-Session-Id`; a `subscribe_events` call upgrades the POST answer to
+/// a resumable SSE stream when the client accepts `text/event-stream`.
+async fn stream_rpc(
+    State(state): State<Arc<HttpState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let session_id = match session_id_from_headers(&headers) {
+        Some(id) => id,
+        None => {
+            return unauthorized(
+                "authentication required: Noise-XX session via POST /mcp/handshake",
+            )
+        }
+    };
+    if let Some(error) = check_protocol_version(&headers) {
+        return error;
+    }
+    let session = {
+        let sessions = state.sessions.lock().await;
+        match sessions.get(&session_id) {
+            Some(session) if session.kind == SessionKind::Stream => Arc::clone(session),
+            Some(_) => return bad_request("session kind mismatch: this session is not streamable"),
+            None => return unauthorized("unknown or expired session"),
+        }
+    };
+    let raw = match std::str::from_utf8(&body)
+        .map_err(|_| McpError::InvalidParams("body must be base64 text".into()))
+        .and_then(|text| b64_decode("body", text))
+    {
+        Ok(raw) => raw,
+        Err(err) => return bad_request(err.to_string()),
+    };
+
+    let mut transport = session.transport.lock().await;
+    let plaintext = match decrypt_frame(&mut transport, &raw) {
+        Ok(plaintext) => plaintext,
+        Err(err) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": format!("decrypt failed: {err}") })),
+            )
+                .into_response()
+        }
+    };
+    let request: Value = match serde_json::from_slice(&plaintext) {
+        Ok(value) => value,
+        Err(err) => return bad_request(format!("payload is not valid JSON: {err}")),
+    };
+    let ctx = RequestCtx::new_with_key(TransportKind::StreamableHttp, session_id.clone());
+    let response = state.server.handle(request, &ctx);
+    let subscription = ctx.take_subscription();
+    let ack = match response {
+        None => return StatusCode::ACCEPTED.into_response(),
+        Some(response) => response,
+    };
+    let response_bytes = match serde_json::to_vec(&ack) {
+        Ok(bytes) => bytes,
+        Err(err) => return bad_request(format!("response serialization failed: {err}")),
+    };
+    let mut frame = Vec::new();
+    if let Err(err) = encrypt_frame(&mut transport, &response_bytes, &mut frame) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("encrypt failed: {err}") })),
+        )
+            .into_response();
+    }
+    drop(transport);
+    let ack_b64 = b64_encode(&frame);
+
+    if let (Some(filter), true) = (subscription, accepts_sse(&headers)) {
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(16);
+        let _ = tx.try_send(Ok(Event::default().data(ack_b64)));
+        let last_event_id = headers
+            .get("Last-Event-ID")
+            .and_then(|value| value.to_str().ok());
+        // Subscribe synchronously before returning the response so a client
+        // publishing right after the ack cannot miss the first event.
+        let events_rx = state.server.backend().subscribe_events();
+        spawn_event_stream(
+            &state,
+            session,
+            filter,
+            resume_cursor(last_event_id),
+            events_rx,
+            tx,
+        );
+        return Sse::new(EventStream { rx }).into_response();
+    }
+
+    (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/plain")],
+        ack_b64,
+    )
+        .into_response()
+}
+
+/// `GET /mcp/stream` — server-initiated SSE with `Last-Event-ID` replay from
+/// the bounded AI-P07 history (ADR-0029 amendment 16 FBP).
+async fn stream_events(
+    State(state): State<Arc<HttpState>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let session_id =
+        match session_id_from_headers(&headers).or_else(|| query.get("session").cloned()) {
+            Some(id) => id,
+            None => return unauthorized("authentication required: Noise-XX stream session"),
+        };
+    if let Some(error) = check_protocol_version(&headers) {
+        return error;
+    }
+    let session = {
+        let sessions = state.sessions.lock().await;
+        match sessions.get(&session_id) {
+            Some(session) if session.kind == SessionKind::Stream => Arc::clone(session),
+            Some(_) => return bad_request("session kind mismatch: this session is not streamable"),
+            None => return unauthorized("unknown or expired session"),
+        }
+    };
+    if !accepts_sse(&headers) {
+        return bad_request("streamable SSE requires Accept: text/event-stream");
+    }
+    let filter = match filter_from_query(&query) {
+        Ok(filter) => filter,
+        Err(err) => return bad_request(err.to_string()),
+    };
+    let last_event_id = query.get("last_event_id").map(String::as_str).or_else(|| {
+        headers
+            .get("Last-Event-ID")
+            .and_then(|value| value.to_str().ok())
+    });
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(16);
+    let events_rx = state.server.backend().subscribe_events();
+    spawn_event_stream(
+        &state,
+        session,
+        filter,
+        resume_cursor(last_event_id),
+        events_rx,
+        tx,
+    );
+    Sse::new(EventStream { rx }).into_response()
+}
+
+/// `DELETE /mcp/stream` — terminate the Noise stream session.
+async fn stream_delete(State(state): State<Arc<HttpState>>, headers: HeaderMap) -> Response {
+    let session_id = match session_id_from_headers(&headers) {
+        Some(id) => id,
+        None => return unauthorized("authentication required: Noise-XX stream session"),
+    };
+    state.sessions.lock().await.remove(&session_id);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+fn spawn_event_stream(
+    state: &Arc<HttpState>,
+    session: Arc<Session>,
+    filter: EventFilter,
+    resume: Option<u64>,
+    mut events_rx: tokio::sync::mpsc::Receiver<McpEvent>,
+    tx: tokio::sync::mpsc::Sender<Result<Event, Infallible>>,
+) {
+    let server = Arc::clone(&state.server);
+    let signer = state.identity().clone();
+    let history = server.history();
+    let frame_cap = server.limits().event_frame_cap;
+    tokio::spawn(async move {
+        // Replay from the history cursor (seq id + 1) before going live.
+        if let Some(cursor) = resume {
+            let (page, _) = history.page_entries(None, Some(cursor), frame_cap);
+            for (seq, event) in page {
+                if !filter.matches(&event) {
+                    continue;
+                }
+                let notification = event_notification(&signer, std::slice::from_ref(&event));
+                let Ok(bytes) = serde_json::to_vec(&notification) else {
+                    continue;
+                };
+                let Some(sealed) = seal_frame(&session, &bytes).await else {
+                    return;
+                };
+                if tx
+                    .send(Ok(Event::default().id(seq.to_string()).data(sealed)))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+        let mut pending_hint: Option<u64> = None;
+        while let Some(batch) = collect_frame(&mut events_rx, frame_cap).await {
+            let seqs = history.push_many_seqs(&batch);
+            if let Some(height) = pending_hint.take() {
+                // Wait for a slot on the SSE side only — never on the
+                // consensus/event path. The hint is delivered as soon as the
+                // slow consumer drains one frame.
+                let Ok(permit) = tx.reserve().await else {
+                    return;
+                };
+                let hint = resubscribe_notification(&signer, height);
+                let Ok(bytes) = serde_json::to_vec(&hint) else {
+                    return;
+                };
+                let Some(sealed) = seal_frame(&session, &bytes).await else {
+                    return;
+                };
+                permit.send(Ok(Event::default().data(sealed)));
+            }
+            let filtered: Vec<_> = batch
+                .into_iter()
+                .zip(seqs)
+                .filter(|(event, _)| filter.matches(event))
+                .collect();
+            if filtered.is_empty() {
+                continue;
+            }
+            let resume_height = event_height(&filtered.last().expect("non-empty frame").0) + 1;
+            if tx.capacity() == 0 {
+                pending_hint = Some(resume_height);
+                continue;
+            }
+            let events: Vec<_> = filtered.iter().map(|(event, _)| event.clone()).collect();
+            let notification = event_notification(&signer, &events);
+            let Ok(bytes) = serde_json::to_vec(&notification) else {
+                continue;
+            };
+            let Some(sealed) = seal_frame(&session, &bytes).await else {
+                return;
+            };
+            let id = filtered.last().expect("non-empty frame").1.to_string();
+            if tx
+                .try_send(Ok(Event::default().id(id).data(sealed)))
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
 }
 
 /// `futures_core::Stream` adapter over the event channel (avoids pulling

@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use strangecoin::blockchain::PaymasterPolicySnapshot;
 use strangecoin::config::PaymasterConfig;
 use strangecoin::events::NodeEvent;
+use strangecoin::governance::STAGE5_SCIP_VERSIONS;
 use strangecoin::storage::PaymasterQuota;
 use strangecoin::BlockchainFacade;
 use strangecoin_api::backend::AgentBackend;
@@ -31,7 +32,7 @@ use strangecoin_mcp::auth;
 use strangecoin_mcp::axum;
 use strangecoin_mcp::limits::McpLimits;
 use strangecoin_mcp::{
-    signing, CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer,
+    collect_frame, signing, CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer,
     PaymasterInfoView, PaymasterQuoteView, RequestCtx, TransportKind, TxRecord, UserOpStatusView,
 };
 use strangecoin_net::protocol::{decrypt_frame, encrypt_frame};
@@ -1310,11 +1311,15 @@ async fn mcp_applied_block_notification_is_one_bounded_frame() {
     );
     let params = &notification["params"];
     let events = params["events"].as_array().expect("batched frame");
-    assert_eq!(events.len(), 1, "one applied block folds into one event");
+    // S5-mcp-P02: one applied block folds into one bounded frame carrying
+    // BlockApplied + its FeeDelta (no second frame).
+    assert_eq!(events.len(), 2, "one block, two derived events, one frame");
     assert!(events.len() <= 64, "frame stays bounded");
     assert_eq!(events[0]["event_type"], "BlockApplied");
     assert_eq!(events[0]["height"], tip.index);
     assert_eq!(events[0]["hash"], tip.hash);
+    assert_eq!(events[1]["event_type"], "FeeDelta");
+    assert_eq!(events[1]["height"], tip.index);
     signing::verify(
         params["signer"].as_str().unwrap(),
         &params["event"],
@@ -1580,4 +1585,514 @@ fn mcp_economy_parity_with_eth_and_agent_fee_quote() {
         mcp_bases, eth_bases,
         "MCP fee history == eth_feeHistory base fees"
     );
+}
+
+// ---- S5-mcp-P02 (ADR-0029 amendment 16) ----
+
+fn post_stream(
+    uri: &str,
+    session: &str,
+    body: &str,
+    accept_sse: bool,
+    version: Option<&str>,
+) -> axum::http::Request<axum::body::Body> {
+    let mut builder = axum::http::Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "text/plain")
+        .header("Mcp-Session-Id", session);
+    if accept_sse {
+        builder = builder.header("accept", "application/json, text/event-stream");
+    }
+    if let Some(version) = version {
+        builder = builder.header("MCP-Protocol-Version", version);
+    }
+    builder
+        .body(axum::body::Body::from(body.to_string()))
+        .expect("stream request")
+}
+
+fn get_stream(uri: &str, session: &str) -> axum::http::Request<axum::body::Body> {
+    axum::http::Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header("accept", "text/event-stream")
+        .header("Mcp-Session-Id", session)
+        .body(axum::body::Body::empty())
+        .expect("stream GET request")
+}
+
+fn stream_router(bc: &BlockchainFacade) -> axum::Router {
+    let state = strangecoin_mcp::http_sse::HttpState::new(server_for(bc), server_identity());
+    strangecoin_mcp::http_sse::router_with_state_and_streamable(state, true)
+}
+
+async fn encrypted_request(
+    transport: &mut strangecoin_net::NoiseTransport,
+    request: Value,
+) -> String {
+    let bytes = serde_json::to_vec(&request).expect("request serializes");
+    let mut frame = Vec::new();
+    encrypt_frame(transport, &bytes, &mut frame).expect("request encrypts");
+    b64(&frame)
+}
+
+async fn sse_frame(
+    body: &mut axum::body::Body,
+    deadline: tokio::time::Instant,
+) -> (Option<String>, String) {
+    loop {
+        let frame = tokio::time::timeout_at(deadline, body.frame())
+            .await
+            .expect("SSE frame within deadline")
+            .expect("body stays open")
+            .expect("frame decodes");
+        let chunk = frame.into_data().expect("data frame");
+        let text = String::from_utf8_lossy(&chunk).to_string();
+        if text.contains("data: ") {
+            let id = text
+                .lines()
+                .find_map(|line| line.strip_prefix("id: "))
+                .map(str::to_string);
+            let data = text
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap_or_default()
+                .trim_end_matches('\r')
+                .to_string();
+            return (id, data);
+        }
+    }
+}
+
+#[tokio::test]
+async fn mcp_streamable_http_round_trip_and_negotiation() {
+    let (_dir, bc, _alice, _bob) = seed_chain("mcp_streamable_rt");
+    let router = stream_router(&bc);
+
+    // Unauthenticated streamable POST is rejected before chain state is read.
+    let resp = router
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/mcp/stream")
+                .body(axum::body::Body::from("AAAA"))
+                .expect("request"),
+        )
+        .await
+        .expect("request");
+    assert_eq!(resp.status(), axum::http::StatusCode::UNAUTHORIZED);
+
+    let (session, mut transport) = http_handshake(&router, "stream").await;
+    // The legacy endpoints remain reachable in streamable mode.
+    let (_rpc_session, _) = http_handshake(&router, "rpc").await;
+
+    let request = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26"}
+    });
+    let body = encrypted_request(&mut transport, request).await;
+    let resp = router
+        .clone()
+        .oneshot(post_stream(
+            "/mcp/stream",
+            &session,
+            &body,
+            false,
+            Some("2025-03-26"),
+        ))
+        .await
+        .expect("stream request");
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+    let raw = to_bytes(resp).await;
+    let body_text = String::from_utf8_lossy(&raw);
+    let plaintext = decrypt_frame(&mut transport, &b64d(&body_text)).expect("response decrypts");
+    let response: Value = serde_json::from_slice(&plaintext).expect("response JSON");
+    signing::verify_envelope(&response).expect("V-43 envelope on streamable HTTP");
+    assert_eq!(response["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(
+        response["signer"].as_str(),
+        Some(hex::encode(server_identity().public_key()).as_str())
+    );
+
+    // V-46 (agent key theft): write tools stay session-gated on the new
+    // transport too — a missing token is a signed -32002, never a quiet accept.
+    let request = json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "submit_userop",
+                   "arguments": {"user_op": sample_userop("agent-1")}}
+    });
+    let body = encrypted_request(&mut transport, request).await;
+    let resp = router
+        .clone()
+        .oneshot(post_stream("/mcp/stream", &session, &body, false, None))
+        .await
+        .expect("write request");
+    let raw = to_bytes(resp).await;
+    let body_text = String::from_utf8_lossy(&raw);
+    let plaintext = decrypt_frame(&mut transport, &b64d(&body_text)).expect("response decrypts");
+    let response: Value = serde_json::from_slice(&plaintext).expect("response JSON");
+    assert_eq!(response["error"]["code"], -32002);
+    signing::verify_envelope(&response).expect("signed error envelope");
+
+    // Unsupported version and wrong session kind are fail-closed.
+    let resp = router
+        .clone()
+        .oneshot(post_stream(
+            "/mcp/stream",
+            &session,
+            "AAAA",
+            false,
+            Some("1999-01-01"),
+        ))
+        .await
+        .expect("request");
+    assert_eq!(resp.status(), axum::http::StatusCode::BAD_REQUEST);
+    let resp = router
+        .clone()
+        .oneshot(get_stream("/mcp/stream", &session))
+        .await
+        .expect("request");
+    assert_eq!(resp.status(), axum::http::StatusCode::OK, "SSE opens");
+
+    let resp = router
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("DELETE")
+                .uri("/mcp/stream")
+                .header("Mcp-Session-Id", &session)
+                .body(axum::body::Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("request");
+    assert_eq!(resp.status(), axum::http::StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn mcp_streamable_subscription_is_resumable_and_bounded() {
+    let (_dir, bc, _alice, _bob) = seed_chain("mcp_streamable_sub");
+    let router = stream_router(&bc);
+    let (session, mut transport) = http_handshake(&router, "stream").await;
+    let tip = bc.tip().expect("tip");
+    let request = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "subscribe_events",
+                   "arguments": {"filter": {"event_types": ["BlockApplied", "FeeDelta"]}}}
+    });
+    let body = encrypted_request(&mut transport, request).await;
+    let resp = router
+        .clone()
+        .oneshot(post_stream("/mcp/stream", &session, &body, true, None))
+        .await
+        .expect("subscribe");
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(content_type.starts_with("text/event-stream"));
+    let mut body = resp.into_body();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let (_, ack) = sse_frame(&mut body, deadline).await;
+    let plaintext = decrypt_frame(&mut transport, &b64d(&ack)).expect("ack decrypts");
+    let ack: Value = serde_json::from_slice(&plaintext).expect("ack JSON");
+    assert_eq!(tool_output(&ack)["subscribed"], true);
+
+    bc.event_bus().publish(NodeEvent::BlockApplied {
+        height: tip.index,
+        hash: tip.hash.clone(),
+    });
+    let (id, data) = sse_frame(&mut body, deadline).await;
+    let id = id.expect("SSE event id");
+    let plaintext = decrypt_frame(&mut transport, &b64d(&data)).expect("event decrypts");
+    let notification: Value = serde_json::from_slice(&plaintext).expect("notification JSON");
+    let params = &notification["params"];
+    assert!(
+        params["events"]
+            .as_array()
+            .is_some_and(|events| events.len() <= 64),
+        "one bounded frame"
+    );
+    signing::verify(
+        params["signer"].as_str().expect("signer"),
+        &params["event"],
+        params["signature"].as_str().expect("signature"),
+    )
+    .expect("V-43 signature on streamable notification");
+
+    // Reconnect with Last-Event-ID: history replays from seq id + 1.
+    let resp = router
+        .clone()
+        .oneshot(get_stream(
+            &format!("/mcp/stream?last_event_id={id}"),
+            &session,
+        ))
+        .await
+        .expect("reconnect");
+    let mut replay = resp.into_body();
+    let (_, replay_data) = sse_frame(&mut replay, deadline).await;
+    let plaintext = decrypt_frame(&mut transport, &b64d(&replay_data)).expect("replay decrypts");
+    let replayed: Value = serde_json::from_slice(&plaintext).expect("replay JSON");
+    assert!(
+        ["BlockApplied", "FeeDelta", "TxConfirmed", "EventLog"].contains(
+            &replayed["params"]["event"]["event_type"]
+                .as_str()
+                .unwrap_or_default()
+        ),
+        "resumable replay continues after the last delivered seq"
+    );
+    assert_eq!(replayed["params"]["event"]["height"], tip.index);
+}
+
+#[tokio::test]
+async fn mcp_streamable_backpressure_sends_resub_hint() {
+    let (_dir, bc, _alice, _bob) = seed_chain("mcp_streamable_bp");
+    // Tiny frames force the bounded SSE channel to fill deterministically.
+    let limits = McpLimits {
+        event_frame_cap: 2,
+        ..McpLimits::default()
+    };
+    let backend: Arc<dyn McpBackend> = Arc::new(bc.clone());
+    let server = McpServer::with_limits(backend, server_identity(), limits).expect("limits");
+    let state = strangecoin_mcp::http_sse::HttpState::new(server, server_identity());
+    let router = strangecoin_mcp::http_sse::router_with_state_and_streamable(state, true);
+    let (session, mut transport) = http_handshake(&router, "stream").await;
+    let request = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "subscribe_events", "arguments": {}}
+    });
+    let body = encrypted_request(&mut transport, request).await;
+    let resp = router
+        .clone()
+        .oneshot(post_stream("/mcp/stream", &session, &body, true, None))
+        .await
+        .expect("subscribe");
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+    let mut body = resp.into_body();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let (_, ack) = sse_frame(&mut body, deadline).await;
+    let _ = decrypt_frame(&mut transport, &b64d(&ack)).expect("ack decrypts");
+
+    // More than the bounded frame cap and SSE channel capacity: the push task
+    // must drop and emit a signed resubscribe hint instead of blocking.
+    for height in 1..=400u64 {
+        bc.event_bus().publish(NodeEvent::BlockApplied {
+            height,
+            hash: format!("{height:064x}"),
+        });
+    }
+    // Let the bounded SSE channel fill before reading: a slow consumer must
+    // receive a hint, not block the consensus/event path.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut hinted = false;
+    while tokio::time::Instant::now() < deadline {
+        let (_, data) = sse_frame(&mut body, deadline).await;
+        let plaintext = decrypt_frame(&mut transport, &b64d(&data)).expect("frame decrypts");
+        let notification: Value = serde_json::from_slice(&plaintext).expect("JSON");
+
+        if notification["method"] == "notifications/strangecoin/resubscribe" {
+            assert!(notification["params"]["hint"]["fromHeight"].is_u64());
+            signing::verify(
+                notification["params"]["signer"].as_str().expect("signer"),
+                &notification["params"]["hint"],
+                notification["params"]["signature"]
+                    .as_str()
+                    .expect("signature"),
+            )
+            .expect("hint is signed");
+            hinted = true;
+            break;
+        }
+    }
+    assert!(
+        hinted,
+        "backpressure emits a resubscribe hint, never blocks"
+    );
+}
+
+#[tokio::test]
+async fn mcp_fee_delta_and_userop_subscription_events_are_height_ordered() {
+    let (_dir, facade, _alice, _bob) = seed_chain("mcp_fee_delta_sub");
+    let server = server_for(&facade);
+    let mut rx = server.backend().subscribe_events();
+    let tip = facade.tip().expect("tip");
+    facade.event_bus().publish(NodeEvent::BlockApplied {
+        height: tip.index,
+        hash: tip.hash.clone(),
+    });
+    let batch = tokio::time::timeout(Duration::from_secs(5), collect_frame(&mut rx, 64))
+        .await
+        .expect("one bounded frame")
+        .expect("events");
+    assert!(batch.len() <= 64);
+    let types: Vec<&str> = batch
+        .iter()
+        .map(|event| match event {
+            McpEvent::BlockApplied { .. } => "BlockApplied",
+            McpEvent::FeeDelta { .. } => "FeeDelta",
+            McpEvent::TxConfirmed { .. } => "TxConfirmed",
+            McpEvent::EventLog { .. } => "EventLog",
+            McpEvent::UserOpLifecycle { .. } => "UserOpLifecycle",
+            McpEvent::EscrowFeeContext { .. } => "EscrowFeeContext",
+        })
+        .collect();
+    assert_eq!(types.first(), Some(&"BlockApplied"));
+    let delta = batch
+        .iter()
+        .find(|event| matches!(event, McpEvent::FeeDelta { .. }))
+        .expect("FeeDelta after the block");
+    let McpEvent::FeeDelta {
+        height,
+        base_fee_after,
+        ..
+    } = delta
+    else {
+        unreachable!()
+    };
+    assert_eq!(*height, tip.index);
+    assert_eq!(*base_fee_after, tip.base_fee_per_gas);
+
+    // Submitted > pooled come from the real admission call site, height-keyed.
+    let dir = TestDir::new("mcp_userop_lifecycle_sub");
+    let facade = create_test_blockchain(dir.path());
+    facade.set_devnet_enabled(true).expect("devnet gate");
+    let base = facade.tip().map(|block| block.index + 1).unwrap_or(1);
+    for (id, _) in STAGE5_SCIP_VERSIONS {
+        facade
+            .force_scip_activation(*id, base)
+            .expect("regtest SCIP override");
+    }
+    facade.set_aa_mode(true);
+    let server = server_for(&facade);
+    let mut rx = server.backend().subscribe_events();
+    let op = strangecoin_core::UserOperation {
+        sender: "sc1aaaccount".to_string(),
+        nonce: 1,
+        init_code: Vec::new(),
+        call_data: vec![1, 2, 3, 4],
+        gas_limits: strangecoin_core::UserGasLimits {
+            validation: 100,
+            execution: 1_000,
+        },
+        max_fee_per_gas: 2_048,
+        max_priority_fee_per_gas: 10,
+        paymaster_and_data: Vec::new(),
+        signature: vec![0; 64],
+    };
+    let id = hex::encode(op.hash());
+    facade.submit_user_op(op).expect("AA-active pool");
+    let mut states = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while states.len() < 2 {
+        let event = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .expect("userop events")
+            .expect("channel open");
+        if let McpEvent::UserOpLifecycle {
+            hash,
+            state,
+            height,
+            ..
+        } = event
+        {
+            if hash == id {
+                states.push((state, height));
+            }
+        }
+    }
+    assert_eq!(states[0].0, "submitted");
+    assert_eq!(states[1].0, "pooled");
+    assert_eq!(states[0].1, base);
+    assert_eq!(states[1].1, base, "height-ordered, no wall clock");
+}
+
+#[tokio::test]
+async fn mcp_userop_bundled_and_terminal_events_follow_the_committed_bundle() {
+    let dir = TestDir::new("mcp_userop_bundle_sub");
+    let facade = create_test_blockchain(dir.path());
+    facade.set_devnet_enabled(true).expect("devnet gate");
+    // Prefund before the SCIP override: the prefund block must follow the
+    // pre-activation base-fee rule (account_abstraction.rs pattern).
+    let key = strangecoin::devnet_core::dev_account_secret(0).expect("dev bundler key");
+    let bundler_address = strangecoin::devnet_core::dev_account_address(0).expect("dev address");
+    facade
+        .devnet_prefund(std::slice::from_ref(&bundler_address), 10_000, 1)
+        .expect("prefund bundler");
+    facade.dev_set_tip_base_fee(1).expect("bounded base fee");
+    let base = facade.tip().map(|block| block.index + 1).unwrap_or(1);
+    for (id, _) in STAGE5_SCIP_VERSIONS {
+        facade
+            .force_scip_activation(*id, base)
+            .expect("regtest SCIP override");
+    }
+    facade.set_aa_mode(true);
+    facade.set_bundler_key(Some(key));
+
+    let op = strangecoin_core::UserOperation {
+        sender: "sc1aaaccount".to_string(),
+        nonce: 3,
+        init_code: Vec::new(),
+        call_data: vec![1, 2, 3, 4],
+        gas_limits: strangecoin_core::UserGasLimits {
+            validation: 100,
+            execution: 1_000,
+        },
+        max_fee_per_gas: 1,
+        max_priority_fee_per_gas: 0,
+        paymaster_and_data: Vec::new(),
+        signature: vec![0; 64],
+    };
+    let id = hex::encode(op.hash());
+    facade.submit_user_op(op.clone()).expect("AA-active pool");
+
+    let bundler = bundler_address.clone();
+    let base_fee = facade.tip().expect("tip").base_fee_per_gas;
+    let plan = strangecoin::bundler::plan_bundle(
+        vec![op],
+        facade.chain_id(),
+        facade.get_nonce(&bundler) + 1,
+        base_fee,
+        &key,
+    )
+    .expect("signed EntryPoint bundle");
+    strangecoin::test_support::craft_block_at(&facade, vec![plan.transaction], 1);
+    let tip = facade.tip().expect("committed bundle tip");
+
+    let server = server_for(&facade);
+    let mut rx = server.backend().subscribe_events();
+    facade.event_bus().publish(NodeEvent::BlockApplied {
+        height: tip.index,
+        hash: tip.hash.clone(),
+    });
+    let batch = tokio::time::timeout(Duration::from_secs(5), collect_frame(&mut rx, 64))
+        .await
+        .expect("one bounded frame")
+        .expect("events");
+    let states: Vec<String> = batch
+        .iter()
+        .filter_map(|event| match event {
+            McpEvent::UserOpLifecycle {
+                hash,
+                state,
+                height,
+                ..
+            } if hash == &id && *height == tip.index => Some(state.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        states.first().is_some_and(|state| state == "bundled"),
+        "bundled state comes from the committed EntryPoint bundle: {states:?}"
+    );
+    assert!(
+        states
+            .get(1)
+            .is_some_and(|state| state == "included" || state == "rejected"),
+        "terminal state is receipt-derived, never fabricated: {states:?}"
+    );
+    assert!(batch.len() <= 64, "one bounded frame after the block");
 }

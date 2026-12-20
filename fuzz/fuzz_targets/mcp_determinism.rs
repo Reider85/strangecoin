@@ -215,7 +215,7 @@ fn run_case(data: &[u8]) {
 fn build_request(data: &[u8]) -> Value {
     let pick = data.first().copied().unwrap_or(0);
     let rest = data.get(1..).unwrap_or(&[]);
-    match pick % 17 {
+    match pick % 20 {
         0 => json!({"jsonrpc":"2.0","id":1,"method":"initialize",
                      "params":{"protocolVersion":"2024-11-05"}}),
         1 => json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
@@ -270,9 +270,20 @@ fn build_request(data: &[u8]) -> Value {
                       "params":{"name":"submit_userop","arguments":{"user_op":sample_userop_hex()}}}),
          15 => json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
                       "params":{"uri":"chain://fees"}}),
-         16 => json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
-                      "params":{"uri":"chain://paymaster/sc1paymaster"}}),
-         _ => {
+          16 => json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+                       "params":{"uri":"chain://paymaster/sc1paymaster"}}),
+          // S5-mcp-P02 (amendment 16): negotiation + new subscription types.
+          17 => json!({"jsonrpc":"2.0","id":1,"method":"initialize",
+                       "params":{"protocolVersion":"2025-03-26"}}),
+          18 => json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                       "params":{"name":"subscribe_events",
+                                 "arguments":{"filter":{"event_types":["FeeDelta","UserOpLifecycle"]},
+                                              "from_height":1,"limit":4}}}),
+          19 => json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                       "params":{"name":"subscribe_events",
+                                 "arguments":{"filter":{"event_types":["EscrowFeeContext"]},
+                                              "cursor":1,"limit":4}}}),
+          _ => {
             // Malformed method / raw fuzz text — must produce a signed
             // error envelope, never a panic.
             json!({"jsonrpc":"2.0","id":1,"method":String::from_utf8_lossy(rest).to_string()})

@@ -17,7 +17,7 @@ pub fn schema() -> Value {
                 "filter": {
                     "type": "object",
                     "properties": {
-                        "event_types": {"type": "array", "items": {"type": "string", "enum": ["BlockApplied", "TxConfirmed", "EventLog"]}},
+                        "event_types": {"type": "array", "items": {"type": "string", "enum": ["BlockApplied", "TxConfirmed", "EventLog", "FeeDelta", "UserOpLifecycle", "EscrowFeeContext"]}},
                         "addresses": {"type": "array", "items": {"type": "string"}},
                         "event_sigs": {"type": "array", "items": {"type": "string"}}
                     }
@@ -92,6 +92,15 @@ pub fn call(server: &McpServer, ctx: &RequestCtx, args: &Value) -> Result<Value,
             "note": "connect GET /mcp/events with your SSE session id; \
                      filter via ?types=&addresses=&event_sigs= query params"
         }),
+        TransportKind::StreamableHttp => {
+            ctx.set_subscription(filter);
+            json!({
+                "subscribed": true,
+                "stream": "/mcp/stream",
+                "note": "the POST answer continues as SSE; resume with Last-Event-ID \
+                         or reconnect with GET /mcp/stream?last_event_id=..."
+            })
+        }
     };
     if replay_requested {
         let (events, next_cursor) = server.history().page(from_height, cursor, limit);

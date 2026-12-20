@@ -2,17 +2,21 @@
 
 **Status:** Implemented (2026-11-18 `[S4-AI-P02]`; hardened 2026-12-05 `[AI-P07]`;
 typed SDK catalog codegen 2026-12-05 `[AI-P09]`; Stage 5 economy toolset
-`[S5-mcp-P01]` (ADR-0029 amendment 15) — implementation notes in §11)
+`[S5-mcp-P01]` (ADR-0029 amendment 15); spec-upgrade decision +
+fee/UserOp subscriptions `[S5-mcp-P02]` (ADR-0029 amendment 16) —
+implementation notes in §11)
 **Implementation prompts:** `analytics/prompt-stage3.md` §9 `AI-P02`,
-`analytics/prompt-stage4.md` §AI-P07, §AI-P09, `analytics/prompt-stage5.md` §S5-mcp-P01
+`analytics/prompt-stage4.md` §AI-P07, §AI-P09, `analytics/prompt-stage5.md` §S5-mcp-P01, §S5-mcp-P02
 **Authoritative ADR:** [ADR-0029](../ADR/0029-mcp-server.md) (Accepted)
 **Related specs:** [agent_integration.md](agent_integration.md), [acp_messages.md](acp_messages.md)
 **Invariants enforced:** #23 (MCP tool output determinism — ARCHITECT §19.5 numbering)
 **Threat vectors mitigated:** V-43 (MCP tool poisoning), V-44 (MCP rate
 limit) — ARCHITECT §19.6 numbering; see the namespace note in §11 and
 `THREAT_MODEL.md` rows `V-MCP-01/02`. V-46 (agent key theft via stdio pipe).
-**MCP spec version:** 2024-11-05 (pinned; upgrade requires ADR amendment)
-**Spec version:** 1.3
+**MCP spec version:** 2024-11-05 (default, legacy transports); 2025-03-26
+streamable HTTP available opt-in via `[mcp] streamable_http = true` (ADR-0029
+amendment 16; upgrade requires ADR amendment)
+**Spec version:** 1.4
 
 ---
 
@@ -245,7 +249,7 @@ equals `eth_gasPrice` and the `agent_estimateTaskCost` unit price.
       "filter": {
         "type": "object",
         "properties": {
-          "event_types": {"type": "array", "items": {"type": "string", "enum": ["BlockApplied", "TxConfirmed", "EventLog"]}},
+          "event_types": {"type": "array", "items": {"type": "string", "enum": ["BlockApplied", "TxConfirmed", "EventLog", "FeeDelta", "UserOpLifecycle", "EscrowFeeContext"]}},
           "addresses": {"type": "array", "items": {"type": "string"}},
           "event_sigs": {"type": "array", "items": {"type": "string"}}
         }
@@ -281,6 +285,19 @@ equals `eth_gasPrice` and the `agent_estimateTaskCost` unit price.
 - `TxConfirmed` — fires when a tx is included in a block.
 - `EventLog` — fires on contract event logs (filtered by `event_sigs` and
   `addresses`).
+- `FeeDelta` (S5-mcp-P02) — fires once per applied block after `BlockApplied`:
+  `{height, base_fee_before, base_fee_after, suggested_tip, fee_market_active}`.
+  Both bases come from the parent/child headers; the tip is the pure
+  `fee_quote` median. No clock, no RNG.
+- `UserOpLifecycle` (S5-mcp-P02) — `{height, hash, state, sender?, nonce?,
+  reason?}` with states `submitted → pooled → bundled → included|rejected`.
+  `submitted`/`pooled` come from the real admission seam, `bundled` from the
+  committed EntryPoint bundle, terminal states from the receipt (tip-only —
+  no receipts CF, documented FBP). Emission order is fixed and height-keyed.
+- `EscrowFeeContext` (S5-mcp-P02) — `{height, task_hash, state, base_fee,
+  suggested_tip, fee_market_active}` emitted alongside the AI-P08 escrow
+  lifecycle projection. Fee context is MCP-side only: the indexer schema
+  (`INDEXER_FORMAT_VERSION = 4`) is unchanged.
 
 ### 2.8. `fee_history` (S5-mcp-P01)
 
@@ -455,7 +472,35 @@ Chain state
 enabled = true
 transport = "both"  # "stdio" | "http-sse" | "both"
 http_listen = "127.0.0.1:9001"  # bind addr for HTTP+SSE
+streamable_http = false  # S5-mcp-P02: opt-in 2025-03-26 route
 ```
+
+### 4.3. Streamable HTTP (opt-in, 2025-03-26)
+
+S5-mcp-P02 / ADR-0029 amendment 16 adds the 2025-03-26 streamable HTTP
+revision **alongside** the unchanged legacy endpoints. It is enabled only by
+`[mcp] streamable_http = true`; with the default `false` the route table is
+byte-identical to 4.1/4.2. stdio remains the interop transport for Claude Code
+and `mcp-cli` clients pinned to 2024-11-05.
+
+- `POST /mcp/stream` — one JSON-RPC message; `Mcp-Session-Id` (legacy alias
+  `X-Mcp-Session`) carries the Noise-XX session id, `MCP-Protocol-Version`
+  (when present) must be `2024-11-05` or `2025-03-26` (else HTTP 400).
+  `initialize` negotiates the version; a `subscribe_events` call upgrades the
+  POST answer to an SSE stream when `Accept` includes `text/event-stream`.
+- `GET /mcp/stream` — server-initiated SSE, resumable through `id:` +
+  `Last-Event-ID` (or `?last_event_id=`) served from the bounded AI-P07 history.
+- `DELETE /mcp/stream` — terminates the session (204).
+- **Auth/integrity:** the same Noise-XX handshake with `kind = "stream"`,
+  the same `SessionAuthorizer` fail-closed write gate (`-32002`) and the same
+  Ed25519 signed envelope (V-43/V-46). Bodies remain Noise-framed base64
+  (FBP: not plain `application/json`) to preserve the existing transport
+  guarantees; every SSE event carries both per-event and frame signatures.
+
+**FBP:** the endpoint is opt-in and separate rather than the canonical
+single-endpoint streamable HTTP shape; OAuth 2.1 and structured tool output
+(2025-06-18+) are out of scope and recorded as future-upgrade criteria in
+ADR-0029 amendment 16.
 
 ---
 
@@ -605,6 +650,11 @@ mcp crate, ADR-0029 amendment 3):
 | `mcp_submit_userop_auth_fail_closed` | `submit_userop` without/invalid session → signed `-32002` on stdio | ✅ green (S5-mcp-P01) |
 | `mcp_paymaster_quote_is_read_only_and_honest` | quote is read-only, unconfigured paymaster honest, policy resource | ✅ green (S5-mcp-P01) |
 | `mcp_economy_parity_with_eth_and_agent_fee_quote` | `estimate_fee.max_fee` == `eth_gasPrice` == agent unit price; fee history base fees byte-equal | ✅ green (S5-mcp-P01) |
+| `mcp_streamable_http_round_trip_and_negotiation` | opt-in `/mcp/stream`: 401 without session, 2025-03-26 negotiation, signed envelope, `-32002` write gate, DELETE 204, legacy route unchanged | ✅ green (S5-mcp-P02) |
+| `mcp_streamable_subscription_is_resumable_and_bounded` | POST→SSE ack, signed bounded frame, `id:` + `Last-Event-ID` replay | ✅ green (S5-mcp-P02) |
+| `mcp_streamable_backpressure_sends_resub_hint` | slow consumer → signed resubscribe hint, no blocking | ✅ green (S5-mcp-P02) |
+| `mcp_fee_delta_and_userop_subscription_events_are_height_ordered` | one bounded frame per block with FeeDelta; `submitted→pooled` from the real admission seam | ✅ green (S5-mcp-P02) |
+| `mcp_userop_bundled_and_terminal_events_follow_the_committed_bundle` | committed EntryPoint bundle → `bundled` then receipt-derived terminal state | ✅ green (S5-mcp-P02) |
 
 Crate-level (`crates/strangecoin-mcp/`):
 
@@ -759,10 +809,9 @@ ADR-0029 «Implementation amendments»):
 
 ### S5-mcp-P01 notes (ADR-0029 amendment 15)
 
-- Wire protocol and MCP spec version stay pinned at 2024-11-05; the upgrade
-  decision (streamable HTTP, version negotiation) is S5-mcp-P02 / amendment
-  16. This document stays at v1.3 while describing the economy tools; v1.4 is
-  reserved for that decision (explicit FBP).
+- At P01 land the wire protocol stayed pinned at 2024-11-05 and this document
+  stayed at v1.3; the upgrade decision and the v1.4 bump landed with
+  S5-mcp-P02 / amendment 16 (see the notes below).
 - New tools/resources read exclusively via `McpBackend` neutral methods
   implemented on `BlockchainFacade` (`user_op_status`, `paymaster_info`,
   `paymaster_quote`, `submit_user_op`). The paymaster policy snapshot is
@@ -773,13 +822,34 @@ ADR-0029 «Implementation amendments»):
   covered by N=3 byte-identity tests and the extended `mcp_determinism` fuzz
   corpus (17 arms).
 - Honesty/parity FBPs: compare unit prices rather than total `fee_sc` (MCP
-  transfer gas 21 000 vs agent 0); UserOp `bundled` state is deferred to P02.
+  transfer gas 21 000 vs agent 0); UserOp `bundled` state was deferred to P02
+  and is now available as a subscription event.
+
+### S5-mcp-P02 notes (ADR-0029 amendment 16)
+
+- Decision: upgrade to the 2025-03-26 revision as an **opt-in** `/mcp/stream`
+  route; stdio and legacy HTTP+SSE remain byte-identical. Negotiation accepts
+  `2024-11-05` (default) and `2025-03-26`; OAuth 2.1 / structured tool output
+  (2025-06-18+) are explicit non-goals with recorded future-upgrade criteria.
+- Bodies stay Noise-framed base64 and SSE events stay encrypted + signed
+  (V-43/V-46 preserved). `SessionAuthorizer` gates write tools on the new
+  transport too (`-32002` on a missing token).
+- Subscriptions are pure and height-keyed: `FeeDelta` is derived from the
+  parent/child headers, `UserOpLifecycle` from the real admission/bundle/
+  receipt seams, `EscrowFeeContext` from the indexer lifecycle projection
+  without changing `INDEXER_FORMAT_VERSION`. Fixed emission order per block,
+  ≤64 events per frame, resub-hint on slow consumers, no clock/RNG.
+- FBP: the endpoint is separate rather than canonical single-endpoint
+  streamable HTTP; `Last-Event-ID` replay uses the bounded AI-P07 history,
+  not a persistent event log; terminal UserOp states remain tip-only (no
+  receipts CF).
 
 ## 12. References
 
 - [ADR-0029](../ADR/0029-mcp-server.md)
 - [MCP](https://modelcontextprotocol.io)
 - [MCP spec 2024-11-05](https://spec.modelcontextprotocol.io/spec/2024-11-05/)
+- [MCP spec 2025-03-26](https://spec.modelcontextprotocol.io/spec/2025-03-26/) — opt-in streamable HTTP target (text not fetched locally; see ADR-0029 am.16 FBP)
 - [mcp-cli](https://github.com/modelcontextprotocol/mcp-cli) — reference client
 - [ADR-0020](../ADR/0020-noise-protocol-framework.md) — Noise-XX (reused for HTTP+SSE auth)
 - [agent_integration.md](agent_integration.md) — agent identity (V-46 mitigation context)
