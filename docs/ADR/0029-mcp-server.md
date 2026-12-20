@@ -9,7 +9,9 @@ server scaffold in commit `[S4-AI-P02]` (`crates/strangecoin-mcp/`: 7 tools,
 EventBus subscriptions, write-tool session auth, V-44 rate limit) ratified
 as amendment 13 with `[AI-P07]` (2026-12-05). The Stage 5 economy toolset
 (fee/UserOp/paymaster) was ratified as amendment 15 with `[S5-mcp-P01]`
-(2026-12-20), before its code land. Originally Proposed (2026-11-04); the
+(2026-12-20), before its code land. The spec-version upgrade decision
+(2025-03-26 streamable HTTP, opt-in) was ratified as amendment 16 with
+`[S5-mcp-P02]` (2026-12-20), before its code land. Originally Proposed (2026-11-04); the
 acceptance gate (scaffold land) closed with that commit.
 Implementation-level deviations from the original text are recorded in
 [Implementation amendments](#implementation-amendments-ai-p02--ai-p07-land) below.
@@ -182,8 +184,9 @@ crates/strangecoin-mcp/
 - `axum` or `hyper` (HTTP+SSE server) — pinned `=x.y.z`.
   *Resolved:* `axum = "=0.8.9"` (2026-11-18); test-only `tower = "=0.5.3"`,
   `http-body-util = "=0.1.5"`.
-- MCP spec version — pinned to 2024-11-05; spec churn risk documented in ADR
-  (amendment required to upgrade).
+- MCP spec version — originally pinned to 2024-11-05; amendment 16 ratifies
+  an opt-in upgrade to the 2025-03-26 revision (streamable HTTP), keeping the
+  2024-11-05 transport as the default (see amendment 16).
 
 ### Implementation amendments (AI-P02 + AI-P07 land)
 
@@ -368,6 +371,65 @@ Deviations from the original (2026-11-04) text, recorded per FBP:
       "no manual literals" gate is an extended `mcp_catalog_sync` source scan
       (crate registries + generated files remain the single source of truth).
 
+16. **S5-mcp-P02 spec upgrade + fee/UserOp subscriptions.** Recorded BEFORE
+    code per the amendment-first gate (`prompt-stage5.md` §3 #2). Decision:
+    **upgrade to the 2025-03-26 revision as an opt-in transport**, not a
+    replacement. The 2024-11-05 pin stays the default for stdio and legacy
+    HTTP+SSE, so existing Claude/`mcp-cli` clients are unaffected.
+
+    - **Evaluation matrix (criteria from `prompt-stage5.md:433`):**
+
+      | Revision | Transport | Version negotiation | Client compatibility | Audit surface | Supply chain | Migration cost |
+      |----------|-----------|---------------------|----------------------|---------------|--------------|----------------|
+      | 2024-11-05 (current pin) | stdio + HTTP+SSE; two endpoints | `initialize` only | Claude Code and `mcp-cli` work today | small, reviewed in AI-P07 | no new deps | zero (status quo) |
+      | **2025-03-26 (target)** | streamable HTTP (single endpoint semantics: POST/GET/DELETE, `Accept: application/json, text/event-stream`) | `initialize` + `MCP-Protocol-Version` header | stdio unchanged; legacy endpoints unchanged; streamable clients opt in | new: session-id lifecycle, resumable SSE, origin/method discipline | no new deps (existing `axum =0.8.9`, Noise-XX) | opt-in flag + one new route; no wire change on existing paths |
+      | 2025-06-18 (deferred) | streamable HTTP (HTTP+SSE removed) | `MCP-Protocol-Version` required | mandates OAuth 2.1 Resource Server + structured tool output — breaks our Noise-XX session model and typed error envelope | materially larger (OAuth token validation, structured output schema) | new auth deps | deferred: needs a separate auth ADR and client audit |
+
+      The matrix rows describe the published revision summaries known at
+      decision time; the authoritative spec texts were **not fetched** in the
+      development environment (network access unavailable), so the exact
+      revision wording must be re-checked against the spec at land. This is
+      recorded explicitly as a non-locally-verifiable fact (FBP convention).
+
+    - **Transport plan.** stdio is preserved unchanged (`--mcp-stdio`).
+      `POST /mcp` and `GET /mcp/events` (legacy HTTP+SSE) remain byte-identical.
+      A new `POST|GET|DELETE /mcp/stream` route implements streamable HTTP,
+      gated by `[mcp] streamable_http = false` (default off). The same Noise-XX
+      POST handshake authenticates it with `kind = "stream"`; `Mcp-Session-Id`
+      aliases the existing session id; `MCP-Protocol-Version` is accepted on
+      streamable requests. `initialize` negotiates `2024-11-05` (default when
+      the client omits a version) and `2025-03-26`. Responses keep the Ed25519
+      signed envelope (`signing.rs`) and `SessionAuthorizer` fail-closed writes
+      (`-32002`) on every transport. No new crate dependency is introduced.
+
+    - **Subscription extension (independent of the transport decision).**
+      `subscribe_events` gains three event types: `FeeDelta` (parent→child
+      `base_fee_per_gas` delta plus tip/active, emitted once per block),
+      `UserOpLifecycle` (`submitted → pooled → bundled → included|rejected`,
+      height-keyed, emitted from the real admission/bundle/receipt call sites),
+      and `EscrowFeeContext` (fee context attached to the AI-P08 lifecycle
+      projection, MCP-side only — `INDEXER_FORMAT_VERSION` and `LifecycleRecord`
+      are unchanged). All reuse AI-P07's bounded ≤64-event frames, height-keyed
+      history, `notifications/strangecoin/resubscribe` hint and pure filters.
+
+    - **Future-upgrade criteria (fixing «when MCP spec stabilizes»).** Upgrade
+      the default pin only when: (a) Claude Code and the reference `mcp-cli`
+      round-trip are green on the target revision; (b) an ADR decides the
+      OAuth 2.1 Resource Server question (2025-06-18+); (c) structured tool
+      output is adopted by our clients; (d) the audit/supply-chain review of
+      any new dependency is closed. Until then the opt-in route is the only
+      streamable surface.
+
+    - **FBP (explicit deviations).** (a) The endpoint is opt-in and separate
+      (`/mcp/stream`) rather than the canonical single-endpoint streamable HTTP
+      shape — chosen to guarantee non-breaking behaviour for existing clients.
+      (b) OAuth 2.1 (2025-06-18) and structured tool output are not implemented.
+      (c) `Last-Event-ID` replay is served from the existing height/seq-keyed
+      bounded history (AI-P07), not a separate persistent event log.
+      (d) `UserOpLifecycle` terminal states are receipt-derived and therefore
+      tip-only (no receipts CF, pre-existing ADR-0024 limitation); this is
+      surfaced honestly rather than fabricated for older blocks.
+
 ## Consequences
 
 ### Positive
@@ -387,8 +449,10 @@ Deviations from the original (2026-11-04) text, recorded per FBP:
 
 - **stdio is local-only.** Remote agents must use HTTP+SSE, which requires
   running a server (ops burden) and managing Noise-XX auth.
-- **MCP spec churn risk.** Spec version 2024-11-05 may change; pinning is a
-  stopgap. Mitigation: amendment to this ADR when spec stabilizes.
+- **MCP spec churn risk.** Spec version 2024-11-05 remains the default; the
+  2025-03-26 streamable HTTP revision is available opt-in (amendment 16).
+  Mitigation: the explicit future-upgrade criteria in amendment 16; later
+  revisions (OAuth 2.1 / structured tool output) require a separate ADR.
 - **Determinism testing overhead.** The `mcp_determinism` fuzz target requires
   N-node cross-check infrastructure (shared snapshot, parallel nodes). CI time
   cost: ~60s per run.
