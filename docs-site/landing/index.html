@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Strangecoin — Layer-1 blockchain in Rust for AI agents</title>
+    <meta name="description" content="Strangecoin is a production-grade Layer-1 blockchain written from scratch in Rust: MCP-native, ACP-native, Noise-encrypted P2P, WASM smart contracts, Erlay, stateless witnesses. Star it on GitHub.">
+    <link rel="canonical" href="https://reider85.github.io/strangecoin/">
+    <meta name="theme-color" content="#0f172a">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Strangecoin">
+    <meta property="og:title" content="Strangecoin — Layer-1 blockchain in Rust for AI agents">
+    <meta property="og:description" content="MCP-native, ACP-native, Noise-encrypted P2P, WASM smart contracts, Erlay, stateless witnesses. Written from scratch in Rust — star it on GitHub.">
+    <meta property="og:url" content="https://reider85.github.io/strangecoin/">
+    <meta property="og:image" content="https://reider85.github.io/strangecoin/assets/social-preview.png">
+    <meta property="og:image:width" content="1280">
+    <meta property="og:image:height" content="640">
+    <meta property="og:image:alt" content="Strangecoin — a Layer-1 blockchain in Rust for AI agents">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Strangecoin — Layer-1 blockchain in Rust for AI agents">
+    <meta name="twitter:description" content="MCP-native, ACP-native, Noise-encrypted P2P, WASM smart contracts, Erlay, stateless witnesses. Written from scratch in Rust — star it on GitHub.">
+    <meta name="twitter:image" content="https://reider85.github.io/strangecoin/assets/social-preview.png">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="stylesheet" href="assets/tokens.css">
+    <link rel="stylesheet" href="landing.css">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "Strangecoin",
+        "description": "A production-grade Layer-1 blockchain for AI agents, written from scratch in Rust — MCP-native, ACP-native, Noise-encrypted P2P, WASM smart contracts, Erlay.",
+        "codeRepository": "https://github.com/Reider85/strangecoin",
+        "url": "https://reider85.github.io/strangecoin/",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "programmingLanguage": "Rust",
+        "runtimePlatform": "Linux, macOS, Windows",
+        "applicationCategory": "Blockchain",
+        "isAccessibleForFree": true
+      }
+    </script>
+    <script src="landing.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="Strangecoin home">
+          <img src="favicon.svg" width="32" height="32" alt="">
+          <span>Strangecoin</span>
+        </a>
+        <nav class="site-nav" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#why-star">Why star</a>
+          <a href="#quickstart">Quickstart</a>
+          <a href="docs/">Docs</a>
+          <a href="explorer/">Explorer</a>
+        </nav>
+        <div class="header-actions">
+          <button class="icon-btn" type="button" id="theme-toggle" aria-label="Toggle dark theme" title="Toggle theme">Theme</button>
+          <a class="btn btn-primary btn-small" href="https://github.com/Reider85/strangecoin/stargazers" target="_blank" rel="noopener noreferrer">
+            <svg class="icon-star" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9L12 2.5z"/></svg>
+            <span>Star on GitHub</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">Layer-1 blockchain · Rust · Built for AI agents</p>
+            <h1 id="hero-title">Strangecoin — the Layer-1 blockchain built for AI agents.</h1>
+            <p class="lead">Production-grade proof-of-work blockchain written from scratch in Rust: an MCP server built into the node, ACP agent escrow, Noise-encrypted P2P with Erlay, WASM smart contracts, RocksDB storage with stateless witnesses and snapshot sync. No fork of Bitcoin or Ethereum.</p>
+            <ul class="hero-badges" aria-label="Project facts">
+              <li class="badge badge-warning">Testnet only — genesis burned</li>
+              <li class="badge">Apache-2.0</li>
+              <li class="badge">99.3% Rust</li>
+              <li class="badge">11 crates · ~95k LOC</li>
+            </ul>
+            <div class="cta-row">
+              <a class="btn btn-primary btn-lg" href="https://github.com/Reider85/strangecoin/stargazers" target="_blank" rel="noopener noreferrer">
+                <svg class="icon-star" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9L12 2.5z"/></svg>
+                <span>Star on GitHub</span>
+                <span class="star-count" data-star-count hidden></span>
+              </a>
+              <a class="btn btn-secondary btn-lg" href="#quickstart">Run a devnet</a>
+              <a class="btn btn-ghost btn-lg" href="docs/">Read the docs</a>
+            </div>
+            <p class="hero-note">MCP server built in · ACP escrow settlement · Noise-encrypted P2P · WASM contracts · stateless witnesses</p>
+          </div>
+          <figure class="hero-media">
+            <video class="demo-video" autoplay loop muted playsinline preload="metadata" width="800" height="500" aria-label="Strangecoin professional UI demo">
+              <source src="assets/strangecoin-demo.mp4" type="video/mp4">
+              <img src="assets/strangecoin-demo.gif" width="800" height="500" alt="Strangecoin professional UI demo: node dashboard, wallet, transaction detail with witness proof and agent activity">
+            </video>
+            <figcaption>Stage 4 professional UI — 30-second demo</figcaption>
+          </figure>
+        </div>
+        <div class="container stats" aria-label="Project scale">
+          <div class="stat"><strong>11</strong><span>Rust crates</span></div>
+          <div class="stat"><strong>~95k</strong><span>lines of Rust</span></div>
+          <div class="stat"><strong>1,453</strong><span>passing tests · 160 suites</span></div>
+          <div class="stat"><strong>0</strong><span>I/O in consensus core</span></div>
+        </div>
+      </section>
+
+      <section class="section" id="features" aria-labelledby="features-title">
+        <div class="container">
+          <p class="eyebrow">What is already working</p>
+          <h2 id="features-title">Everything a real L1 needs — shipped, tested, documented.</h2>
+          <p class="section-lead">Six stages delivered, from pure consensus core to an agent-native developer stack. Every stage has ADRs, specs, invariants and executable tests in the repository.</p>
+          <div class="card-grid">
+            <article class="feature-card">
+              <span class="feature-num" aria-hidden="true">01</span>
+              <h3>PoW consensus from scratch</h3>
+              <p>Difficulty retargeting, median-time-past validation, sparse Merkle state roots, receipts root in the block header and a TLA+ model checked in CI.</p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num" aria-hidden="true">02</span>
+              <h3>In-protocol WASM VM</h3>
+              <p>wasmi 2.0 runtime with gas metering, JSON ABI, 13 host functions, 7 precompiles, reentrancy guard and contract storage in the state SMT.</p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num" aria-hidden="true">03</span>
+              <h3>Noise-encrypted P2P</h3>
+              <p>Noise XX handshake with ChaCha20-Poly1305, Ed25519 node identity, INV gossip, BIP-152 compact blocks, Erlay reconciliation, peer scoring and rate limits.</p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num" aria-hidden="true">04</span>
+              <h3>RocksDB storage layer</h3>
+              <p>7 column families, schema versioning, per-block writes, O(1) indices, stateless witness v2, snapshot sync, pruning and crash-recovery tests.</p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num" aria-hidden="true">05</span>
+              <h3>MCP server built in</h3>
+              <p>7 tools and 4 resources over stdio and Noise-XX HTTP/SSE with Ed25519-signed responses. Any MCP-capable LLM can read chain state and submit transactions.</p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num" aria-hidden="true">06</span>
+              <h3>ACP agent economy</h3>
+              <p>Negotiate, task, settle and revoke messages on the authenticated P2P layer, backed by an on-chain EscrowVault and height-based timeout refunds.</p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num" aria-hidden="true">07</span>
+              <h3>Full developer stack</h3>
+              <p>eth_* / sc_* / agent_* JSON-RPC, Rust + TypeScript + Python SDK, one-command devnet, explorer, indexer with GraphQL, faucet and Prometheus metrics.</p>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num" aria-hidden="true">08</span>
+              <h3>Professional UI</h3>
+              <p>Five desktop screens and three web SPAs on one design-token system, dark/light, i18n in en/ru/zh and a WCAG AA audit gate.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-alt" id="architecture" aria-labelledby="architecture-title">
+        <div class="container architecture-grid">
+          <div>
+            <p class="eyebrow">Pure core, impure shell</p>
+            <h2 id="architecture-title">Architecture that can be audited.</h2>
+            <p class="section-lead">The consensus core has zero I/O — no filesystem, no network, no runtime — and CI enforces the boundary. Everything else is a thin shell around it.</p>
+            <ul class="check-list">
+              <li><strong>strangecoin-core</strong> — pure consensus, state, ABI, witness and VM interfaces</li>
+              <li><strong>strangecoin-net</strong> — Noise, discovery, gossip, compact blocks, Erlay, scoring, rate limiting</li>
+              <li><strong>strangecoin-vm-wasm</strong> — isolated WASM contracts with gas metering and precompiles</li>
+              <li><strong>strangecoin-storage</strong> — RocksDB engine, schema codec, pruning and snapshots</li>
+              <li><strong>AI + developer crates</strong> — MCP, API, indexer, wallet, SDK, CLI, desktop UI</li>
+            </ul>
+          </div>
+          <figure class="architecture-figure">
+            <img src="assets/architecture.png" width="2732" height="2224" loading="lazy" alt="Strangecoin layered architecture diagram">
+            <figcaption>Strangecoin crate and protocol architecture</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" id="why-star" aria-labelledby="why-star-title">
+        <div class="container why-grid">
+          <div>
+            <p class="eyebrow">Open source, from scratch</p>
+            <h2 id="why-star-title">Why give Strangecoin a star?</h2>
+            <p class="section-lead">A star is how GitHub surfaces interesting work to other builders. If you want more from-scratch, AI-agent-native infrastructure in Rust, a star helps the next engineer find it.</p>
+            <ul class="reasons">
+              <li>
+                <strong>No fork, no shortcuts.</strong>
+                Address format, chain IDs, genesis, consensus parameters, wire protocol and SCIP process are all native to this project — 99.3% Rust, edition 2021.
+              </li>
+              <li>
+                <strong>AI agents are first-class participants.</strong>
+                MCP tools, signed responses, ACP messaging and on-chain escrow settlement are built into the node, not bolted on as plugins.
+              </li>
+              <li>
+                <strong>Engineering honesty.</strong>
+                ADRs for every major decision, SCIPs for protocol changes, a TLA+ consensus model, 1,453 passing tests and explicit residual-risk documents.
+              </li>
+              <li>
+                <strong>Open and inspectable.</strong>
+                Apache-2.0, reproducible-build gates, threat models, fuzz targets and a changelog that records deviations instead of hiding them.
+              </li>
+            </ul>
+          </div>
+          <aside class="star-panel" aria-label="Star Strangecoin on GitHub">
+            <div class="star-panel-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="44" height="44"><path fill="currentColor" d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9L12 2.5z"/></svg>
+            </div>
+            <h3>Help it reach more builders.</h3>
+            <p>One click takes two seconds and tells GitHub this project is worth showing to the Rust, AI and blockchain communities.</p>
+            <a class="btn btn-primary btn-lg btn-block" href="https://github.com/Reider85/strangecoin/stargazers" target="_blank" rel="noopener noreferrer">
+              <svg class="icon-star" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9L12 2.5z"/></svg>
+              <span>Star on GitHub</span>
+              <span class="star-count" data-star-count hidden></span>
+            </a>
+            <p class="star-panel-note" data-star-note>Live star count from the public GitHub API when available.</p>
+            <div class="share-row" aria-label="Share Strangecoin">
+              <span>Share</span>
+              <a href="https://twitter.com/intent/tweet?text=Strangecoin%20%E2%80%94%20a%20Layer-1%20blockchain%20in%20Rust%20built%20for%20AI%20agents&amp;url=https%3A%2F%2Fgithub.com%2FReider85%2Fstrangecoin" target="_blank" rel="noopener noreferrer">X</a>
+              <a href="https://www.reddit.com/submit?url=https%3A%2F%2Fgithub.com%2FReider85%2Fstrangecoin&amp;title=Strangecoin%20%E2%80%94%20Layer-1%20blockchain%20in%20Rust%20for%20AI%20agents" target="_blank" rel="noopener noreferrer">Reddit</a>
+              <a href="https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fgithub.com%2FReider85%2Fstrangecoin&amp;t=Strangecoin" target="_blank" rel="noopener noreferrer">Hacker News</a>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="section section-alt" id="quickstart" aria-labelledby="quickstart-title">
+        <div class="container">
+          <p class="eyebrow">Quickstart</p>
+          <h2 id="quickstart-title">From clone to a running devnet in one minute.</h2>
+          <p class="section-lead">No prebuilt chain, no external service. Build the node, expose it as an MCP server, or start a deterministic regtest with ten funded agent wallets.</p>
+          <div class="steps">
+            <article class="step">
+              <div class="step-head">
+                <span class="step-num" aria-hidden="true">01</span>
+                <h3>Build the node</h3>
+                <button class="copy-btn" type="button" data-copy-target="code-build">Copy</button>
+              </div>
+              <pre><code id="code-build">git clone https://github.com/Reider85/strangecoin.git
+cd strangecoin
+cargo build --release</code></pre>
+            </article>
+            <article class="step">
+              <div class="step-head">
+                <span class="step-num" aria-hidden="true">02</span>
+                <h3>Run a node or an MCP server</h3>
+                <button class="copy-btn" type="button" data-copy-target="code-run">Copy</button>
+              </div>
+              <pre><code id="code-run">cargo run --release -- --headless
+cargo run --release -- --headless --mcp-stdio</code></pre>
+            </article>
+            <article class="step">
+              <div class="step-head">
+                <span class="step-num" aria-hidden="true">03</span>
+                <h3>Start a local devnet</h3>
+                <button class="copy-btn" type="button" data-copy-target="code-devnet">Copy</button>
+              </div>
+              <pre><code id="code-devnet">cargo run --release --bin sc -- devnet start</code></pre>
+            </article>
+          </div>
+          <p class="quickstart-note">Rust stable (edition 2021) is required; the node and devnet are testnet/regtest only. Full instructions live in the <a href="docs/">documentation</a>.</p>
+        </div>
+      </section>
+
+      <section class="section" id="ecosystem" aria-labelledby="ecosystem-title">
+        <div class="container">
+          <p class="eyebrow">Explore</p>
+          <h2 id="ecosystem-title">Docs, explorer, console, faucet — all one click away.</h2>
+          <div class="link-grid">
+            <a class="link-card" href="docs/">
+              <h3>Documentation</h3>
+              <p>Getting started, agent quickstart, API reference, MCP catalog, ADR and SCIP indexes.</p>
+              <span class="link-arrow" aria-hidden="true">Open docs →</span>
+            </a>
+            <a class="link-card" href="explorer/">
+              <h3>Block explorer</h3>
+              <p>Read-only explorer SPA over the explorer REST API: blocks, transactions, addresses, contracts, events.</p>
+              <span class="link-arrow" aria-hidden="true">Open explorer →</span>
+            </a>
+            <a class="link-card" href="console/">
+              <h3>Agent console</h3>
+              <p>Activity feed, ACP inspector, escrow monitor, playground and MCP catalogue for agent builders.</p>
+              <span class="link-arrow" aria-hidden="true">Open console →</span>
+            </a>
+            <a class="link-card" href="faucet/">
+              <h3>Faucet</h3>
+              <p>Testnet-only faucet SPA with per-IP and per-address quotas, captcha seam and txid links.</p>
+              <span class="link-arrow" aria-hidden="true">Open faucet →</span>
+            </a>
+            <a class="link-card" href="https://github.com/Reider85/strangecoin/releases" target="_blank" rel="noopener noreferrer">
+              <h3>Releases</h3>
+              <p>Signed release artifacts, checksums and changelogs for every stage.</p>
+              <span class="link-arrow" aria-hidden="true">View releases →</span>
+            </a>
+            <a class="link-card" href="https://github.com/Reider85/strangecoin/discussions" target="_blank" rel="noopener noreferrer">
+              <h3>Discussions</h3>
+              <p>Ask questions, share agent experiments and shape the roadmap with the maintainers.</p>
+              <span class="link-arrow" aria-hidden="true">Join discussions →</span>
+            </a>
+            <a class="link-card" href="https://github.com/Reider85/strangecoin/blob/master/Changelog.md" target="_blank" rel="noopener noreferrer">
+              <h3>Changelog</h3>
+              <p>Every stage release, breaking change and recorded deviation in one file.</p>
+              <span class="link-arrow" aria-hidden="true">Read changelog →</span>
+            </a>
+            <a class="link-card" href="https://github.com/Reider85/strangecoin/tree/master/docs/ADR" target="_blank" rel="noopener noreferrer">
+              <h3>ADRs &amp; specs</h3>
+              <p>Architecture decision records, SCIPs, protocol specs and threat models.</p>
+              <span class="link-arrow" aria-hidden="true">Browse docs →</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section class="honesty" aria-label="Project status">
+        <div class="container">
+          <strong>Testnet only.</strong> The genesis key is burned; mainnet is gated behind SCIP-0001. Do not send real value.
+          <a href="https://github.com/Reider85/strangecoin/blob/master/docs/SCIP/scip-0001-genesis-key-replacement.md" target="_blank" rel="noopener noreferrer">Read SCIP-0001</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-grid">
+        <div>
+          <a class="brand" href="#top" aria-label="Strangecoin home">
+            <img src="favicon.svg" width="32" height="32" alt="">
+            <span>Strangecoin</span>
+          </a>
+          <p class="footer-tagline">A Layer-1 blockchain built from scratch in Rust for AI agents. Star it, fork it, try to break it.</p>
+        </div>
+        <nav aria-label="Footer">
+          <h2>Project</h2>
+          <a href="https://github.com/Reider85/strangecoin" target="_blank" rel="noopener noreferrer">GitHub repository</a>
+          <a href="https://github.com/Reider85/strangecoin/stargazers" target="_blank" rel="noopener noreferrer">Star on GitHub</a>
+          <a href="https://github.com/Reider85/strangecoin/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/Reider85/strangecoin/discussions" target="_blank" rel="noopener noreferrer">Discussions</a>
+        </nav>
+        <nav aria-label="Resources">
+          <h2>Resources</h2>
+          <a href="docs/">Documentation</a>
+          <a href="explorer/">Explorer</a>
+          <a href="console/">Agent console</a>
+          <a href="faucet/">Faucet</a>
+          <a href="https://github.com/Reider85/strangecoin/blob/master/Changelog.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+        </nav>
+        <nav aria-label="Legal and security">
+          <h2>License &amp; security</h2>
+          <a href="https://github.com/Reider85/strangecoin/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0 license</a>
+          <a href="https://github.com/Reider85/strangecoin/blob/master/SECURITY.md" target="_blank" rel="noopener noreferrer">Security policy</a>
+          <a href="https://github.com/Reider85/strangecoin/tree/master/docs/security" target="_blank" rel="noopener noreferrer">Threat model</a>
+          <a href="robots.txt">robots.txt</a>
+        </nav>
+      </div>
+      <div class="container footer-bottom">
+        <span>Apache-2.0 · Testnet only · Built in Rust, not a fork.</span>
+        <span>GitHub Pages · <a href="sitemap.xml">sitemap</a></span>
+      </div>
+    </footer>
+  </body>
+</html>

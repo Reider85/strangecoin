@@ -721,6 +721,7 @@ jobs:
             echo "::error::no working python interpreter (python3/python)"
             exit 1
           fi
+          "$py" docs-site/check_landing.py --root .
           "$py" docs-site/generate.py --root . --version v4.0.0-stage4
           "$py" docs-site/generate.py --root . --version v4.0.0-stage4 --check
           "$py" docs-site/check_links.py docs-site/src

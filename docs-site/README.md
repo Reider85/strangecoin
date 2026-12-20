@@ -1,12 +1,15 @@
 # docs-site (S4-ui-P03)
 
-Generated mdBook documentation site. Generator decision: ADR-0036 Amendment B.
+Generated mdBook documentation site plus the static GitHub Pages landing page.
+Generator decision: ADR-0036 Amendment B; landing layout: ADR-0036 Amendment D.
 Contract: `docs/spec/docs_site.md`. Published by `.github/workflows/pages.yml`
-at `/` with the three SPAs in `/explorer/`, `/console/`, `/faucet/`.
+as one artifact: landing at `/`, mdBook at `/docs/`, SPAs at `/explorer/`,
+`/console/`, `/faucet/`.
 
 ## Commands
 
 ```bash
+python docs-site/check_landing.py --root .            # landing/SEO/asset gate
 python docs-site/generate.py --root . --version "$(git describe --tags --abbrev=0 --always)"
 python docs-site/generate.py --check                 # byte-identical rerun
 python docs-site/check_links.py docs-site/src        # offline relative-link gate
@@ -16,6 +19,18 @@ cd docs-site && mdbook build                          # -> docs-site/book/
 
 `docs-site/src/` and `docs-site/book/` are gitignored: the generators are the
 reviewable source, the output is deterministic. Python ≥3.9, stdlib only.
+
+## Landing page (`docs-site/landing/`)
+
+Committed static `index.html`, `landing.css`, `landing.js`, `favicon.svg`,
+`robots.txt`, `sitemap.xml` (ADR-0036 Amendment D). No generator step and no
+new npm/Rust dependency; styles consume `assets/tokens.css`, staged from
+`tools/web-kit/tokens.css` (source `assets/design/tokens.toml`). The page links
+to `assets/strangecoin-demo.mp4`/`.gif`, `assets/architecture.png` and
+`assets/social-preview.png` (real 1280×640 PNG for Open Graph/Twitter) — the
+Pages workflow copies those repository assets under `/assets/` in the single
+artifact. `check_landing.py` validates relative paths, star CTA links,
+meta/JSON-LD and the social-preview PNG offline.
 
 ## Source map
 
@@ -37,3 +52,6 @@ versions with an explicit banner. No 100%-translation claim.
   local runs fall back to the top heading of `Changelog.md`.
 - The stale tracked `gh-pages/` directory is not used; Pages is deployed from
   the single CI artifact.
+- The landing is static committed HTML rather than a fourth SPA; repository
+  settings (Homepage URL, topics, uploaded social preview, Discussions) remain
+  manual operator steps (`analytics/GITHUB.md` P4).

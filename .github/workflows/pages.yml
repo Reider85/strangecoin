@@ -16,6 +16,9 @@ name: GitHub Pages
 # [S4-ui-P03] ONE deployment: docs at `/`, SPAs at /explorer/, /console/ and
 # /faucet/, staged into a single upload-pages-artifact payload. Two deployments
 # to the same Pages site are never started.
+#
+# [ADR-0036 Amendment D] Landing page at `/`, mdBook docs moved to `/docs/`,
+# SPAs unchanged; landing assets + generated tokens.css staged under `/assets/`.
 
 on:
   push:
@@ -34,6 +37,10 @@ on:
       - 'tools/faucet/web/**'
       - 'tools/web-kit/**'
       - 'assets/design/tokens.toml'
+      - 'assets/strangecoin-demo.gif'
+      - 'assets/strangecoin-demo.mp4'
+      - 'assets/architecture.png'
+      - 'assets/social-preview.png'
       - 'README.md'
       - 'analytics/ARCHITECT.md'
       - 'Changelog.md'
@@ -87,18 +94,25 @@ jobs:
             tools/agent-console/package-lock.json
             tools/faucet/web/package-lock.json
 
-      - name: Generate docs-site + link/snippet gates + mdBook build
+      - name: Landing/docs gates + mdBook build + stage landing/docs/assets
         shell: bash
         run: |
           set -euo pipefail
           VERSION=$(git describe --tags --abbrev=0 --always 2>/dev/null || echo "v4.0.0-unreleased")
           echo "docs version banner: $VERSION"
+          python docs-site/check_landing.py --root .
           python docs-site/generate.py --root . --version "$VERSION"
           python docs-site/check_links.py docs-site/src
           python docs-site/check_snippets.py --root .
           (cd docs-site && mdbook build)
-          mkdir -p target/pages-root
-          cp -R docs-site/book/. target/pages-root/
+          mkdir -p target/pages-root/docs target/pages-root/assets
+          cp -R docs-site/book/. target/pages-root/docs/
+          cp -R docs-site/landing/. target/pages-root/
+          cp assets/strangecoin-demo.gif target/pages-root/assets/
+          cp assets/strangecoin-demo.mp4 target/pages-root/assets/
+          cp assets/architecture.png target/pages-root/assets/
+          cp assets/social-preview.png target/pages-root/assets/
+          cp tools/web-kit/tokens.css target/pages-root/assets/tokens.css
 
       - name: Build SPAs and stage under subpaths
         shell: bash
@@ -112,9 +126,12 @@ jobs:
           cp -R tools/agent-console/dist/. target/pages-root/console/
           cp -R tools/faucet/web/dist/. target/pages-root/faucet/
           test -f target/pages-root/index.html
+          test -f target/pages-root/docs/index.html
           test -f target/pages-root/explorer/index.html
           test -f target/pages-root/console/index.html
           test -f target/pages-root/faucet/index.html
+          test -f target/pages-root/assets/tokens.css
+          test -f target/pages-root/assets/social-preview.png
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
