@@ -47,10 +47,12 @@ pub const MIN_PROTO_VERSION: u32 = 2;
 /// Fixed wire size of one HELLO payload: `u32 + u32 + u32 + u64`.
 pub const HELLO_WIRE_LEN: usize = 20;
 
-/// Capability bits advertised in [`Hello::capabilities`] (first 8 bits of the
-/// u32 field; the rest are reserved).
+/// Capability bits advertised in [`Hello::capabilities`] (the 20-byte wire
+/// always carries a `u32`; bits above `0x80` are used by Stage 5 features).
+/// `S5-acp-P01` changed the Rust representation from `u8` to `u32` to fit
+/// `AcpRelay = 0x100` — the wire layout and `MIN_PROTO_VERSION` are unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
+#[repr(u32)]
 pub enum Capability {
     /// Noise transport encryption (ADR-0020) — set by every Stage 2 peer.
     Noise = 0x01,
@@ -72,6 +74,10 @@ pub enum Capability {
     /// Advertised only when `[mempool] encrypted_mode` is enabled; the HELLO
     /// wire layout (20 bytes) and `MIN_PROTO_VERSION` stay unchanged.
     EncryptedMempool = 0x80,
+    /// Third-peer gossip relay for signed ACP envelopes (S5-acp-P01,
+    /// ADR-0034). Opt-in via `[acp] relay_enabled`; unnegotiated peers never
+    /// receive relay frames.
+    AcpRelay = 0x100,
 }
 
 impl Capability {

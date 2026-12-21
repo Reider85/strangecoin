@@ -46,7 +46,7 @@ use crate::noise::NodeId;
 use crate::peer::scoring::AcpViolation;
 use crate::peer::PeerManager;
 use crate::protocol::acp::{AcpEnvelope, AcpKind, AcpMessage, AcpQuote, AgentId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -179,7 +179,16 @@ pub struct AcpHandler {
     /// Serialises lifecycle read → transition → on-chain call → write per
     /// handler instance (two connections may deliver SETTLE concurrently).
     lifecycle_guard: Mutex<()>,
+    /// S5-acp-P01 (ADR-0034): bounded per-node dedup of relay frame digests.
+    /// Shared by every connection context of this node (the handler is an
+    /// `Arc`), so divergent paths cannot deliver the same signed envelope
+    /// twice. Clear-on-overflow follows the GossipState cap pattern.
+    relay_seen: Mutex<HashSet<[u8; 32]>>,
 }
+
+/// Maximum number of distinct relay frames remembered per node before the
+/// dedup set is cleared (bounded memory, deterministic clear-on-overflow).
+pub const MAX_RELAY_SEEN: usize = 4096;
 
 pub trait AcpMetricsSink: Send + Sync {
     fn record(&self, ok: bool, elapsed: Duration);
@@ -207,7 +216,22 @@ impl AcpHandler {
             lifecycle: None,
             timeout_refund: None,
             lifecycle_guard: Mutex::new(()),
+            relay_seen: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Remember a relay frame digest; `false` means this node has already
+    /// forwarded/delivered that exact frame (bounded dedup, ADR-0034 §5).
+    pub fn mark_relay_seen(&self, digest: [u8; 32]) -> bool {
+        let mut seen = self.relay_seen.lock().expect("relay dedup lock");
+        if seen.contains(&digest) {
+            return false;
+        }
+        if seen.len() >= MAX_RELAY_SEEN {
+            seen.clear();
+        }
+        seen.insert(digest);
+        true
     }
 
     /// Attach the persistent lifecycle store and the automatic timeout-refund
@@ -391,6 +415,35 @@ impl AcpHandler {
             sink.record(result.is_ok(), started.elapsed());
         }
         result
+    }
+
+    /// Signature-only validation for a third-peer relay hop (S5-acp-P01,
+    /// ADR-0034). The caller passes the **verbatim inner wire bytes** of the
+    /// relay frame; the source signature is verified but never recomputed.
+    ///
+    /// This deliberately stops before nonce admission, escrow verification,
+    /// lifecycle transitions, settlement and the activity sink: a relay must
+    /// not consume the nonce window or submit an on-chain tx. Only the final
+    /// recipient runs [`handle`](Self::handle). Returns an **unscored** reject
+    /// so the connection loop can charge the relay-specific scoring class
+    /// (`AcpRelayViolation`) against the authenticated sender `NodeId`.
+    pub fn validate_relay_frame(&self, inner_frame: &[u8]) -> Result<(), AcpReject> {
+        let envelope = AcpEnvelope::decode_wire(inner_frame)
+            .map_err(|err| AcpReject::Malformed(err.to_string()))?;
+        envelope
+            .verify()
+            .map_err(|err| AcpReject::BadSignature(err.to_string()))?;
+        let sender = envelope.sender_agent_id;
+        let (agent_id_a, agent_id_b) = envelope.message.pair();
+        if sender != agent_id_a && sender != agent_id_b {
+            return Err(AcpReject::NotAParty);
+        }
+        if let AcpMessage::Negotiate(msg) = &envelope.message {
+            if msg.quote.is_some() && sender != msg.agent_id_b {
+                return Err(AcpReject::NotAParty);
+            }
+        }
+        Ok(())
     }
 
     fn handle_inner(&self, payload: &[u8], peer: NodeId) -> Result<AcpAccepted, AcpReject> {

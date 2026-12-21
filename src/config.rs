@@ -440,6 +440,11 @@ pub struct AcpConfig {
     /// `tip % cadence == 0`. Zero disables the sweep (honest no-op).
     #[serde(default = "default_acp_lifecycle_sweep_every_blocks")]
     pub lifecycle_sweep_every_blocks: u64,
+    /// Third-peer gossip relay (S5-acp-P01, ADR-0034). Default off: a node
+    /// advertises `Capability::AcpRelay` and forwards signed ACP envelopes
+    /// only when explicitly enabled here (config.toml + restart).
+    #[serde(default)]
+    pub relay_enabled: bool,
 }
 
 fn default_acp_lifecycle_sweep_every_blocks() -> u64 {
@@ -451,6 +456,7 @@ impl Default for AcpConfig {
         Self {
             escrow_contract: String::new(),
             lifecycle_sweep_every_blocks: default_acp_lifecycle_sweep_every_blocks(),
+            relay_enabled: false,
         }
     }
 }
@@ -811,6 +817,9 @@ pub struct RateLimitPerTypeConfig {
     /// `ACP_REVOKE` sub-bucket (spec §7: 10/1s).
     #[serde(default = "default_rl_acp_revoke")]
     pub acp_revoke: String,
+    /// `ACP_RELAY` sub-bucket (S5-acp-P01, ADR-0034 §7: 100/10s).
+    #[serde(default = "default_rl_acp_relay")]
+    pub acp_relay: String,
     #[serde(default = "default_rl_get_snapshot")]
     pub get_snapshot: String,
     #[serde(default = "default_rl_snapshot_chunk")]
@@ -864,6 +873,10 @@ fn default_rl_acp_settle() -> String {
 fn default_rl_acp_revoke() -> String {
     // capacity 10 / window 10 s ⇒ refill 1/s (spec §7 `revoke_refill = 1`).
     "10/10s".into()
+}
+
+fn default_rl_acp_relay() -> String {
+    "100/10s".into()
 }
 
 fn default_rl_get_snapshot() -> String {
@@ -941,6 +954,7 @@ impl Default for RateLimitPerTypeConfig {
             acp_task: default_rl_acp_task(),
             acp_settle: default_rl_acp_settle(),
             acp_revoke: default_rl_acp_revoke(),
+            acp_relay: default_rl_acp_relay(),
             get_snapshot: default_rl_get_snapshot(),
             snapshot_chunk: default_rl_snapshot_chunk(),
             get_witness: default_rl_get_witness(),
@@ -1216,6 +1230,7 @@ impl Config {
                 ("acp_task", &pt.acp_task),
                 ("acp_settle", &pt.acp_settle),
                 ("acp_revoke", &pt.acp_revoke),
+                ("acp_relay", &pt.acp_relay),
                 ("get_snapshot", &pt.get_snapshot),
                 ("snapshot_chunk", &pt.snapshot_chunk),
                 ("get_witness", &pt.get_witness),
@@ -1540,6 +1555,7 @@ impl Config {
             acp_task: spec(&pt.acp_task, defaults.acp_task),
             acp_settle: spec(&pt.acp_settle, defaults.acp_settle),
             acp_revoke: spec(&pt.acp_revoke, defaults.acp_revoke),
+            acp_relay: spec(&pt.acp_relay, defaults.acp_relay),
             get_snapshot: spec(&pt.get_snapshot, defaults.get_snapshot),
             snapshot_chunk: spec(&pt.snapshot_chunk, defaults.snapshot_chunk),
             get_witness: spec(&pt.get_witness, defaults.get_witness),

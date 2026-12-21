@@ -159,8 +159,23 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
   fail-closed write auth. `subscribe_events` gains `FeeDelta`,
   `UserOpLifecycle` (submitted→pooled→bundled→included/rejected) and
   `EscrowFeeContext`; bounded ≤64-event frames, height-ordered, indexer schema
-  unchanged. FBP: opt-in separate endpoint, no OAuth 2.1, spec text not
-  fetched locally; fuzz 17→20 arms, CI-only coverage run.
+   unchanged. FBP: opt-in separate endpoint, no OAuth 2.1, spec text not
+   fetched locally; fuzz 17→20 arms, CI-only coverage run.
+- `S5-acp-P01`: third-peer ACP gossip relay (ADR-0034, V-65). Additive wire
+   tag `0x1A` (`ACP_RELAY`) carrying the source-signed envelope byte-identically
+   plus a bounded `relay_path`/`hop_limit`; opt-in `Capability::AcpRelay = 0x100`
+   (`[acp] relay_enabled`, default off) and a dedicated
+   `rate_limit_per_type.acp_relay` bucket. Relay nodes verify the source
+   signature only (`validate_relay_frame`); the final hop alone charges the
+   path-independent nonce and performs the on-chain escrow settlement. Loop /
+   hop / forged-source violations feed the ADR-0022 ladder via
+   `AcpRelayViolation`; best-effort delivery, no ack. SDK gains an injected
+   relay discovery/sink seam with honest own-node `agent_acpSend` fallback and
+   typed `AcpRelayUnavailable`. FBP: tag `0x1A` (prompt's "next after `0x11`"
+   stale — snapshot/witness/sealed ranges occupy `0x12..=0x19`), `Capability`
+   repr `u8`→`u32` (HELLO wire unchanged), no explicit target field (broadcast
+   + bounded hops), SDK discovery injected in v1.
+
 
 ---
 

@@ -187,8 +187,15 @@ locally (FBP-5).
   `AcpWire` is an injected byte pipe (direct P2P connection or test pair).
   AI-P09 adds `relay_send` (exact `encode_wire()` bytes via `agent_acpSend`,
   both listeners) and a client-side lifecycle mirror of AI-P08
-  (`acp_lifecycle.rs`: Negotiated/Tasked/Settled/Revoked/Timeout, height-only).
-  Settlement is **not** executed by the SDK: the node's `EscrowSettlement`
+   (`acp_lifecycle.rs`: Negotiated/Tasked/Settled/Revoked/Timeout, height-only).
+   S5-acp-P01 / ADR-0034 adds third-peer relay mode: `AcpPeerDiscovery` supplies
+   relay-capable peers (injected — the SDK has no P2P peer list), `AcpRelaySink`
+   sends the canonical `0x1A` frame built by `encode_relay` with the source
+   signature preserved, and `send_relayed` falls back to the own-node
+   `agent_acpSend` bridge. With neither path available it returns typed
+   `AcpRelayUnavailable` — never a fabricated delivery (best-effort: no ack).
+   Settlement is **not** executed by the SDK: the node's `EscrowSettlement`
+
   (`RealEscrowVault` since AI-P08) owns release/refund.
 - `AgentClient` — thin `agent_*` JSON-RPC wrapper. AI-P06 wires the live node
   listener; a method the node lacks maps to typed `NotAvailable`. S5-core-P06 /

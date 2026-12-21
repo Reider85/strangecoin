@@ -86,6 +86,10 @@ pub enum MessageType {
     /// `ACP_REVOKE` (spec §7: 10 burst / 1 per s).
     #[cfg(feature = "acp")]
     AcpRevoke,
+    /// `ACP_RELAY` (S5-acp-P01, ADR-0034 §7) — dedicated third-peer relay
+    /// bucket, isolated from the four direct ACP buckets and from gossip.
+    #[cfg(feature = "acp")]
+    AcpRelay,
     #[cfg(feature = "snapshot")]
     GetSnapshot,
     #[cfg(feature = "snapshot")]
@@ -234,6 +238,9 @@ pub struct RateLimitConfig {
     /// `ACP_REVOKE` sub-bucket (spec §7: 10/1s).
     #[cfg(feature = "acp")]
     pub acp_revoke: BucketSpec,
+    /// `ACP_RELAY` sub-bucket (ADR-0034 §7: 100 burst / 10 per s).
+    #[cfg(feature = "acp")]
+    pub acp_relay: BucketSpec,
     #[cfg(feature = "snapshot")]
     pub get_snapshot: BucketSpec,
     #[cfg(feature = "snapshot")]
@@ -272,6 +279,8 @@ impl Default for RateLimitConfig {
             acp_settle: BucketSpec::new(20, 2),
             #[cfg(feature = "acp")]
             acp_revoke: BucketSpec::new(10, 1),
+            #[cfg(feature = "acp")]
+            acp_relay: BucketSpec::new(100, 10),
             #[cfg(feature = "snapshot")]
             get_snapshot: BucketSpec::new(100, 10),
             #[cfg(feature = "snapshot")]
@@ -474,6 +483,10 @@ impl PeerRateLimiter {
             per_type_buckets.insert(
                 MessageType::AcpRevoke,
                 TokenBucket::with_spec(config.acp_revoke, now),
+            );
+            per_type_buckets.insert(
+                MessageType::AcpRelay,
+                TokenBucket::with_spec(config.acp_relay, now),
             );
         }
         PeerRateLimiter {

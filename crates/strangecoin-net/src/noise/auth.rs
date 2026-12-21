@@ -55,6 +55,13 @@ impl NodeId {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+
+    /// Rebuild a handle from its 32-byte digest (relay path codecs). This is
+    /// **not** a public-key derivation — pass the exact bytes returned by
+    /// [`as_bytes`](Self::as_bytes); hashing again would forge a different id.
+    pub const fn from_digest_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
 }
 
 impl fmt::Display for NodeId {

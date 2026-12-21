@@ -1575,6 +1575,13 @@ pub async fn run_async() {
         peer_manager_config.local_capabilities |=
             strangecoin_net::protocol::hello::Capability::EncryptedMempool.bit();
     }
+    // S5-acp-P01 (ADR-0034, V-65): third-peer gossip relay is opt-in via
+    // `[acp] relay_enabled` (default off, config.toml + restart).
+    #[cfg(feature = "net")]
+    if config.acp.relay_enabled {
+        peer_manager_config.local_capabilities |=
+            strangecoin_net::protocol::hello::Capability::AcpRelay.bit();
+    }
     peer_manager_config.network_json_path = Some(network_path.clone());
     let peer_manager = Arc::new(strangecoin_net::PeerManager::new(
         peer_manager_config,

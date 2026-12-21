@@ -336,6 +336,65 @@ pub fn record_acp_violation(record: &mut PeerRecord, violation: AcpViolation) {
     record.violation_count = record.violation_count.saturating_add(violation.units());
 }
 
+/// Third-peer ACP relay violation classes (S5-acp-P01, ADR-0034 §7, V-65):
+/// charged against the authenticated Noise `NodeId` of the immediate sender,
+/// never against the source `AgentId` in the signed inner envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpRelayViolation {
+    /// Inner source signature does not verify (−0.3 at default weights).
+    ForgedSourceSig,
+    /// A `NodeId` repeats in `relay_path` (−0.2).
+    LoopInPath,
+    /// A non-final hop received `hop_limit == 0` (−0.1).
+    HopExceed,
+}
+
+impl AcpRelayViolation {
+    /// ADR-0022 `violation_count` units (same points ↔ units mapping as
+    /// [`AcpViolation`]).
+    pub fn units(self) -> u32 {
+        match self {
+            AcpRelayViolation::ForgedSourceSig => 6,
+            AcpRelayViolation::LoopInPath => 4,
+            AcpRelayViolation::HopExceed => 2,
+        }
+    }
+}
+
+/// Fold a relay violation into the same unclamped violation channel as every
+/// other protocol misuse (ADR-0022 ladder unchanged).
+pub fn record_acp_relay_violation(record: &mut PeerRecord, violation: AcpRelayViolation) {
+    record.violation_count = record.violation_count.saturating_add(violation.units());
+}
+
+#[cfg(test)]
+mod acp_relay_tests {
+    use super::*;
+
+    #[test]
+    fn acp_relay_violations_feed_scoring_units() {
+        assert_eq!(AcpRelayViolation::ForgedSourceSig.units(), 6);
+        assert_eq!(AcpRelayViolation::LoopInPath.units(), 4);
+        assert_eq!(AcpRelayViolation::HopExceed.units(), 2);
+        let mut record = PeerRecord {
+            node_id: crate::noise::NodeId::from_digest_bytes([1; 32]),
+            addr: "127.0.0.1:1".parse().expect("addr"),
+            last_seen: Instant::now(),
+            score: 1.0,
+            latency_ewma: Duration::ZERO,
+            invalid_count: 0,
+            violation_count: 0,
+            uptime_seconds: 0,
+            observed_seconds: 0,
+            uptime_anchor: Instant::now(),
+            responsive_since_anchor: false,
+            verified: false,
+        };
+        record_acp_relay_violation(&mut record, AcpRelayViolation::LoopInPath);
+        assert_eq!(record.violation_count, 4);
+    }
+}
+
 #[cfg(feature = "snapshot")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotViolation {

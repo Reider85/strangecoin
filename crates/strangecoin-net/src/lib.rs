@@ -87,6 +87,11 @@ pub use protocol::acp::{
     AcpEnvelope, AcpKind, AcpMessage, AcpNegotiate, AcpQuote, AcpRevoke, AcpSettle, AcpTask,
     AgentId, MSG_ACP_NEGOTIATE, MSG_ACP_REVOKE, MSG_ACP_SETTLE, MSG_ACP_TASK,
 };
+#[cfg(feature = "acp")]
+pub use protocol::acp_relay::{
+    decode_relay, encode_relay, path_has_loop, RelayDecodeError, RelayFrame, MAX_ACP_RELAY_FRAME,
+    MAX_ACP_RELAY_PATH, MSG_ACP_RELAY,
+};
 pub use rate_limiter::{
     parse_rate_spec, BucketSpec, MessageClass, MessageType, RateLimitConfig, RateLimitError,
     RateLimiter, TokenBucket,

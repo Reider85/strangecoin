@@ -300,6 +300,13 @@ fn dispatch_frame(
             if tag == crate::protocol::encrypted::MSG_SEALED_TX {
                 return dispatch_sealed_tx(ctx, node_id, payload);
             }
+            // Third-peer ACP relay (S5-acp-P01, ADR-0034): the inner signed
+            // envelope is validated at every hop; only the final hop hands it
+            // to the full handler (nonce + escrow + settlement).
+            #[cfg(feature = "acp")]
+            if tag == crate::protocol::acp_relay::MSG_ACP_RELAY {
+                return dispatch_acp_relay(ctx, node_id, payload);
+            }
             // ACP (AI-P03): app-layer messages between agents — the handler
             // owns validation + peer scoring; the session never closes on an
             // ACP refusal (the ADR-0022 ladder lives in scoring).
@@ -366,6 +373,119 @@ fn dispatch_acp(ctx: &ConnectionContext, node_id: NodeId, payload: &[u8]) -> boo
                 error = %err,
                 "acp message rejected"
             );
+        }
+    }
+    true
+}
+
+/// Third-peer ACP relay dispatch (S5-acp-P01, ADR-0034, V-65).
+///
+/// The source signature is verified at every hop with `validate_relay_frame`
+/// (no nonce/escrow/settlement on relays). `hop_limit == 0` marks the final
+/// hop — that node alone runs the full `AcpHandler::handle` pipeline; every
+/// earlier hop only forwards to negotiated relay-capable peers, skipping the
+/// origin and every peer already in the path. Paths are transparent and
+/// bounded; loops, forged signatures and hop abuse feed the ADR-0022 ladder
+/// through the relay-specific violation class.
+#[cfg(feature = "acp")]
+fn dispatch_acp_relay(ctx: &ConnectionContext, origin: NodeId, payload: &[u8]) -> bool {
+    use crate::peer::scoring::AcpRelayViolation;
+    use crate::protocol::acp_relay::{decode_relay, encode_relay, RelayDecodeError};
+    use crate::protocol::hello::Capability;
+
+    let Some(handler) = ctx.acp.as_ref() else {
+        debug!(target = "net::acp", peer = %origin, "acp relay dropped — handler not wired");
+        return true;
+    };
+    if ctx.peer_manager.local_capabilities() & Capability::AcpRelay.bit() == 0 {
+        debug!(target = "net::acp", peer = %origin, "acp relay dropped — relay capability disabled");
+        return true;
+    }
+
+    let frame = match decode_relay(payload) {
+        Ok(frame) => frame,
+        Err(RelayDecodeError::LoopInPath) => {
+            ctx.peer_manager
+                .record_acp_relay_violation(origin, AcpRelayViolation::LoopInPath);
+            return true;
+        }
+        Err(err) => {
+            warn!(target = "net::acp", peer = %origin, error = %err, "malformed acp relay frame");
+            ctx.peer_manager.record_protocol_violation(origin);
+            return true;
+        }
+    };
+
+    if frame.hop_limit > crate::protocol::acp_relay::MAX_ACP_RELAY_PATH as u8
+        || (frame.path.len() >= crate::protocol::acp_relay::MAX_ACP_RELAY_PATH
+            && frame.hop_limit > 0)
+    {
+        ctx.peer_manager
+            .record_acp_relay_violation(origin, AcpRelayViolation::HopExceed);
+        return true;
+    }
+    if frame.path.contains(&origin) {
+        ctx.peer_manager
+            .record_acp_relay_violation(origin, AcpRelayViolation::LoopInPath);
+        return true;
+    }
+    match handler.validate_relay_frame(&frame.inner_frame) {
+        Ok(()) => {}
+        Err(crate::acp::AcpReject::BadSignature(err)) => {
+            warn!(target = "net::acp", peer = %origin, error = %err, "forged relay source signature");
+            ctx.peer_manager
+                .record_acp_relay_violation(origin, AcpRelayViolation::ForgedSourceSig);
+            return true;
+        }
+        Err(err) => {
+            warn!(target = "net::acp", peer = %origin, error = %err, "invalid relayed acp envelope");
+            ctx.peer_manager.record_protocol_violation(origin);
+            return true;
+        }
+    }
+
+    // Bounded dedup: the same signed frame arriving over two paths is handled
+    // once per node. Keyed by the full frame digest (deterministic, no clock).
+    let digest = *blake3::hash(payload).as_bytes();
+    if !handler.mark_relay_seen(digest) {
+        debug!(target = "net::acp", peer = %origin, "duplicate acp relay frame — deduped");
+        return true;
+    }
+
+    if frame.hop_limit == 0 {
+        match handler.handle(&frame.inner_frame, origin) {
+            Ok(accepted) => {
+                debug!(target = "net::acp", peer = %origin, kind = accepted.kind.as_str(), "relayed acp accepted at final hop");
+            }
+            Err(err) => {
+                warn!(target = "net::acp", peer = %origin, error = %err, "relayed acp rejected at final hop");
+            }
+        }
+        return true;
+    }
+
+    let mut next_path = frame.path.clone();
+    next_path.push(origin);
+    let forwarded = match encode_relay(&frame.inner_frame, &next_path, frame.hop_limit - 1) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            warn!(target = "net::acp", peer = %origin, error = %err, "relay re-encode failed");
+            return true;
+        }
+    };
+    let bit = Capability::AcpRelay.bit();
+    for peer in ctx.peer_manager.connected_peers() {
+        if peer == origin || next_path.contains(&peer) {
+            continue;
+        }
+        let capable = ctx
+            .peer_manager
+            .peer_capabilities(&peer)
+            .is_some_and(|caps| caps & bit != 0);
+        if capable {
+            if let Err(err) = ctx.peer_manager.send_to_peer(&peer, &forwarded) {
+                debug!(target = "net::acp", peer = %peer, error = %err, "acp relay send failed");
+            }
         }
     }
     true
@@ -874,6 +994,8 @@ fn message_type(tag: u8) -> Option<MessageType> {
         crate::protocol::acp::MSG_ACP_SETTLE => Some(MessageType::AcpSettle),
         #[cfg(feature = "acp")]
         crate::protocol::acp::MSG_ACP_REVOKE => Some(MessageType::AcpRevoke),
+        #[cfg(feature = "acp")]
+        crate::protocol::acp_relay::MSG_ACP_RELAY => Some(MessageType::AcpRelay),
         #[cfg(feature = "snapshot")]
         crate::protocol::snapshot::MSG_GET_SNAPSHOT => Some(MessageType::GetSnapshot),
         #[cfg(feature = "snapshot")]

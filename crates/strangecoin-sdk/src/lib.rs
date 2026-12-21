@@ -12,7 +12,9 @@ pub mod mcp_client;
 pub mod rpc;
 pub mod wallet;
 
-pub use acp_client::{AcpClient, AcpWire};
+pub use acp_client::{
+    AcpClient, AcpPeerDiscovery, AcpRelayRoute, AcpRelaySink, AcpWire, RelayOutcome,
+};
 pub use acp_lifecycle::{
     ClientLifecycle, LifecycleError, LifecycleEvent, LifecycleRecord, LifecycleState, TaskKey,
     CLIENT_LIFECYCLE_VERSION,

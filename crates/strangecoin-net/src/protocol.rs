@@ -21,6 +21,11 @@ pub mod hello;
 #[cfg(feature = "acp")]
 pub mod acp;
 
+/// Third-peer gossip relay for signed ACP envelopes (S5-acp-P01, ADR-0034).
+/// Tag `0x1A` — the first free tag after snapshot/witness/sealed-tx ranges.
+#[cfg(feature = "acp")]
+pub mod acp_relay;
+
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
 
@@ -74,16 +79,21 @@ pub const MAX_BLOCKS_BATCH: usize = 128;
 /// `0x0E..=0x11`. Anything outside this set — including the removed v0.8.6
 /// text protocol — is an unknown *future* message type.
 const ACP_TAG_COUNT: usize = if cfg!(feature = "acp") { 4 } else { 0 };
+const ACP_RELAY_TAG_COUNT: usize = if cfg!(feature = "acp") { 1 } else { 0 };
 const SNAPSHOT_TAG_COUNT: usize = if cfg!(feature = "snapshot") { 3 } else { 0 };
 const WITNESS_TAG_COUNT: usize = if cfg!(feature = "witness") { 4 } else { 0 };
 const ENCRYPTED_TAG_COUNT: usize = if cfg!(feature = "encrypted") { 1 } else { 0 };
 
-/// Size of [`KNOWN_TAGS`] — 13 Stage 2 tags + 4 ACP tags under the
-/// `acp` feature + 3 snapshot tags under the `snapshot` feature + 4 witness
-/// tags (v1 + v2) under the `witness` feature + 1 sealed-tx tag under the
-/// `encrypted` feature.
-pub const KNOWN_TAGS_LEN: usize =
-    13 + ACP_TAG_COUNT + SNAPSHOT_TAG_COUNT + WITNESS_TAG_COUNT + ENCRYPTED_TAG_COUNT;
+/// Size of [`KNOWN_TAGS`] — 13 Stage 2 tags + 4 ACP tags and 1 relay tag
+/// under the `acp` feature + 3 snapshot tags under the `snapshot` feature +
+/// 4 witness tags (v1 + v2) under the `witness` feature + 1 sealed-tx tag
+/// under the `encrypted` feature.
+pub const KNOWN_TAGS_LEN: usize = 13
+    + ACP_TAG_COUNT
+    + ACP_RELAY_TAG_COUNT
+    + SNAPSHOT_TAG_COUNT
+    + WITNESS_TAG_COUNT
+    + ENCRYPTED_TAG_COUNT;
 
 /// Every known first-byte tag (see [`ACP_TAG_COUNT`] for the gated tail).
 pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
@@ -124,6 +134,8 @@ pub const KNOWN_TAGS: [u8; KNOWN_TAGS_LEN] = [
     witness::MSG_WITNESS_V2,
     #[cfg(feature = "encrypted")]
     encrypted::MSG_SEALED_TX,
+    #[cfg(feature = "acp")]
+    acp_relay::MSG_ACP_RELAY,
 ];
 
 /// Whether `tag` is a message type this build knows ([`KNOWN_TAGS`]).

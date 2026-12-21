@@ -16,6 +16,7 @@ use secp256k1::{Message, PublicKey, SecretKey};
 use serde_json::{json, Value};
 
 use strangecoin_net::protocol::acp::{signing_digest, AcpEnvelope};
+use strangecoin_net::protocol::acp_relay::encode_relay;
 use strangecoin_net::{AcpMessage, AcpNegotiate, AcpQuote, AcpRevoke, AcpSettle, AcpTask, AgentId};
 
 use crate::acp_lifecycle::{
@@ -217,7 +218,82 @@ pub trait AcpWire: Send {
     fn receive(&mut self) -> Result<Vec<u8>>;
 }
 
+/// One third-peer relay candidate (S5-acp-P01, ADR-0034). `peer` is an opaque
+/// identifier supplied by discovery — the SDK never fabricates peers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcpRelayRoute {
+    /// Opaque relay peer handle (e.g. a hex `NodeId` from a node RPC).
+    pub peer: String,
+    /// Relay hops this route may still forward (1..=3).
+    pub hop_limit: u8,
+}
+
+/// Discovery of relay-capable peers. The v1 seam is injected: the SDK has no
+/// P2P peer list, so an implementation must derive routes from a trusted node
+/// surface or a test harness (never hardcode them).
+pub trait AcpPeerDiscovery: Send {
+    fn relay_routes(&self) -> Result<Vec<AcpRelayRoute>>;
+}
+
+/// Transport seam for relay frames: sends the canonical `0x1A` frame to one
+/// discovered route (a Noise connection half or an in-memory test pair).
+pub trait AcpRelaySink: Send {
+    fn send_relay(&mut self, route: &AcpRelayRoute, frame: &[u8]) -> Result<()>;
+}
+
+/// Which honest path delivered a relayed envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayOutcome {
+    /// At least one third-peer relay accepted the frame.
+    Relayed { routes: usize },
+    /// No relay peers were available; the trusted own-node bridge was used.
+    OwnNode,
+}
+
 impl AcpClient {
+    /// Send an already-signed envelope through third-peer relays, falling
+    /// back to the trusted own-node `agent_acpSend` bridge when discovery
+    /// returns no routes. Returns a typed `AcpRelayUnavailable` when neither
+    /// path exists — never a fabricated success (ADR-0034 §8, honesty rule).
+    pub async fn send_relayed(
+        &self,
+        discovery: &dyn AcpPeerDiscovery,
+        sink: &mut dyn AcpRelaySink,
+        rpc: Option<&RpcClient>,
+        token: Option<&str>,
+        envelope: &AcpEnvelope,
+        hop_limit: u8,
+    ) -> Result<RelayOutcome> {
+        let routes = discovery.relay_routes()?;
+        if !routes.is_empty() {
+            let frame = encode_relay(&envelope.encode_wire(), &[], hop_limit)
+                .map_err(|err| SdkError::Acp(format!("relay frame encode: {err}")))?;
+            let mut delivered = 0usize;
+            let mut last_error = None;
+            for route in &routes {
+                match sink.send_relay(route, &frame) {
+                    Ok(()) => delivered += 1,
+                    Err(err) => last_error = Some(err),
+                }
+            }
+            if delivered > 0 {
+                return Ok(RelayOutcome::Relayed { routes: delivered });
+            }
+            return Err(last_error.unwrap_or_else(|| {
+                SdkError::AcpRelayUnavailable("all relay routes refused the frame".into())
+            }));
+        }
+        match (rpc, token) {
+            (Some(rpc), Some(token)) => {
+                Self::relay_frame(rpc, token, &envelope.encode_wire()).await?;
+                Ok(RelayOutcome::OwnNode)
+            }
+            _ => Err(SdkError::AcpRelayUnavailable(
+                "no relay peers and no own-node bridge".into(),
+            )),
+        }
+    }
+
     pub fn send(&self, wire: &mut dyn AcpWire, envelope: &AcpEnvelope) -> Result<()> {
         wire.send(&envelope.encode_wire())
     }
@@ -276,6 +352,66 @@ mod tests {
         a.send(&mut wire, &env).unwrap();
         let decoded = b.receive(&mut wire).unwrap();
         assert_eq!(decoded, env);
+    }
+
+    struct FixedRoutes(Vec<AcpRelayRoute>);
+
+    impl AcpPeerDiscovery for FixedRoutes {
+        fn relay_routes(&self) -> Result<Vec<AcpRelayRoute>> {
+            Ok(self.0.clone())
+        }
+    }
+
+    struct CaptureSink(Vec<(String, Vec<u8>)>);
+
+    impl AcpRelaySink for CaptureSink {
+        fn send_relay(&mut self, route: &AcpRelayRoute, frame: &[u8]) -> Result<()> {
+            self.0.push((route.peer.clone(), frame.to_vec()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn relay_mode_preserves_source_signature_and_falls_back_honestly() {
+        use strangecoin_net::protocol::acp_relay::{decode_relay, MSG_ACP_RELAY};
+
+        let a = AcpClient::new(SecretKey::from_slice(&[9u8; 32]).unwrap()).unwrap();
+        let envelope = a
+            .negotiate(a.id(), 1, json!({"task": "relay"}), None)
+            .unwrap();
+        let routes = FixedRoutes(vec![
+            AcpRelayRoute {
+                peer: "relay-c".into(),
+                hop_limit: 1,
+            },
+            AcpRelayRoute {
+                peer: "relay-d".into(),
+                hop_limit: 1,
+            },
+        ]);
+        let mut sink = CaptureSink(Vec::new());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let outcome = rt
+            .block_on(a.send_relayed(&routes, &mut sink, None, None, &envelope, 1))
+            .unwrap();
+        assert_eq!(outcome, RelayOutcome::Relayed { routes: 2 });
+        assert_eq!(sink.0.len(), 2);
+        for (peer, frame) in &sink.0 {
+            assert!(peer.starts_with("relay-"));
+            assert_eq!(frame[0], MSG_ACP_RELAY);
+            let decoded = decode_relay(frame).unwrap();
+            assert_eq!(decoded.inner_frame, envelope.encode_wire());
+            assert!(decoded.path.is_empty());
+            assert_eq!(decoded.hop_limit, 1);
+        }
+        AcpClient::verify(&envelope).unwrap();
+
+        let no_routes = FixedRoutes(Vec::new());
+        let err = rt.block_on(a.send_relayed(&no_routes, &mut sink, None, None, &envelope, 1));
+        assert!(matches!(err, Err(SdkError::AcpRelayUnavailable(_))));
     }
 
     #[test]

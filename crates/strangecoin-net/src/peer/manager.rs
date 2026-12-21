@@ -516,6 +516,12 @@ impl PeerManager {
         connection.send_payload(payload)
     }
 
+    /// Capability bits this node advertises in HELLO (S5-acp-P01 relay gating:
+    /// a frame is only forwarded when `AcpRelay` is negotiated locally).
+    pub fn local_capabilities(&self) -> u32 {
+        self.config.local_capabilities
+    }
+
     /// A peer sent a block (or tx) that failed validation — ADR-0022
     /// `invalid_blocks_txs_sent` counter (threat V-15).
     pub fn record_invalid_block(&self, node_id: NodeId) {
@@ -541,6 +547,22 @@ impl PeerManager {
     /// repeated ACP fraud exactly like repeated protocol violations
     /// (V-45: reject + ban peer).
     pub fn record_acp_violation(&self, node_id: NodeId, violation: scoring::AcpViolation) {
+        self.record_event_weighted(
+            node_id,
+            BanReason::ProtocolViolation,
+            Counter::Violation,
+            violation.units(),
+        );
+    }
+
+    /// Third-peer relay abuse (S5-acp-P01, ADR-0034, V-65): forged source
+    /// signature, path loop or hop-limit exceed. Charged to the authenticated
+    /// sender `NodeId` in the same ADR-0022 violation channel.
+    pub fn record_acp_relay_violation(
+        &self,
+        node_id: NodeId,
+        violation: scoring::AcpRelayViolation,
+    ) {
         self.record_event_weighted(
             node_id,
             BanReason::ProtocolViolation,
