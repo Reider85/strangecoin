@@ -247,7 +247,10 @@
                   "enum": [
                     "BlockApplied",
                     "TxConfirmed",
-                    "EventLog"
+                    "EventLog",
+                    "FeeDelta",
+                    "UserOpLifecycle",
+                    "EscrowFeeContext"
                   ],
                   "type": "string"
                 },

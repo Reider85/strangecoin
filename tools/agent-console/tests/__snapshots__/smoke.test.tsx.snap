@@ -200,7 +200,10 @@ exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > mcp: fetch 
             "enum": [
               "BlockApplied",
               "TxConfirmed",
-              "EventLog"
+              "EventLog",
+              "FeeDelta",
+              "UserOpLifecycle",
+              "EscrowFeeContext"
             ],
             "type": "string"
           },
