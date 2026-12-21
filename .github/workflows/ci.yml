@@ -135,6 +135,9 @@ jobs:
       - name: Feature-gated compile check (explorer)
         run: cargo check -p strangecoin-api --features explorer --all-targets
 
+      - name: Feature-gated compile check (all features)
+        run: cargo check --all-features
+
       # UI-P02 (ADR-0031 §WCAG): the UI crate is held to -D warnings, unlike
       # the workspace-wide -A warnings above.
       - name: UI clippy (strict)
