@@ -341,6 +341,8 @@ impl Metrics {
             NodeEvent::StatePersisted { .. } => self.handles.state_persisted.inc(),
             // S5-core-P02: one-shot governance event; no new metric series.
             NodeEvent::TailEmissionActivated { .. } => {}
+            // S5-mcp-P02: UserOp lifecycle feeds MCP subscriptions, not metrics.
+            NodeEvent::UserOpLifecycle { .. } => {}
             NodeEvent::SyncProgress {
                 local_height,
                 remote_height,

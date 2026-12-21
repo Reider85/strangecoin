@@ -128,6 +128,18 @@ exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > mcp: fetch 
   "type": "object"
 }</pre></td></tr><tr><td><strong>estimate_fee</strong><br><small></small></td><td><pre>{
   "properties": {
+    "data": {
+      "description": "S5-mcp-P01 flat form: hex calldata",
+      "type": "string"
+    },
+    "gas_limit": {
+      "description": "S5-mcp-P01 flat form: optional declared gas cap",
+      "type": "integer"
+    },
+    "to": {
+      "description": "S5-mcp-P01 flat form: destination address (implies a call)",
+      "type": "string"
+    },
     "tx": {
       "properties": {
         "amount": {
@@ -160,9 +172,7 @@ exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > mcp: fetch 
       "type": "object"
     }
   },
-  "required": [
-    "tx"
-  ],
+  "required": [],
   "type": "object"
 }</pre></td></tr><tr><td><strong>subscribe_events</strong><br><small></small></td><td><pre>{
   "properties": {
@@ -211,7 +221,74 @@ exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > mcp: fetch 
     }
   },
   "type": "object"
-}</pre></td></tr></tbody></table><h3>Resources</h3><ul><li><code class="mono truncate" data-testid="mono" title="chain://tip">chain://tip</code> — Latest block header of the canonical chain.</li><li><code class="mono truncate" data-testid="mono" title="chain://block/{height_or_hash}">chain://block/{height_or_hash}</code> — Full block (header + transactions) by decimal height or 64-char hex hash.</li><li><code class="mono truncate" data-testid="mono" title="chain://tx/{txid}">chain://tx/{txid}</code> — Confirmed transaction with its receipt (receipt null when the tx is not in the current tip block).</li><li><code class="mono truncate" data-testid="mono" title="chain://contract/{address}">chain://contract/{address}</code> — Contract account: WASM code (base64), storage root, ABI (null — the node does not persist ABIs).</li></ul></section></div>"
+}</pre></td></tr><tr><td><strong>fee_history</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "blocks": {
+      "description": "requested span (capped at 16)",
+      "type": "integer"
+    },
+    "cursor": {
+      "description": "decimal height of the newest block in this page (defaults to tip)",
+      "type": "string"
+    },
+    "limit": {
+      "description": "maximum number of blocks in one page",
+      "type": "integer"
+    },
+    "percentiles": {
+      "description": "tip percentiles (default [50])",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    }
+  },
+  "required": [],
+  "type": "object"
+}</pre></td></tr><tr><td><strong>get_userop_status</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "hash": {
+      "description": "32-byte hex UserOp hash",
+      "type": "string"
+    }
+  },
+  "required": [
+    "hash"
+  ],
+  "type": "object"
+}</pre></td></tr><tr><td><strong>paymaster_quote</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "agent": {
+      "description": "agent id whose deposit/quota is inspected",
+      "type": "string"
+    },
+    "op": {
+      "description": "hex-encoded canonical UserOperation bytes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "agent",
+    "op"
+  ],
+  "type": "object"
+}</pre></td></tr><tr><td><strong>submit_userop</strong><br><small></small></td><td><pre>{
+  "properties": {
+    "session_token": {
+      "description": "AI-P06 session token; required on every transport",
+      "type": "string"
+    },
+    "user_op": {
+      "description": "hex-encoded canonical UserOperation bytes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "user_op",
+    "session_token"
+  ],
+  "type": "object"
+}</pre></td></tr></tbody></table><h3>Resources</h3><ul><li><code class="mono truncate" data-testid="mono" title="chain://tip">chain://tip</code> — Latest block header of the canonical chain.</li><li><code class="mono truncate" data-testid="mono" title="chain://block/{height_or_hash}">chain://block/{height_or_hash}</code> — Full block (header + transactions) by decimal height or 64-char hex hash.</li><li><code class="mono truncate" data-testid="mono" title="chain://tx/{txid}">chain://tx/{txid}</code> — Confirmed transaction with its receipt (receipt null when the tx is not in the current tip block).</li><li><code class="mono truncate" data-testid="mono" title="chain://contract/{address}">chain://contract/{address}</code> — Contract account: WASM code (base64), storage root, ABI (null — the node does not persist ABIs).</li><li><code class="mono truncate" data-testid="mono" title="chain://fees">chain://fees</code> — Current base fee, suggested priority tip and activation state.</li><li><code class="mono truncate" data-testid="mono" title="chain://userop/{hash}">chain://userop/{hash}</code> — Pool/inclusion state of a UserOperation by its 32-byte hex hash.</li><li><code class="mono truncate" data-testid="mono" title="chain://paymaster/{address}">chain://paymaster/{address}</code> — Read-only operator policy for the configured paymaster contract.</li></ul></section></div>"
 `;
 
 exports[`five-page HTTP smoke against recorded S4-ui-P02 responses > playground: fetch → decode → render 1`] = `"<div data-testid="playground-page"><section class="section" aria-label="agent_* playground"><div class="section-head"><h2>agent_* playground</h2></div><p role="note" class="notice notice-info">Write methods require you to paste a session token and confirm explicitly. Nothing is submitted automatically.</p><div class="form-grid"><label>Agent secret key (hex, in-memory only)<input type="password" autocomplete="off"><small>Never use a funded mainnet key — this is a diagnostic playground.</small></label><div class="form-actions"><button type="button">Open session</button><button type="button" disabled="">Close session</button><span role="status" data-testid="session-status"><span>Unavailable</span></span></div><label>Method<select><option value="agent_getSession">agent_getSession</option><option value="agent_getSessionInfo">agent_getSessionInfo</option><option value="agent_getBalance">agent_getBalance</option><option value="agent_getNonce">agent_getNonce</option><option value="agent_getActivity">agent_getActivity</option><option value="agent_getBatchStatus">agent_getBatchStatus</option><option value="agent_getBatchReceipts">agent_getBatchReceipts</option><option value="agent_estimateTaskCost">agent_estimateTaskCost</option><option value="agent_signAndSubmitBatch">agent_signAndSubmitBatch</option><option value="agent_acpSend">agent_acpSend</option><option value="agent_sponsorTx">agent_sponsorTx</option><option value="agent_sponsorTransaction">agent_sponsorTransaction</option><option value="agent_getSponsorships">agent_getSponsorships</option><option value="agent_revokeSponsorship">agent_revokeSponsorship</option></select></label><label>Params (JSON)<textarea></textarea></label><label>Bearer session token (read-only paste)<textarea></textarea></label><div class="form-actions"><button type="button">Call</button><small>Read methods: agent_getSessionInfo / getBalance / getNonce / getActivity / getBatchStatus / getBatchReceipts / estimateTaskCost</small></div></div></section></div>"`;
