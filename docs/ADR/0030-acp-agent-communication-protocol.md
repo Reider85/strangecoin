@@ -314,6 +314,12 @@ explicit" rule:
     on-chain storage rule unchanged. Wire-level third-peer relay remains
     Stage 5+ research (ADR-0034). Parity tests compare direct and relayed
     settlement outcomes on-chain.
+  - **S5-acp-P01 closure (2026-12-21, ADR-0034):** wire-level third-peer relay
+    is no longer deferred — tag `0x1A`, opt-in `AcpRelay` capability (`0x100`),
+    best-effort broadcast with source-signature preservation, bounded path /
+    hop / dedup and a dedicated rate bucket. Relay nodes validate signature
+    only; the final recipient alone charges the nonce and settles on-chain, so
+    the no-on-chain-ACP-storage rule and direct-path parity are preserved.
 
 ## Consequences
 

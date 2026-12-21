@@ -1,7 +1,8 @@
 # Stage 5 threat model — S5-core-P05 delta (Account Abstraction)
 
-**Status**: `S5-core-P05` delta only. Baseline `docs/security/THREAT_MODEL.md`
-(v4.0); full v5.0 model (V-61..V-66+) lands in `S5-VER-P01`.
+**Status**: `S5-core-P05` + `S5-acp-P01` deltas. Baseline
+`docs/security/THREAT_MODEL.md` (v4.1); full v5.0 model (V-61..V-66+) lands in
+`S5-VER-P01`.
 
 ## V-62 — bundler censorship / centralization
 
@@ -32,12 +33,22 @@
   inclusion; no sponsored operation is executed on an insolvent deposit.
 - **V-61** (threshold key holder abuse): unchanged (P04).
 
+## V-65 — poisoned relay / relay-subnet eclipse (mitigated in S5-acp-P01)
+
+| Field | Detail |
+|-------|--------|
+| Threat | An agent behind NAT depends on third-party relay peers to deliver its signed ACP envelopes. A malicious relay (or an eclipse of every relay-capable peer) can forge a source, replay a captured envelope, create path loops/hop amplification, flood the relay path to displace other traffic, or silently withhold delivery so a counterparty never sees the task/settle message. |
+| Mitigation (S5-acp-P01 / ADR-0034) | The inner `AcpEnvelope` is verified with the source agent's secp256k1 signature at every hop and never re-signed; relay nodes only validate (no nonce/escrow/settlement), so a poisoned relay cannot fake a source or settle early. The outer frame carries a transparent `relay_path[]` + `hop_limit`, with duplicate-`NodeId` loop detection, bounded dedup and a hard size cap before allocation. The origin `NodeId` from the authenticated Noise session is scored for forged signatures, loops and hop abuse (ADR-0022 ladder). A dedicated `acp_relay` rate bucket prevents relay spam from displacing direct ACP or gossip traffic. Capability + forwarding are opt-in (`[acp] relay_enabled`, default off). Replay is rejected by the final recipient's path-independent `(sender_agent_id, counterparty)` nonce store (invariant #25). |
+| Residual | Best-effort delivery has no ack: a relay majority can still withhold messages (eclipse) — multi-path diversity, relay reputation and an explicit target route are Stage 6+. The inner signature does not bind path or hop, so those are enforced only by the outer frame and by peer scoring. |
+| Evidence | `docs/ADR/0034-relayed-acp.md`, `crates/strangecoin-net/src/protocol/acp_relay.rs`, `tests/acp_relay.rs` (parity + forged/replay/loop/hop/bucket). |
+
 ## Honest gaps
 
 - V-64 is now mitigated (see above), not eliminated: the token-paymaster
   example remains a v1 stub that fails closed, and cross-agent quota/reputation
   is Stage 6+. Full AA/fee UX closeout stays with S5-ui-P02.
-- Relay poisoning (V-65) is `S5-acp-P01`; full threat model v5.0 is
+- V-65 is mitigated (see above), not eliminated: delivery stays best-effort,
+  and a relay-subset eclipse is a Stage 6+ residual. Full threat model v5.0 is
   `S5-VER-P01`.
 - TS/browser and console `npm` results are CI-only on this Windows host (no
   Node.js); the Python deterministic mock round-trip was verified locally.

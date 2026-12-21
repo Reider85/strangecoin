@@ -556,11 +556,14 @@ CI gates:
 - **ACP does not store messages on-chain.** ACP messages are transport-
   layer only; the chain records only `EscrowVault.deposit`/`.release`/
   `.refund` txs.
-- **ACP does not relay via third peer.** Stage 4 — direct peer-to-peer
-  only (agents must be connected directly). AI-P09 adds `agent_acpSend`, a
-  transport bridge through the **agent's own trusted node** (`:9002`/`:8545`)
-  for browser/Python clients — not a third-peer gossip relay. Gossip-style
-  relayed ACP remains Stage 5+ research (ADR-0034).
+- **ACP does not relay via third peer (Stage 4 baseline; closed in Stage 5).**
+  Stage 4 — direct peer-to-peer only (agents must be connected directly).
+  AI-P09 adds `agent_acpSend`, a transport bridge through the **agent's own
+  trusted node** (`:9002`/`:8545`) for browser/Python clients — not a
+  third-peer gossip relay. `S5-acp-P01` / ADR-0034 adds an opt-in wire-level
+  third-peer relay (tag `0x1A`, best-effort broadcast, source signature
+  preserved, bounded path/hop, dedicated bucket); the on-chain storage rule is
+  unchanged and relayed settlement is byte-identical to the direct path.
 - **ACP does not do off-chain HTLC settlement.** Stage 4 uses on-chain
   `EscrowVault` for settlement (publicly verifiable). Off-chain HTLC is
   Stage 5+ research.
