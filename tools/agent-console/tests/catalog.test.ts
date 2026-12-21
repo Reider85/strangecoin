@@ -3,7 +3,7 @@ import { catalog } from '../src/catalog';
 import { sseSnippet } from '../src/pages/McpCatalog';
 
 describe('generated MCP catalogue (sdk/catalog/catalog.json)', () => {
-  it('matches the authoritative 7 tools / 4 resources registry', () => {
+  it('matches the authoritative 11 tools / 7 resources registry', () => {
     expect(catalog.version).toBe(1);
     expect(catalog.source).toBe('crates/strangecoin-mcp');
     expect(catalog.tools.map((tool) => tool.name)).toEqual([
@@ -14,8 +14,12 @@ describe('generated MCP catalogue (sdk/catalog/catalog.json)', () => {
       'call_contract',
       'estimate_fee',
       'subscribe_events',
+      'fee_history',
+      'get_userop_status',
+      'paymaster_quote',
+      'submit_userop',
     ]);
-    expect(catalog.resources).toHaveLength(4);
+    expect(catalog.resources).toHaveLength(7);
   });
 
   it('marks submit_tx as a session-bound write tool', () => {

@@ -49,8 +49,8 @@ async function main(): Promise<void> {
     return true;
   });
 
-  assert.equal(MCP_TOOL_NAMES.length, 7);
-  assert.equal(MCP_RESOURCE_URIS.length, 4);
+  assert.equal(MCP_TOOL_NAMES.length, 11);
+  assert.equal(MCP_RESOURCE_URIS.length, 7);
   const mcpTransport: Transport = {
     async post(method, params, id) {
       if (method === 'tools/call') {

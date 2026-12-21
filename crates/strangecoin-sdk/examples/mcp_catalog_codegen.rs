@@ -1,5 +1,5 @@
 //! AI-P09: regenerate the typed MCP catalogs from the `strangecoin-mcp`
-//! registry — the single source of truth for 7 tools and 4 resources.
+//! registry — the single source of truth for the current tool/resource set.
 //! Committed outputs must be byte-identical after regeneration (CI gate).
 
 use std::fs;
