@@ -298,6 +298,29 @@ dev-only, opt-in harness; decisions fixed before code:
 5. **Social preview asset.** `assets/social-preview.png` was a 2 KB text
    placeholder; it is replaced by a real 1280×640 PNG used as `og:image`.
 
+**Amendment E (2026-12-22, `[CI]`) — transitive `parse5` security override.**
+All three SPAs fail `npm audit --audit-level=high` because
+`babel-plugin-jsx-dom-expressions 0.40.14` (via `vite-plugin-solid =2.11.17`)
+pins `parse5: ^7.1.2` and locked `7.3.0`, which is affected by
+`GHSA-wp8c-jm64-5g84` / `CVE-2026-133245` (high; affected `>=7.0.0, <8.1.1`).
+Upstream `babel-plugin-jsx-dom-expressions` still declares `^7.1.2`, so no
+semver-compatible patch exists; `parse5 8.1.1` is the only fixed release.
+
+1. **Decision:** add `"overrides": { "parse5": "8.1.1" }` to
+   `tools/{agent-console,explorer/web,faucet/web}/package.json` and regenerate
+   the three committed `package-lock.json` files. This pins a *transitive*
+   build-time (dev) dependency to an exact patched version; all direct exact
+   pins of the base ADR and Amendments A/C are unchanged. Bumping
+   `vite-plugin-solid` or `babel-preset-solid` instead would change direct pins
+   without providing a fixed `parse5` 7.x.
+2. **Compatibility / FBP:** `parse5 8.1.1` is ESM-only
+   (`"type": "module"`), while `babel-plugin-jsx-dom-expressions` calls
+   `require("parse5")` for `parse`/`parseFragment`/`serialize`. `require(ESM)`
+   is enabled by default on the pinned Node `22.23.5` (`>=22.12`), and the
+   three symbols remain exported; the SPA build must be verified locally after
+   regeneration. The `npm audit --audit-level=high` gate stays strict (no
+   `--omit=dev` relaxation).
+
 ## References
 
 - `analytics/prompt-stage4.md` §S4-ui-P01 (561–586) and §3 gate 2 (185)
