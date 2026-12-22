@@ -10,6 +10,39 @@ type FastNode = (
     std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 );
 
+/// Cross-process guard for the shared `network.json` in the exe directory.
+///
+/// `NETWORK_TEST_LOCK` is a `std::sync::Mutex`, so it only serializes tests
+/// sharing one process. Nextest runs every test in its own process, which
+/// let the two async tests below clobber each other's dial list: a node from
+/// one test could discover and adopt the other test's chain and end up with
+/// none of its own funded addresses (run 50746534375,
+/// `real_network_fast_registration_race`). An OS file lock holds across
+/// processes and is released automatically when the guard drops.
+struct NetworkJsonLock {
+    file: std::fs::File,
+}
+
+impl NetworkJsonLock {
+    fn acquire(dir: &std::path::Path) -> Self {
+        let path = dir.join("network.json.lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .expect("open network.json.lock");
+        file.lock().expect("lock network.json");
+        Self { file }
+    }
+}
+
+impl Drop for NetworkJsonLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 #[test]
 fn three_instances_receive_transfer() {
     let keypairs = generate_keypairs(3);
@@ -77,6 +110,7 @@ async fn real_network_three_nodes() {
         .unwrap()
         .to_path_buf();
     let net_path = exe_dir.join("network.json");
+    let _net_file_lock = NetworkJsonLock::acquire(&exe_dir);
     let saved_net = std::fs::read_to_string(&net_path).ok();
     let net_content = format!(
         r#"{{"peers":["127.0.0.1:{}","127.0.0.1:{}","127.0.0.1:{}"]}}"#,
@@ -208,6 +242,7 @@ async fn real_network_fast_registration_race() {
         .unwrap()
         .to_path_buf();
     let net_path = exe_dir.join("network.json");
+    let _net_file_lock = NetworkJsonLock::acquire(&exe_dir);
     let saved_net = std::fs::read_to_string(&net_path).ok();
     let net_content = format!(
         r#"{{"peers":["127.0.0.1:{}","127.0.0.1:{}","127.0.0.1:{}"]}}"#,
