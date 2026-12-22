@@ -29,6 +29,8 @@ pub mod cli;
 pub mod config;
 pub mod consensus;
 pub mod devnet_core;
+#[cfg(all(feature = "net", feature = "vm-wasm"))]
+pub mod devnet_multi;
 pub mod economics;
 pub mod error;
 pub mod events;
@@ -341,6 +343,21 @@ impl Node {
     /// Start the P2P server (ADR-0011: async accept loop + per-connection
     /// tokio tasks; replaces the legacy thread-per-connection model).
     pub async fn start_server(&mut self, port: u16, sync_tx: UnboundedSender<ChainSnapshot>) {
+        let listener = TcpListener::bind(("0.0.0.0", port))
+            .await
+            .expect("Не удалось запустить сервер");
+        self.start_server_on(listener, sync_tx).await;
+    }
+
+    /// Same as [`Node::start_server`] over a caller-bound listener. Used by
+    /// the S5-acp-P02 multi-node devnet so every port is reserved atomically
+    /// before any node starts (no TOCTOU bind race between N nodes).
+    pub async fn start_server_on(
+        &mut self,
+        listener: TcpListener,
+        sync_tx: UnboundedSender<ChainSnapshot>,
+    ) {
+        let port = listener.local_addr().map(|addr| addr.port()).unwrap_or(0);
         let start_time = SystemTime::now();
         // ADR-0010: the engine spawned here is the only adopter of incoming
         // data; the sync loop enqueues candidates into its inbox (the
@@ -482,11 +499,6 @@ impl Node {
                 .instrument(tracing::info_span!("net::acp_sweep")),
             );
         }
-        let address = format!("0.0.0.0:{}", port);
-        let listener = TcpListener::bind(&address)
-            .await
-            .expect("Не удалось запустить сервер");
-
         // S2-P19: the accept loop completes the Noise XX responder handshake
         // + encrypted HELLO through `PeerManager::accept_inbound`, then hands
         // the session to a `run_connection` worker (read → rate-limit →

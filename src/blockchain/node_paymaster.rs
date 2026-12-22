@@ -105,4 +105,10 @@ impl PaymasterBackend for NodePaymaster {
     fn rate_limit_per_minute(&self) -> u64 {
         self.config.rate_limit_per_minute
     }
+
+    fn quota_used(&self, agent: &str, height: u64) -> Option<u64> {
+        self.quota
+            .used(agent, height, self.config.quota_window_blocks)
+            .ok()
+    }
 }

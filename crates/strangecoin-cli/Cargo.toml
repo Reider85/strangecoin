@@ -7,6 +7,9 @@ description = "cargo-strangecoin: contract scaffolding, in-process testing, depl
 
 [dependencies]
 strangecoin-sdk = { path = "../strangecoin-sdk" }
+# S5-acp-P02: multi-node P2P agent devnet lives in the root node runtime
+# (already in this crate's graph through strangecoin-sdk, no cycle).
+strangecoin = { path = "../..", default-features = false, features = ["net", "vm-wasm"] }
 strangecoin-core = { path = "../strangecoin-core" }
 strangecoin-wallet = { path = "../strangecoin-wallet" }
 tokio = { version = "=1.50.0", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util"] }

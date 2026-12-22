@@ -144,13 +144,17 @@ the one-command agent onboarding surface:
 5. Bounds: `agents = 1..=10` (one full funding per DEV account), `fund = 1..=1000`.
    Chain id 3 only — mainnet/testnet material is never touched.
 
-**FBP (ADR-0028 Amendment B; reclassified by BF-S4-P05 / Amendment F):** the
-prompt's literal "N nodes" is not produced. P04 devnet nodes are isolated
-RPC-only processes with no P2P, so N of them cannot share a chain; a
-multi-node P2P devnet is Stage 5+ research, now tracked in `analytics/BACKLOG.md`
-§5 ("Multi-node P2P agent devnet in CLI"). This command starts one chain and
-bootstraps N agent identities on it. It does **not** call the faucet process:
-funding is a direct dev-account transfer in the same chain, which is
-deterministic and avoids the faucet hot-wallet nonce caveat
-(`docs/spec/faucet.md` FBP 7). The faucet's `fund-agent` JSONL remains the
-testnet/regtest service path for external agents.
+**Multi-node mode (`--nodes N`, S5-acp-P02 / ADR-0028 Amendment H):** the
+Stage-4 single-chain reclassification (BF-S4-P05 / Amendment F) is superseded
+by an opt-in multi-node P2P mode. `cargo strangecoin agent devnet --nodes N
+[--agents M] [--fund SC] [--out path]` starts N real nodes (Noise P2P mesh,
+per-node RocksDB/keystore/port, `Capability::AcpRelay`) with node 0 as
+bootstrap peer, relay and funder; other nodes start from node 0's
+commitment-verified regtest snapshot, then converge on tip via P2P. Agents are
+funded by crafted transfers announced over the mesh. `--single` (and the
+no-flag default) preserves the exact AI-P05 one-chain behavior. Neither mode
+calls the faucet process: funding is a deterministic dev-account transfer in
+the same chain (avoiding the faucet hot-wallet nonce caveat, `docs/spec/faucet.md`
+FBP 7); the faucet's `fund-agent` JSONL remains the testnet/regtest service
+path for external agents. Implementation: `src/devnet_multi.rs`,
+`tests/agents_three_party_multinode.rs`, `tools/devnet/agent/README.md`.

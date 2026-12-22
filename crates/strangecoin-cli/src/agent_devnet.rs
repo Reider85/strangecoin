@@ -1,19 +1,20 @@
-//! AI-P05: `cargo strangecoin agent devnet` — one command that starts a
-//! deterministic regtest devnet, funds N agent wallets from the DEV account
-//! and prints the ACP bootstrap records as JSONL.
+//! AI-P05 / S5-acp-P02: `cargo strangecoin agent devnet` — one command that
+//! starts a deterministic regtest agent devnet, funds N agent wallets from the
+//! DEV account and prints the ACP bootstrap records as JSONL.
 //!
-//! Honest scope (FBP in `docs/spec/devnet.md`): S4-core-P04 devnet nodes are
-//! isolated RPC-only processes with no P2P, so "N nodes sharing a chain"
-//! cannot be produced without a full multi-node P2P devnet (Stage 5+). This
-//! command therefore starts **one** in-process regtest chain and bootstraps
-//! **N agent identities** on it. Every key comes from the public DEVNET ONLY
-//! mnemonic; never usable on mainnet/testnet.
+//! Two modes (ADR-0028 Amendment H):
+//! - `--single` (also the no-flag default): one in-process regtest chain with
+//!   N agent identities, byte-identical to the AI-P05 behavior.
+//! - `--nodes N` (N >= 2): N real nodes in one process with a Noise P2P mesh,
+//!   commitment-verified snapshot bootstrap, a dedicated funding node and
+//!   relay-capable peers. Stays alive until Ctrl-C.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 
 use serde::Serialize;
+use strangecoin::devnet_multi::{MultiNodeDevnet, MultiNodeDevnetConfig};
 use strangecoin_sdk::devnet_core::{
     DEVNET_ONLY_MNEMONIC, DEVNET_PREFUND_ACCOUNTS, DEVNET_PREFUND_AMOUNT,
 };
@@ -22,6 +23,7 @@ use strangecoin_wallet::{derive_secret_key, encode_address, DerivationPath, Lang
 
 /// One full-size funding per deterministic DEV account (10 × 1000 raw units).
 const MAX_AGENTS: usize = DEVNET_PREFUND_ACCOUNTS;
+const MAX_NODES: u64 = DEVNET_PREFUND_ACCOUNTS as u64;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 struct AgentRecord {
@@ -35,8 +37,15 @@ struct AgentRecord {
 pub async fn run(args: &[String]) -> Result<u8, String> {
     if args.get(1).map(String::as_str) != Some("devnet") {
         return Err(
-            "usage: cargo strangecoin agent devnet [--agents N] [--fund SC] [--out path]".into(),
+            "usage: cargo strangecoin agent devnet [--nodes N | --single] [--agents M] [--fund SC] [--out path]"
+                .into(),
         );
+    }
+    reject_unknown_flags(args)?;
+    let nodes = parse_unsigned(args, "--nodes", 1, 1, MAX_NODES)?;
+    let single = args.iter().any(|value| value == "--single");
+    if single && nodes > 1 {
+        return Err("--single cannot be combined with --nodes > 1".into());
     }
     let agents = parse_unsigned(args, "--agents", 5, 1, MAX_AGENTS as u64)?;
     let fund = parse_unsigned(
@@ -48,14 +57,50 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
     )?;
     let out = flag(args, "--out").map(PathBuf::from);
 
+    if nodes >= 2 {
+        let devnet = MultiNodeDevnet::start(MultiNodeDevnetConfig {
+            nodes: nodes as u32,
+            agents: agents as u32,
+            fund,
+            ..MultiNodeDevnetConfig::default()
+        })
+        .await?;
+        write_jsonl(out, &devnet.records)?;
+        eprintln!(
+            "DEVNET ONLY: {} real Noise P2P nodes (base p2p 19081, rpc 18545), \
+             {} funded agents x {} SC, EscrowVault {}, ACP relay enabled; press Ctrl-C to stop",
+            devnet.node_count(),
+            devnet.records.len(),
+            fund,
+            devnet.escrow_vault
+        );
+        tokio::signal::ctrl_c()
+            .await
+            .map_err(|err| format!("cannot listen for Ctrl-C: {err}"))?;
+        return Ok(0);
+    }
+
+    let records = single_devnet_records(agents as usize, fund)?;
+    write_jsonl(out, &records)?;
+    eprintln!(
+        "DEVNET ONLY: 1 in-process regtest chain, {} funded agents x {} SC, \
+         {} ACP identities bootstrapped (use --nodes N for a multi-node P2P devnet)",
+        records.len(),
+        fund,
+        records.len()
+    );
+    Ok(0)
+}
+
+fn single_devnet_records(agents: usize, fund: u64) -> Result<Vec<AgentRecord>, String> {
     let mnemonic = Mnemonic::from_phrase(DEVNET_ONLY_MNEMONIC, Language::English)
         .map_err(|err| format!("bad DEVNET ONLY mnemonic: {err}"))?;
     let seed = mnemonic.to_seed("");
     let mut devnet = Devnet::new().map_err(|err| err.to_string())?;
     let chain_id = devnet.chain_id();
 
-    let mut records = Vec::with_capacity(agents as usize);
-    for index in 0..agents as usize {
+    let mut records = Vec::with_capacity(agents);
+    for index in 0..agents {
         let agent_id = format!("agent-{index}");
         let path =
             DerivationPath::agent_root(&agent_id).map_err(|err| format!("agent HD path: {err}"))?;
@@ -74,7 +119,10 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
             txid: hex::encode(txid),
         });
     }
+    Ok(records)
+}
 
+fn write_jsonl<T: Serialize>(out: Option<PathBuf>, records: &[T]) -> Result<(), String> {
     let mut writer: Box<dyn Write> = match out {
         Some(path) => {
             Box::new(BufWriter::new(File::create(&path).map_err(|err| {
@@ -83,22 +131,26 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
         }
         None => Box::new(std::io::stdout()),
     };
-    for record in &records {
+    for record in records {
         writeln!(writer, "{}", serde_json::to_string(record).unwrap())
             .map_err(|err| format!("cannot write agent record: {err}"))?;
     }
     writer
         .flush()
         .map_err(|err| format!("cannot flush agent records: {err}"))?;
+    Ok(())
+}
 
-    eprintln!(
-        "DEVNET ONLY: 1 in-process regtest chain, {} funded agents x {} SC, \
-         {} ACP identities bootstrapped (multi-node P2P devnet is Stage 5+)",
-        records.len(),
-        fund,
-        records.len()
-    );
-    Ok(0)
+fn reject_unknown_flags(args: &[String]) -> Result<(), String> {
+    for arg in &args[2..] {
+        if let Some(name) = arg.strip_prefix("--") {
+            let name = name.split('=').next().unwrap_or(name);
+            if !matches!(name, "agents" | "fund" | "out" | "nodes" | "single") {
+                return Err(format!("unknown agent devnet flag `--{name}`"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -180,5 +232,26 @@ mod tests {
         );
         assert_eq!(parse_unsigned(&args, "--missing", 7, 1, 10).unwrap(), 7);
         assert!(parse_unsigned(&args, "--agents", 5, 1, 3).is_err());
+    }
+
+    #[test]
+    fn parses_multi_node_flags_and_rejects_unknown() {
+        let args: Vec<String> = [
+            "agent", "devnet", "--nodes", "3", "--agents", "4", "--single",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            parse_unsigned(&args, "--nodes", 1, 1, MAX_NODES).unwrap(),
+            3
+        );
+        assert!(args.iter().any(|v| v == "--single"));
+        assert!(reject_unknown_flags(&args).is_ok());
+        let bad: Vec<String> = ["agent", "devnet", "--noodles", "3"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(reject_unknown_flags(&bad).is_err());
     }
 }

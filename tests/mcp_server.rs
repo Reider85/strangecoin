@@ -1587,6 +1587,74 @@ fn mcp_economy_parity_with_eth_and_agent_fee_quote() {
     );
 }
 
+#[tokio::test]
+async fn agent_estimate_task_cost_parity_with_mcp_estimate_fee() {
+    use strangecoin_api::auth::AuthMiddleware;
+    use strangecoin_api::methods::MethodRegistry;
+    use strangecoin_api::session::{
+        AgentSession, InMemorySessionStore, SessionMetadata, SessionPermission,
+    };
+    use strangecoin_api::{AgentSessionManager, ApiContext, HeightNow, ServerConfig};
+    use strangecoin_core::types::AgentId;
+
+    let (_dir, facade, address) = fee_market_facade("agent_cost_parity");
+    let server = server_for(&facade);
+    let quote = tool_output(&direct_tool(
+        &server,
+        1,
+        "estimate_fee",
+        json!({"to":address,"data":"0xaabbccdd","gas_limit":21000}),
+    ));
+    let height = facade.tip_height();
+    let auth = Arc::new(AuthMiddleware::new());
+    let sessions = Arc::new(AgentSessionManager::new(
+        Arc::new(InMemorySessionStore::new()),
+        auth.auth().clone(),
+        Duration::from_secs(100),
+        10,
+    ));
+    let clock: HeightNow = Arc::new(move || height);
+    let mut context = ApiContext::new(
+        sessions,
+        auth,
+        Arc::new(facade.clone()) as Arc<dyn AgentBackend>,
+        Arc::new(ServerConfig::test_default()),
+    );
+    context.height_now = clock;
+    let context = Arc::new(context);
+    let mut methods = MethodRegistry::new();
+    methods.register_all_live(&context);
+    let session = AgentSession::new_at_height(
+        "parity".into(),
+        AgentId([7u8; 33]),
+        vec![SessionPermission::ReadAccount],
+        0,
+        0,
+        SessionMetadata::default(),
+    );
+    let cost = methods
+        .execute_method(
+            "agent_estimateTaskCost",
+            &session,
+            Some(json!({
+                "task_spec": { "type": "transfer", "amount": 5 },
+                "from": address
+            })),
+        )
+        .await
+        .expect("fee-aware cost quote");
+    assert_eq!(cost["base_fee_per_gas"], quote["base_fee_per_gas"]);
+    assert_eq!(
+        cost["suggested_tip_per_gas"],
+        quote["suggested_tip_per_gas"]
+    );
+    assert_eq!(cost["base_fee"], quote["base_fee"]);
+    assert_eq!(cost["suggested_tip"], quote["suggested_tip"]);
+    assert_eq!(cost["fee_quote"]["height"], height);
+    assert_eq!(cost["fee_quote"]["deadline_height"], height + 64);
+    assert_eq!(cost["sponsor_quote"]["verdict"], "unavailable");
+}
+
 // ---- S5-mcp-P02 (ADR-0029 amendment 16) ----
 
 fn post_stream(

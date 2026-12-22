@@ -434,6 +434,7 @@ fn acp_negotiate_task_settle_e2e() {
     let quote = AcpQuote {
         amount_sc: 50,
         deadline_blocks: 1000,
+        fee_quote: None,
     };
     // Spec §3.1: the pair fields stay (A=assigner, B=performer) in both
     // directions — only the sender changes. Signed by B, delivered to A's

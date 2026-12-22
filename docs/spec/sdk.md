@@ -266,10 +266,13 @@ settlement adapter; final balances are read from the real facade.
    production node wires `RealEscrowVault` with real on-chain release/refund;
    the e2e keeps its explicitly mock-labelled `ChainEscrowVault` test adapter,
    which really mines release calls. No fake success.
-2. **One chain, N agents**: S4-core-P04 devnet nodes are isolated RPC-only
-   processes; an N-node P2P devnet is Stage 5+ research, tracked in
-   `analytics/BACKLOG.md` §5 and ADR-0028 Amendment F (BF-S4-P05). The
-   one-command devnet bootstraps N agent identities on one chain.
+2. **One chain, N agents (--single default) / N real P2P nodes (--nodes N)**:
+   S4-core-P04 devnet nodes are isolated RPC-only processes, so the Stage-4
+   default is one chain with N agent identities (BF-S4-P05, ADR-0028
+   Amendment F). `S5-acp-P02` (ADR-0028 Amendment H) adds the opt-in
+   `--nodes N` multi-node P2P mode over `src/devnet_multi.rs`; the old
+   in-process test `tests/agents_three_party.rs` stays the fast path alongside
+   `tests/agents_three_party_multinode.rs`.
 3. TS generated types are committed; TS `npm test` is **not locally verified
    on this Windows host (no Node.js/npm installed)** — CI executes it
    (FBP11 precedent).

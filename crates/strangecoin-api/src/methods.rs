@@ -13,9 +13,9 @@ use std::sync::Arc;
 use secp256k1::ecdsa::{RecoverableSignature, RecoveryId};
 use secp256k1::{Message, PublicKey, Secp256k1, SecretKey};
 use strangecoin_core::aa::{
-    encode_paymaster_data, quota_window, sponsor_policy_allowed, sponsor_signing_bytes,
-    user_op_hash, validate_user_op_admission, verify_sponsor_signature, PaymasterError,
-    PaymasterSponsor, UserGasLimits, UserOperation, VALIDATE_USER_OP_GAS_LIMIT,
+    encode_paymaster_data, quota_window, sponsor_policy_allowed, sponsor_quota_allowed,
+    sponsor_signing_bytes, user_op_hash, validate_user_op_admission, verify_sponsor_signature,
+    PaymasterError, PaymasterSponsor, UserGasLimits, UserOperation, VALIDATE_USER_OP_GAS_LIMIT,
 };
 use strangecoin_core::batch::{derive_batch_txid, encode_execute, BatchEntry, MAX_BATCH_ENTRIES};
 use strangecoin_core::serialize::serialize_transaction;
@@ -26,8 +26,12 @@ use crate::activity::ActivityIndex;
 use crate::backend::{BackendError, TxConfirmation};
 use crate::context::{derive_session_subkey, subkey_address, ApiContext, BatchRecord};
 use crate::error::{AgentError, AgentResult};
-use crate::paymaster::PaymasterBackend;
+use crate::paymaster::{PaymasterBackend, SponsorQuoteView};
 use crate::session::{AgentSession, AgentSessionManager, SessionMetadata, SessionPermission};
+
+/// Absolute-height TTL of a `fee_quote` offered by `agent_estimateTaskCost`
+/// (S5-acp-P02). Height-based so the offer never depends on wall clock.
+const FEE_QUOTE_TTL_BLOCKS: u64 = 64;
 
 /// Method registry for the `agent_*` namespace.
 pub struct MethodRegistry {
@@ -765,8 +769,10 @@ impl AgentMethodImpl {
         }))
     }
 
-    /// Real read-only VM dry-run plus the fixed-fee escrow formula. Stage 5
-    /// replaces both constants; no price is invented here.
+    /// Deterministic fee/sponsor quote (S5-acp-P02). Gas comes from a real
+    /// read-only VM dry-run, the price from the committed EIP-1559 tip, and
+    /// the sponsor verdict from the live paymaster policy snapshot — no
+    /// constant price, no quota consumption, no wall clock.
     async fn estimate_task_cost(
         &self,
         session: &AgentSession,
@@ -856,15 +862,66 @@ impl AgentMethodImpl {
         };
         let escrow_sc = escrow_gas.saturating_mul(unit_price);
         let amount = spec.get("amount").and_then(Value::as_u64).unwrap_or(0);
+
+        // S5-acp-P02: the quote is a pure function of chain state plus the
+        // injected height. `deadline_height` is absolute, never a timestamp.
+        let height = (ctx.height_now)();
+        let method = match spec.get("method").and_then(Value::as_str) {
+            Some(name) => parse_method(name)?,
+            None => spec
+                .get("data")
+                .and_then(Value::as_str)
+                .and_then(|data| hex::decode(data).ok())
+                .and_then(|bytes| bytes.get(..4).and_then(|b| b.try_into().ok()))
+                .unwrap_or([0; 4]),
+        };
+        let declared_gas = gas_units
+            .saturating_add(escrow_gas)
+            .saturating_add(VALIDATE_USER_OP_GAS_LIMIT);
+        let sponsor_quote = match sponsor_quote_view(ctx, &from, height, declared_gas, method) {
+            Some(view) => serde_json::json!({
+                "available": true,
+                "contract": view.contract,
+                "agent": view.agent,
+                "deposit": view.deposit.to_string(),
+                "floor": view.floor,
+                "quota_used": view.quota_used,
+                "quota_limit": view.quota_limit,
+                "window": view.window,
+                "max_gas_per_op": view.max_gas_per_op,
+                "verdict": view.verdict,
+            }),
+            None => serde_json::json!({
+                "available": false,
+                "verdict": "unavailable",
+                "note": "enable [paymaster] and restart"
+            }),
+        };
+        let escrow_cost = escrow_sc.to_string();
         Ok(serde_json::json!({
+            // Back-compatible keys (S4/S5-core-P03 consumers).
             "gas_units": gas_units,
             "fee_sc": fee_sc.to_string(),
-            "acp_escrow_cost_sc": escrow_sc.to_string(),
+            "acp_escrow_cost_sc": escrow_cost.clone(),
             "total_sc": amount.saturating_add(fee_sc).saturating_add(escrow_sc).to_string(),
             "base_fee_per_gas": base_fee,
             "suggested_tip_per_gas": tip,
             "fee_market_active": unit_price > 0,
-            "escrow_available": !ctx.config.escrow_vault.trim().is_empty()
+            "escrow_available": !ctx.config.escrow_vault.trim().is_empty(),
+            // prompt-stage5.md S5-acp-P02 short names are aliases, not a rename.
+            "gas_estimate": gas_units,
+            "base_fee": base_fee,
+            "suggested_tip": tip,
+            "escrow_cost": escrow_cost.clone(),
+            "sponsor_quote": sponsor_quote,
+            "fee_quote": {
+                "gas_units": gas_units,
+                "base_fee_per_gas": base_fee,
+                "suggested_tip_per_gas": tip,
+                "escrow_cost_sc": escrow_cost,
+                "height": height,
+                "deadline_height": height.saturating_add(FEE_QUOTE_TTL_BLOCKS)
+            }
         }))
     }
 }
@@ -1268,6 +1325,54 @@ struct SponsorHints {
     agent: Option<String>,
     method: Option<String>,
     paymaster: Option<String>,
+}
+
+/// Read-only sponsorship view for the cost estimate. Shares the paymaster
+/// policy facts with MCP `paymaster_quote`; the only difference is that this
+/// helper never mutates the quota counter.
+fn sponsor_quote_view(
+    ctx: &ApiContext,
+    agent: &str,
+    height: u64,
+    declared_gas: u64,
+    method: [u8; 4],
+) -> Option<SponsorQuoteView> {
+    let pm = ctx.paymaster.as_ref()?;
+    let deposit = pm.deposit(agent);
+    let floor = pm.floor();
+    let window = quota_window(height, pm.window_blocks());
+    let quota_used = pm.quota_used(agent, height).unwrap_or(0);
+    let quota_limit = pm.per_agent_quota();
+    let max_gas_per_op = pm.max_gas_per_op();
+    let verdict = if deposit < floor || deposit < declared_gas {
+        "insufficient_deposit"
+    } else if sponsor_policy_allowed(
+        pm.whitelist(),
+        pm.allowed_methods(),
+        &method,
+        declared_gas,
+        max_gas_per_op,
+        agent,
+    )
+    .is_err()
+    {
+        "policy_denied"
+    } else if sponsor_quota_allowed(quota_used, quota_limit, window).is_err() {
+        "quota_exhausted"
+    } else {
+        "ok"
+    };
+    Some(SponsorQuoteView {
+        contract: pm.contract().to_string(),
+        agent: agent.to_string(),
+        deposit,
+        floor,
+        quota_used,
+        quota_limit,
+        window,
+        max_gas_per_op,
+        verdict: verdict.to_string(),
+    })
 }
 
 fn parse_method(value: &str) -> AgentResult<[u8; 4]> {

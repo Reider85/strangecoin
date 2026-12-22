@@ -155,6 +155,22 @@ mod serde_hex {
     }
 }
 
+/// Deterministic EIP-1559 cost quote attached to an ACP offer (S5-acp-P02).
+/// Every field is a pure function of committed chain state plus an injected
+/// height; `deadline_height` is absolute, never a wall-clock timestamp.
+/// Optional on the wire: old peers omit the field and decode it as `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcpFeeQuote {
+    pub gas_units: u64,
+    pub base_fee_per_gas: u64,
+    pub suggested_tip_per_gas: u64,
+    pub escrow_cost_sc: String,
+    pub height: u64,
+    pub deadline_height: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sponsor_verdict: Option<String>,
+}
+
 /// Bilateral quote (spec §3.1): present only in the B → A response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpQuote {
@@ -163,6 +179,9 @@ pub struct AcpQuote {
     pub amount_sc: u64,
     /// Deadline the quote promises, in blocks from assignment.
     pub deadline_blocks: u64,
+    /// Fee context of the offer (S5-acp-P02). Absent = legacy quote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fee_quote: Option<AcpFeeQuote>,
 }
 
 /// `ACP_NEGOTIATE` (spec §3.1): quote request (`quote: null`) or response.

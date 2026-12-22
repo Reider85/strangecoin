@@ -263,6 +263,7 @@ fn signed_payload(data: &[u8]) -> Vec<u8> {
             quote: Some(strangecoin_net::AcpQuote {
                 amount_sc: u64_at(data, 2),
                 deadline_blocks: u64_at(data, 10) % 100_000,
+                fee_quote: None,
             }),
         }),
         2 => AcpMessage::Task(AcpTask {

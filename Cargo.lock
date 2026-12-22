@@ -5848,6 +5848,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "strangecoin",
  "strangecoin-api",
  "strangecoin-core",
  "strangecoin-sdk",

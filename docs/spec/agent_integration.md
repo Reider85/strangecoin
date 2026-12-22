@@ -372,17 +372,41 @@ fabricated on a reject.
   "total_sc": "0.052",
   "base_fee_per_gas": 448,
   "suggested_tip_per_gas": 12,
-  "fee_market_active": true
+  "fee_market_active": true,
+  "gas_estimate": 125000,
+  "base_fee": 448,
+  "suggested_tip": 12,
+  "escrow_cost": "0.00075",
+  "sponsor_quote": {
+    "available": true, "contract": "sc1paymaster", "agent": "rsc1...",
+    "deposit": "100000", "floor": 1000, "quota_used": 0,
+    "quota_limit": 10, "window": 0, "max_gas_per_op": 500000,
+    "verdict": "ok"
+  },
+  "fee_quote": {
+    "gas_units": 125000, "base_fee_per_gas": 448,
+    "suggested_tip_per_gas": 12, "escrow_cost_sc": "0.00075",
+    "height": 42, "deadline_height": 106
+  }
 }
 ```
 
-- `gas_units` — estimated gas for the task's on-chain component (transfer
-  or batched call + EscrowVault deposit), from a discarded VM dry-run.
+- `gas_units` / `gas_estimate` — estimated gas for the task's on-chain
+  component (transfer or batched call + EscrowVault deposit), from a discarded
+  VM dry-run; the short name is an alias (S5-acp-P02, back-compatible).
 - `fee_sc` — gas × real EIP-1559 unit price (`base_fee_per_gas` + median
   `suggested_tip_per_gas` from the committed tip; S5-core-P03). `0` before
   SCIP-3 activates; the fixed Stage 4 price constant is removed.
-- `acp_escrow_cost_sc` — gas for EscrowVault deposit + settle (2 txs).
+- `acp_escrow_cost_sc` / `escrow_cost` — gas × unit price for the 2×
+  EscrowVault reservation (FBP in ADR-0028 Amendment H).
 - `total_sc` — `amount` + `fee_sc` + `acp_escrow_cost_sc`.
+- `sponsor_quote` — read-only verdict from the live paymaster policy snapshot
+  (deposit, floor, height-window quota, allowed methods, max gas); never
+  consumes quota; `available: false` + `verdict: "unavailable"` when
+  `[paymaster]` is not enabled. Parity with MCP `paymaster_quote` facts.
+- `fee_quote` — absolute `deadline_height = height + 64` (height-based, no wall
+  clock), attached to `ACP_NEGOTIATE.quote.fee_quote` when an agent makes an
+  offer. Parity with MCP `estimate_fee` on the shared unit price.
 
 ### 5.5. `agent_getActivity`
 

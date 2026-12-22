@@ -293,6 +293,7 @@ fn three_agent_acp_chain_settle() {
                 strangecoin_net::AcpQuote {
                     amount_sc: ESCROW_AB,
                     deadline_blocks: 1000,
+                    fee_quote: None,
                 },
             )
             .unwrap()
@@ -343,6 +344,7 @@ fn three_agent_acp_chain_settle() {
                 strangecoin_net::AcpQuote {
                     amount_sc: ESCROW_BC,
                     deadline_blocks: 1000,
+                    fee_quote: None,
                 },
             )
             .unwrap()

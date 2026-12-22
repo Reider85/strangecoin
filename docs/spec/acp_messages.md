@@ -100,8 +100,17 @@ Used in two directions:
     "max_length": 5000
   },
   "quote": {
-    "amount_sc": "50",
-    "deadline_blocks": 1000
+    "amount_sc": 50,
+    "deadline_blocks": 1000,
+    "fee_quote": {
+      "gas_units": 21000,
+      "base_fee_per_gas": 448,
+      "suggested_tip_per_gas": 12,
+      "escrow_cost_sc": "0",
+      "height": 42,
+      "deadline_height": 106,
+      "sponsor_verdict": "ok"
+    }
   }
 }
 ```
@@ -111,7 +120,13 @@ Used in two directions:
 - `task_spec` — JSON describing the task. Schema is task-specific (no
   canonical schema enforced by ACP; agents interpret it bilaterally).
 - `quote` — present only in B → A direction (quote response). Absent in
-  A → B direction (quote request).
+  A → B direction (quote request). `amount_sc` is canonical integer u64
+  (deviation from the illustrative string in the original spec draft).
+- `quote.fee_quote` — optional `AcpFeeQuote` (S5-acp-P02 / ADR-0028 Amendment
+  H): EIP-1559 dry-run fields plus an **absolute** `deadline_height` for the
+  offer; omitted = legacy quote (`#[serde(default, skip_serializing_if)]`, no
+  wire-tag change; signed canonical JSON grows when present). Every field is a
+  pure function of committed chain state + injected height.
 
 ### 3.2. `ACP_TASK`
 

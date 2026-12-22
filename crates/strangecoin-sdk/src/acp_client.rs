@@ -342,6 +342,7 @@ mod tests {
                 Some(AcpQuote {
                     amount_sc: 50,
                     deadline_blocks: 100,
+                    fee_quote: None,
                 }),
             )
             .unwrap();

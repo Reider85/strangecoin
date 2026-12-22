@@ -84,8 +84,8 @@ pub use peer::{
 };
 #[cfg(feature = "acp")]
 pub use protocol::acp::{
-    AcpEnvelope, AcpKind, AcpMessage, AcpNegotiate, AcpQuote, AcpRevoke, AcpSettle, AcpTask,
-    AgentId, MSG_ACP_NEGOTIATE, MSG_ACP_REVOKE, MSG_ACP_SETTLE, MSG_ACP_TASK,
+    AcpEnvelope, AcpFeeQuote, AcpKind, AcpMessage, AcpNegotiate, AcpQuote, AcpRevoke, AcpSettle,
+    AcpTask, AgentId, MSG_ACP_NEGOTIATE, MSG_ACP_REVOKE, MSG_ACP_SETTLE, MSG_ACP_TASK,
 };
 #[cfg(feature = "acp")]
 pub use protocol::acp_relay::{

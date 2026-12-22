@@ -313,6 +313,7 @@ async fn two_agents_activity_and_timeout_are_real_console_rows() {
     let quote = AcpQuote {
         amount_sc: 50,
         deadline_blocks: 1000,
+        fee_quote: None,
     };
 
     env.handler

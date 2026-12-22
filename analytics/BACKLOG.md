@@ -104,7 +104,7 @@
 | egui accessibility maturity migration | 5+ | If egui adds native screen reader hooks → adopt; else Stage 5+ consider Tauri+Web migration | ADR-0031 amendment or new ADR-0036 |
 | Threshold encryption mempool (MEV mitigation) | 5 | ROADMAP Этап 5 | ADR (Stage 5 track) |
 | State rent (optional) | 3+/SCIP-gated | ARCHITECT.md §16 open question #5 | SCIP (consensus-changing) |
-| Multi-node P2P agent devnet in CLI | 5+ research | AI-P05 КГ "одна команда → N нод + фанды + ACP-bootstrap" выполнен как одна in-process regtest-цепь + N агент-идентичностей (P04-ноды RPC-only, без P2P; кросс-нодный ACP через Noise и конвергенция tip требуют отдельного трека). BF-S4-P05: честная реклассификация, BACKLOG-строка и ADR-0028 Amendment F | ADR-0028 Amendment F (research → design before implementation) |
+| Multi-node P2P agent devnet in CLI | 5 / **Closed by `S5-acp-P02`** | Stage 4 Single-Devnet (BF-S4-P05, ADR-0028 Amendment F) реклассифицирована в research; design-коммит ADR-0028 Amendment H (`e45a38c`) landed ДО кода (амendment-first gate §3 #2). `--nodes N` поднимает N реальных Noise P2P нод с snapshot-стартом, конвергенцией tip и relay-путём; `--single` сохраняет AI-P05-поведение; fee-aware `agent_estimateTaskCost` + `ACP_NEGOTIATE.fee_quote`; sponsored settle v1 (FBP в Am.H); `tests/agents_three_party_multinode.rs` | ADR-0028 Amendment H |
 | Amendment-first gate in Stage 5 verification checklist | 5 | BF-S4-P09 процессный долг: 5/5 ADR-аменд Stage 4 (0036, 0026 Am.B, 0024 Am.D/E, 0030 Am.A) landed в том же коммите, что и код; проверка — `git log --follow docs/ADR/<file>.md` до первого кодового коммита, аменда — отдельным коммитом ДО кода (урок в `analytics/retro-stage4.md` §5) | Гейт §3 #2 Stage 5 (обязательный чек-лист верификации) |
 
 ---
