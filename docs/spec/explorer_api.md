@@ -37,6 +37,7 @@ built with `--features explorer`.
 | `GET /api/v1/contracts/{address}` | code hash/size + storage root | account/code point-get | `abi=null`, `abi_available=false`, `verification="unavailable"` |
 | `GET /api/v1/contracts/{address}/call?data=&gas=` | read-only eth_call proxy | shared `read_only_call` VM frame | GET only (POST → 405); calldata ≤ 2048 bytes; gas-bounded; timeout is a wrapper budget (sync wasm frame not preemptible) |
 | `GET /api/v1/events?contract=&topic=&from_block=&to_block=&cursor=&limit=` | log viewer | live `EventLogIndex`, else `tip_receipts()` | `source` is `index`/`tip-only`; `truncated`/`available_from` mark coverage; tip-only never claims history |
+| `GET /api/v1/fees` | EIP-1559 fee history, presets, burn total, reward split | `ChainBackend` + `core::economics::fee_market` | `active=false` and zeroed fees before SCIP-3; `source` is `receipts` (tip) or `reservations` (historical window, no receipts CF, ADR-0024 Am.F) |
 | `GET /api/v1/search?q=` | classify txid/hash/height/address | O(1) account lookup + indices | address hit requires an existing account; history still bounded (`scan_truncated=true`); unknown → `hit=null` |
 | `GET /health` | liveness | chain id + tip | no wall-clock field |
 
@@ -118,6 +119,13 @@ the CI job itself is not locally verifiable (no CI run from this host).
    `[rpc]`/`[mcp]` port discipline; the SPA dev flow must enable it explicitly.
 6. **No new ADR**: transport choice is recorded here and in the commit, per
    the `rpc_api.md` / `sdk.md` precedent (Stage 4 core track).
+7. **Fee history source (S5-ui-P01 / ADR-0024 Amendment F)**: historical
+   receipts are not persisted (ADR-0024), so `gas_used_ratio` and window
+   `burn_total`/`reward_split` are reservation-derived
+   (`sum(tx_gas_limit) / BLOCK_GAS_LIMIT`, matching `eth_feeHistory`), with
+   `source: "reservations"`; the tip block uses real `tip_receipts()` and
+   `decompose_fee` with `source: "receipts"`. Presets are deterministic
+   p25/p50/p75 nearest-rank percentiles (ADR-0036 Amendment F), not predictions.
 7. **Read-only call timeout**: `call_timeout_ms` bounds the async wrapper only;
    a running synchronous wasm frame is not preemptible (same limitation as
    `eth_call`). Gas and the 2048-byte calldata cap bound the actual work.

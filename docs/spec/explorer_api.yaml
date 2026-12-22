@@ -169,6 +169,15 @@ paths:
             historical_available is true only for a fully covered indexed
             range, truncated marks an incomplete range, available_from is the
             oldest served height; a tip-only page never claims history.
+  /api/v1/fees:
+    get:
+      operationId: getFees
+      summary: EIP-1559 fee history, deterministic presets, burn total and reward split
+      responses:
+        "200":
+          description: FeeView (pure function of committed chain state, ADR-0024 Amendment F)
+        "429":
+          description: Per-IP rate budget exhausted
   /api/v1/search:
     get:
       operationId: search
@@ -218,7 +227,7 @@ components:
         nonce: { type: integer, format: uint64 }
     BlockSummary:
       type: object
-      required: [height, hash, parent_hash, timestamp, tx_count, state_root, transactions_root, size]
+      required: [height, hash, parent_hash, timestamp, tx_count, state_root, transactions_root, size, gas_used, gas_limit, gas_target, base_fee_per_gas]
       properties:
         height: { type: integer, format: uint64 }
         hash: { type: string }
@@ -228,6 +237,48 @@ components:
         state_root: { type: string }
         transactions_root: { type: string }
         size: { type: integer, format: uint64 }
+        gas_used: { type: integer, format: uint64 }
+        gas_limit: { type: integer, format: uint64 }
+        gas_target: { type: integer, format: uint64 }
+        base_fee_per_gas: { type: integer, format: uint64 }
+    FeeBreakdown:
+      type: object
+      required: [max_fee_per_gas, max_priority_fee_per_gas, base_fee_per_gas, effective_gas_price, gas_used, burned_fee, miner_tip, available]
+      properties:
+        max_fee_per_gas: { type: integer, format: uint64 }
+        max_priority_fee_per_gas: { type: integer, format: uint64 }
+        base_fee_per_gas: { type: integer, format: uint64 }
+        effective_gas_price: { type: integer, format: uint64 }
+        gas_used: { type: integer, format: uint64 }
+        burned_fee: { type: integer, format: uint64 }
+        miner_tip: { type: integer, format: uint64 }
+        available: { type: boolean }
+    FeeView:
+      type: object
+      required: [active, oldest_block, base_fee_per_gas, gas_used_ratio, reward, presets, burn_total, reward_split, window_blocks, source]
+      properties:
+        active: { type: boolean }
+        oldest_block: { type: integer, format: uint64, nullable: true }
+        base_fee_per_gas: { type: array, items: { type: integer, format: uint64 } }
+        gas_used_ratio: { type: array, items: { type: string } }
+        reward: { type: array, items: { type: array, items: { type: integer, format: uint64 } } }
+        presets:
+          type: object
+          required: [low, standard, high, base_fee_per_gas]
+          properties:
+            low: { type: integer, format: uint64 }
+            standard: { type: integer, format: uint64 }
+            high: { type: integer, format: uint64 }
+            base_fee_per_gas: { type: integer, format: uint64 }
+        burn_total: { type: integer, format: uint64 }
+        reward_split:
+          type: object
+          required: [burned, miner]
+          properties:
+            burned: { type: integer, format: uint64 }
+            miner: { type: integer, format: uint64 }
+        window_blocks: { type: integer }
+        source: { type: string, enum: [receipts, reservations] }
     SearchHit:
       type: object
       required: [kind, id, url, scan_truncated]

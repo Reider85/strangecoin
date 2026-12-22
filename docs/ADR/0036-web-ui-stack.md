@@ -321,9 +321,47 @@ semver-compatible patch exists; `parse5 8.1.1` is the only fixed release.
    regeneration. The `npm audit --audit-level=high` gate stays strict (no
    `--omit=dev` relaxation).
 
+**Amendment F (2026-12-22, `[S5-ui-P01]`) — Fee market UX across egui + three SPAs.**
+S5-core-P03 (ADR-0039 / SCIP-0003) activates a real EIP-1559 base fee and
+burn/tip split at `consensus_version >= 2`. This amendment fixes the
+deterministic fee-UX contract before any UI code lands:
+
+1. **Deterministic fee presets (no prediction, no clock/RNG).** A shared pure
+   function over the fee-history window (≤ `FEE_HISTORY_BLOCKS = 16` blocks)
+   derives low/standard/high priority tips with `nearest_rank_percentile`
+   p25/p50/p75 over the flattened `reward` rows, in exact parity with
+   `eth_feeHistory` reward percentiles and `eth_maxPriorityFeePerGas` /
+   `suggested_tip` (p50). `max_fee_per_gas = base_fee + tip`,
+   `max_priority_fee_per_gas = tip`; before SCIP-3 activation all values are
+   honestly `0` with `active=false` (never fabricated). The send form warns
+   when the entered `max_fee` falls below the base fee or the tip exceeds
+   `max_fee`, mirroring `validate_tx_fee_fields`.
+2. **Four surfaces, one data contract.** egui wallet send/dashboard/tx-detail,
+   explorer web (fee page, block gas used/target, tx burn/tip), agent console
+   (activity fee fields, escrow inspector `fee_quote` from `ACP_NEGOTIATE`),
+   faucet web (explicit fee-sponsorship hint). Burn/tip decomposition uses
+   `decompose_fee(total_fees, base_fee, gas_used)` (invariant #20 by
+   construction, ADR-0039 §4). Historical `gasUsedRatio` and burn totals are
+   reservation-derived where historical receipts do not exist (ADR-0024);
+   the tip block uses real receipts and both sources are flagged in the
+   response.
+3. **Design tokens / components.** New `fee-chart` and `gauge` components are
+   implemented in `tools/web-kit/ts/ui.tsx` with `var(--sc-*)` variables only
+   and in `crates/strangecoin-ui/src/components/` via `ThemeManager::colors()`
+   / `DesignTokens::semantic()`. The `check_token_duplicates.py` allowlist is
+   **not** extended (no manual palette exceptions). Any new semantic role is
+   added to `assets/design/tokens.toml` and generated into both renderers by
+   `gen_tokens.py --write`.
+4. **i18n / a11y / tests.** 100% en/ru/zh key parity via `key_map.toml` +
+   `gen_i18n.py --write`, unified WCAG AA contrast gate, axe 0 critical,
+   `WidgetProbe` coverage for every new control, intentional snapshot diffs
+   reviewed in the code commit, and preset ↔ `eth_feeHistory` parity test
+   against a real devnet with SCIP-3 forced active.
+
 ## References
 
 - `analytics/prompt-stage4.md` §S4-ui-P01 (561–586) and §3 gate 2 (185)
+- `analytics/prompt-stage5.md` §S5-ui-P01 (506–530), §3 gate 4
 - `docs/spec/explorer_api.yaml`, `docs/spec/explorer_api.md` (S4-core-P05)
 - `docs/ADR/0031-professional-ui-replacement.md` (design system, data honesty)
 - `docs/spec/ui_professional.md` (token tables, contrast thresholds)

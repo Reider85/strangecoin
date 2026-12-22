@@ -188,6 +188,29 @@ further witness-format change requires a SCIP with activation height.
   the next free sequential letter is **E**. This is a documentation deviation
   only — no protocol/consensus content was moved between amendments.
 
+**Amendment F (2026-12-22, `[S5-ui-P01]`) — Derived fee projections on the
+explorer REST surface.** No storage schema, CF layout, `SCHEMA_VERSION` (2),
+or index key changes: the explorer's derived read model
+(`docs/spec/explorer_api.yaml`) gains
+
+- `GET /api/v1/fees` — fee-history window (`oldest_block`, `base_fee_per_gas`,
+  `gas_used_ratio`, `reward`), deterministic low/standard/high presets,
+  `burn_total`, `reward_split { burned, miner }`, `active`, `window_blocks`,
+  and an explicit `source` (`"receipts"` for tip, `"reservations"` for window
+  history), computed from `ChainBackend` + core `fee_market` pure functions;
+- `BlockSummary` — `gas_used`, `gas_limit`, `gas_target`, `base_fee_per_gas`;
+- `TxDetail` — `fee_breakdown { max_fee_per_gas, max_priority_fee_per_gas,
+  base_fee_per_gas, effective_gas_price, gas_used, burned_fee, miner_tip,
+  available }`.
+
+Historical receipts are not persisted (ADR-0024, ADR-0039 §5 FBP), so
+`gasUsedRatio` and window burn/reward use `tx_gas_limit` reservations with an
+explicit `source` marker; the tip block uses real `tip_receipts()` and
+`decompose_fee`. Before SCIP-3 activation the fee surface returns `active:
+false` with zeroed fee fields rather than estimates. All projections are pure
+functions of committed chain state (invariant #23) and stay implementation
+details (no consensus rule).
+
 ## Context
 
 ADR-0008 (Accepted) decided *that* Strangecoin migrates from `rusty-leveldb`
