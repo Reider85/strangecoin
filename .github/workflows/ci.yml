@@ -135,10 +135,16 @@ jobs:
       - name: Feature-gated compile check (explorer)
         run: cargo check -p strangecoin-api --features explorer --all-targets
 
-      # Ledger is excluded: hidapi needs libudev on ubuntu-latest, while the
-      # exhaustive NodeEvent matches live in metrics/ui/indexer/rpc surfaces.
-      - name: Feature-gated compile check (all relevant features)
-        run: cargo check --features metrics,metrics-otel,indexer,explorer,faucet
+      # The full feature matrix includes the Ledger HID transport (hidapi),
+      # which needs libudev-dev on hosted Linux runners.
+      - name: Install libudev-dev (hosted Linux only)
+        if: ${{ !vars.RUNS_ON }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev
+
+      - name: Feature-gated compile check (all features)
+        run: cargo check --all-features
 
       # UI-P02 (ADR-0031 §WCAG): the UI crate is held to -D warnings, unlike
       # the workspace-wide -A warnings above.
