@@ -376,6 +376,78 @@ literal placeholders in otherwise live responses.
   production `methods.rs` legitimately uses `serde_json::json!`, so the check
   cannot be a blanket "no JSON literals in source" gate.
 
+**Amendment H (2026-12-21, S5-acp-P02) — multi-node P2P agent devnet design and
+fee-aware ACP.** This is the design elaboration of the Stage 5+ item recorded in
+Amendment F and `analytics/BACKLOG.md` §5, committed **before** the code commit
+per the Stage 5 amendment-first gate (`prompt-stage5.md` §3 #2). **Numbering
+FBP:** `prompt-stage5.md` calls this deliverable "ADR-0028 Amendment F", but
+letter F is already occupied by the BF-S4-P05 scope reclassification (above)
+and G by BF-S4-P07; the design is therefore recorded as H rather than rewriting
+an accepted amendment. No consensus rule, config key or pinned dependency is
+changed by this amendment.
+
+- **Topology.** `cargo strangecoin agent devnet --nodes N --agents M --fund SC
+  [--out path]` starts N **real** nodes inside one tokio runtime (root
+  `src/devnet_multi.rs`, orchestrator reusable by the CLI and by tests). Node 0
+  is the deterministic bootstrap peer and funding node; every other node learns
+  it before the ACP scenario starts. Each node has an isolated
+  `StorageConfig.path` (temp directory per run), an Ed25519 identity derived
+  from `NodeKeypair::from_seed([index; 32])` (no OS RNG at startup), a loopback
+  P2P port `base + index`, and distinct loopback RPC/WS ports. Relay-capable
+  nodes advertise `Capability::AcpRelay` and run with `[acp] relay_enabled`;
+  the funder node carries the `[paymaster]` snapshot and deposit used by the
+  sponsorship path. Ports are explicit parameters (injected in tests), never
+  discovered from the wall clock.
+- **Determinism.** Every crafted block uses `devnet_timestamp(height) =
+  height × 1s` (ADR-0028 F / S4-core-P04 precedent, no wall clock or PoW loop).
+  Node identities, agent keys, funding txids and JSONL records are pure
+  functions of the public DEVNET ONLY mnemonic and the injected height/port
+  inputs; two fresh runs produce byte-identical records and block hashes.
+  ACP fee quotes and offer deadlines are absolute **heights**, not timestamps.
+  Optional snapshot-start (`fork_from_snapshot`, commitment-verified) is the
+  repeatability seam for long scenarios. Height-based tip convergence — not a
+  sleep — gates escrow verification, because settlement mines on the receiving
+  node (Amendment F note).
+- **ACP bootstrap.** Agents are derived through `DerivationPath::agent_root`,
+  assigned to nodes round-robin, and the JSONL manifest gains `node`,
+  `p2p_addr` and `relay_peers` fields while retaining every AI-P05 field.
+  Signed ACP envelopes travel over live Noise connections between real nodes;
+  the third-peer path reuses the S5-acp-P01 relay codec (`0x1A`) and keeps the
+  source signature intact. `--single` (and the no-flag default) preserves the
+  existing one-in-process-chain behavior byte-for-byte; unknown flags fail
+  closed.
+- **Funding.** Node 0 owns the prefunded DEV accounts (10 × 1000 raw units)
+  and funds each agent with a real crafted transfer; propagation to the other
+  nodes is via ordinary P2P sync. No fabricated balance is ever printed.
+- **Fee-aware ACP.** `agent_estimateTaskCost` becomes a deterministic quote:
+  VM dry-run gas (`gas_units`/`gas_estimate`), EIP-1559 `base_fee` and
+  `suggested_tip` from the committed tip (S5-core-P03), `escrow_cost` (the
+  existing 2× reservation — FBP: not a deposit+settle dry-run), an optional
+  read-only `sponsor_quote` from the paymaster policy snapshot (quota is **not**
+  consumed by a quote), and `fee_quote.deadline_height` derived from injected
+  height. Existing response keys stay for back-compatibility; the short names
+  requested by `prompt-stage5.md` are aliases. `ACP_NEGOTIATE` may carry the
+  same quote as an optional serde field with an absolute deadline height; the
+  message tag and framing are unchanged, only the signed canonical JSON grows
+  (pre-release breaking note in Changelog 5.0.0).
+- **Sponsored settlement (hybrid FBP).** The zero-balance agent runs a real
+  S5-core-P06 `agent_sponsorTx` with live quota, deposit-floor and policy
+  checks, and the same scenario settles the two ACP escrows. Today EntryPoint
+  `0x08` validates but does **not** dispatch `UserOperation.call_data`, and
+  validation requires account code for the sender, so a zero-balance EOA cannot
+  execute `release` through a UserOp. v1 therefore keeps the AI-P08
+  deterministic node relayer (`escrow_submitter_v1`) as the on-chain submitter
+  of `encode_release`; the honest label is "sponsor-admitted UserOp +
+  relayer-executed release". Full UserOp-driven settlement is AA-core work
+  requiring its own ADR/SCIP and is out of scope here — no fake sponsorship is
+  claimed.
+- **Verification.** N-node tip convergence, a three-agent task chain across
+  three nodes with two real escrows, the relay path and a sponsored settle are
+  covered in a new root e2e test; the original in-process
+  `tests/agents_three_party.rs` remains the fast path. Parity is asserted
+  against MCP `estimate_fee` on the shared fee fields. CI-only checks (Node.js,
+  fuzz, release assets) stay marked as locally unverified per FBP10.
+
 ## Consequences
 
 ### Positive
