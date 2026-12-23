@@ -15,6 +15,7 @@ use strangecoin_core::vm::{
 };
 use wasmi::{Config, Engine, ExternType, Instance, Linker, Module, Store};
 
+pub mod aa_contracts;
 mod error;
 pub mod gas;
 pub mod host;

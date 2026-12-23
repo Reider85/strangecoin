@@ -100,6 +100,7 @@ fn every_query_parameter_used_by_handlers_is_documented() {
         "data",
         "input",
         "gas",
+        "agent",
     ] {
         assert!(
             SPEC.contains(&format!("name: {name}")),

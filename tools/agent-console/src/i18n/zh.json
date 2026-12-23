@@ -96,5 +96,10 @@
   "escrow.feeQuote": "费用报价",
   "escrow.feeBase": "基础费用",
   "escrow.feeTip": "建议小费",
-  "escrow.feeDeadline": "报价截止高度"
+  "escrow.feeDeadline": "报价截止高度",
+  "activity.userops": "UserOp 状态",
+  "activity.sponsor": "赞助方",
+  "activity.filterUserop": "UserOp 状态过滤",
+  "playground.submitUserop": "submit_userop (MCP)",
+  "playground.useropHint": "submit_userop 需要显式粘贴会话令牌"
 }

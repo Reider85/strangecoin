@@ -1948,11 +1948,14 @@ pub async fn run_async() {
             #[cfg(not(all(feature = "explorer", feature = "indexer", feature = "net")))]
             let event_index: Arc<dyn strangecoin_api::EventLogIndex> =
                 Arc::new(strangecoin_api::UnavailableEventIndex);
+            let lifecycle_events =
+                strangecoin_api::ChainBackend::subscribe_events(node.blockchain.as_ref());
             let explorer_server = strangecoin_api::explorer::ExplorerServer::new_with_events(
                 explorer_config,
                 Arc::clone(&node.blockchain) as Arc<dyn strangecoin_api::ChainBackend>,
                 event_index,
-            );
+            )
+            .with_chain_events(lifecycle_events);
             let explorer_shutdown = Arc::clone(&shutdown);
             tokio::spawn(async move {
                 if let Err(err) = explorer_server.serve(explorer_shutdown).await {

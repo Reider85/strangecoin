@@ -131,6 +131,72 @@ pub struct TxDetail {
     pub receipt_available: bool,
     /// Burn/tip decomposition; `available=false` without a real tip receipt.
     pub fee_breakdown: FeeBreakdown,
+    /// Sponsor badge derived from EntryPoint `0x08` bundle paymaster data
+    /// (S5-ui-P02 / ADR-0024 Amendment G); `null` when unsponsored.
+    pub sponsor: Option<SponsorBadge>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SponsorBadge {
+    pub sponsored: bool,
+    pub paymaster: Option<String>,
+    pub op_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserOpView {
+    pub hash: String,
+    pub sender: Option<String>,
+    pub nonce: Option<u64>,
+    pub max_fee_per_gas: u64,
+    pub max_priority_fee_per_gas: u64,
+    /// `submitted` / `pooled` / `bundled` / `included` / `rejected`.
+    pub state: &'static str,
+    pub height: u64,
+    pub reason: Option<String>,
+    /// Paymaster address decoded from `paymaster_and_data`, never fabricated.
+    pub sponsor: Option<String>,
+    pub receipt_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserOpsView {
+    pub items: Vec<UserOpView>,
+    pub next_cursor: Option<u64>,
+    pub limit: usize,
+    /// `"pool+lifecycle"` when a live lifecycle digest is wired, otherwise
+    /// `"pool-only"`.
+    pub source: &'static str,
+    /// True only when lifecycle history covers the requested range.
+    pub historical_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserOpDetail {
+    pub hash: String,
+    pub pool: Option<UserOpView>,
+    pub lifecycle: Vec<UserOpView>,
+    pub receipt: Option<TipReceipt>,
+    pub sponsor: Option<SponsorBadge>,
+    pub historical_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PaymasterView {
+    pub address: String,
+    pub contract: Option<String>,
+    pub enabled: bool,
+    pub deposit_floor: u64,
+    pub quota_window_blocks: u64,
+    pub per_agent_quota: u64,
+    pub agent: Option<String>,
+    pub agent_deposit: Option<u64>,
+    pub quota_used: Option<u64>,
+    pub policy_available: bool,
+    pub deposit_available: bool,
+    pub quota_available: bool,
+    /// `"chain+config"`, `"config-only"` or `"unavailable"`.
+    pub source: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -82,6 +82,26 @@ describe('agent console API client', () => {
     expect(result).toMatchObject({ session_id: 'agent_vector' });
   });
 
+  it('calls catalog-driven MCP submit_userop with an explicit session token', async () => {
+    let body: Record<string, unknown> | null = null;
+    let authorization: string | undefined;
+    const client = new ConsoleClient(
+      { ...config, mcpHttpUrl: 'http://127.0.0.1:9003/mcp' },
+      fetcher((_url, init) => {
+        authorization = (init?.headers as Record<string, string>).authorization;
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return { result: { status: 'pooled' } };
+      }),
+    );
+    const result = await client.mcpToolCall('submit_userop', { user_op: {} }, 'session-token');
+    expect(result).toEqual({ status: 'pooled' });
+    expect(authorization).toBe('Bearer session-token');
+    expect(body).toMatchObject({
+      method: 'tools/call',
+      params: { name: 'submit_userop', arguments: { session_token: 'session-token' } },
+    });
+  });
+
   it('fails closed when no listener is configured', async () => {
     const empty: ConsoleConfig = {
       graphqlUrl: null,
@@ -92,6 +112,9 @@ describe('agent console API client', () => {
     const client = new ConsoleClient(empty, fetcher(() => ({})));
     await expect(client.activities()).rejects.toBeInstanceOf(ApiFailure);
     await expect(client.agentCall('agent_getBalance')).rejects.toBeInstanceOf(ApiFailure);
+    await expect(client.mcpToolCall('submit_userop', {}, 'session')).rejects.toMatchObject({
+      code: 'mcp_unavailable',
+    });
     expect(client.explorerTxUrl('abcd')).toBeNull();
   });
 

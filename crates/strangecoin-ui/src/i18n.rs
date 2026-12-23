@@ -777,6 +777,42 @@ impl Localization {
         dashboard_gas_gauge => "dashboard-gas-gauge",
         dashboard_fee_base => "dashboard-fee-base",
     }
+
+    ui_p05_accessors! {
+        aa_title => "aa-title",
+        aa_tab_session_keys => "aa-tab-session-keys",
+        aa_tab_recovery => "aa-tab-recovery",
+        aa_tab_paymaster => "aa-tab-paymaster",
+        aa_tab_lifecycle => "aa-tab-lifecycle",
+        aa_session_target => "aa-session-target",
+        aa_session_method => "aa-session-method",
+        aa_session_ttl => "aa-session-ttl",
+        aa_session_create => "aa-session-create",
+        aa_session_revoke => "aa-session-revoke",
+        aa_session_use => "aa-session-use",
+        aa_session_active => "aa-session-active",
+        aa_session_none => "aa-session-none",
+        aa_session_valid_until => "aa-session-valid-until",
+        aa_session_status => "aa-session-status",
+        aa_recovery_guardians => "aa-recovery-guardians",
+        aa_recovery_threshold => "aa-recovery-threshold",
+        aa_recovery_approvals => "aa-recovery-approvals",
+        aa_recovery_new_owner => "aa-recovery-new-owner",
+        aa_recovery_submit => "aa-recovery-submit",
+        aa_recovery_unavailable => "aa-recovery-unavailable",
+        aa_recovery_ready => "aa-recovery-ready",
+        aa_paymaster_contract => "aa-paymaster-contract",
+        aa_paymaster_deposit => "aa-paymaster-deposit",
+        aa_paymaster_floor => "aa-paymaster-floor",
+        aa_paymaster_quota => "aa-paymaster-quota",
+        aa_paymaster_unavailable => "aa-paymaster-unavailable",
+        aa_lifecycle_hash => "aa-lifecycle-hash",
+        aa_lifecycle_state => "aa-lifecycle-state",
+        aa_lifecycle_height => "aa-lifecycle-height",
+        aa_lifecycle_sponsor => "aa-lifecycle-sponsor",
+        aa_lifecycle_empty => "aa-lifecycle-empty",
+        tx_detail_sponsor => "tx-detail-sponsor",
+    }
 }
 
 impl Default for Localization {

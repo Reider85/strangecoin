@@ -19,6 +19,7 @@
 //! backend.run();
 //! ```
 
+pub mod aa;
 pub mod accessibility;
 #[cfg(feature = "a11y-axe")]
 pub mod axe;
@@ -33,13 +34,15 @@ pub mod tokens;
 pub mod tokens_generated;
 
 pub use crate::backend::{
-    AbiMethod, AcpSessionRow, AcpSettings, ActivityEventType, ActivityFilterSpec, ActivityRecord,
-    AgentActivityBackend, BatchCall, BlockRow, ConfigSettings, ContractRecord, DashboardBackend,
-    DashboardSnapshot, FeeBreakdown, KeystoreEntry, KeystoreSettings, McpSettings, MempoolRow,
-    MockAgentActivityBackend, MockDashboardBackend, MockSettingsBackend, MockTxDetailBackend,
-    MockWalletBackend, NetworkSettings, PeerRow, SettingsBackend, SettingsPeerRow,
-    SettingsSnapshot, SyncStatus, TxDetailBackend, TxDetailData, TxEventLog, TxHash, TxOverview,
-    TxReceipt, TxRecord, TxStatus, TxVerifyResult, WalletBackend, WalletError, WitnessProof,
+    AaBackend, AbiMethod, AcpSessionRow, AcpSettings, ActivityEventType, ActivityFilterSpec,
+    ActivityRecord, AgentActivityBackend, BatchCall, BlockRow, ConfigSettings, ContractRecord,
+    DashboardBackend, DashboardSnapshot, FeeBreakdown, KeystoreEntry, KeystoreSettings,
+    McpSettings, MempoolRow, MockAaBackend, MockAgentActivityBackend, MockDashboardBackend,
+    MockSettingsBackend, MockTxDetailBackend, MockWalletBackend, NetworkSettings,
+    PaymasterQuotaView, PeerRow, RecoveryGuardian, RecoveryState, SessionKeyRecord,
+    SettingsBackend, SettingsPeerRow, SettingsSnapshot, SyncStatus, TxDetailBackend, TxDetailData,
+    TxEventLog, TxHash, TxOverview, TxReceipt, TxRecord, TxStatus, TxVerifyResult,
+    UserOpLifecycleRow, WalletBackend, WalletError, WitnessProof,
 };
 pub use crate::fee::{
     check_fee_fields, FeePresets, FeeQuote, FeeWarning, FEE_HISTORY_BLOCKS, FEE_PRESET_PERCENTILES,
@@ -48,7 +51,7 @@ pub use crate::i18n::Localization;
 pub use crate::theme::ThemeManager;
 use eframe::egui;
 pub use screens::{
-    AgentActivityScreen, DashboardScreen, SettingsScreen, TxDetailScreen, WalletScreen,
+    AaScreen, AgentActivityScreen, DashboardScreen, SettingsScreen, TxDetailScreen, WalletScreen,
 };
 use std::sync::Arc;
 
@@ -111,6 +114,7 @@ pub struct App {
     pub tx_detail_screen: TxDetailScreen,
     pub agent_activity_screen: AgentActivityScreen,
     pub settings_screen: SettingsScreen,
+    pub aa_screen: AaScreen,
 }
 
 impl App {
@@ -128,6 +132,7 @@ impl App {
             tx_detail_screen: TxDetailScreen::new(),
             agent_activity_screen: AgentActivityScreen::new(),
             settings_screen: SettingsScreen::new(),
+            aa_screen: AaScreen::new(),
         }
     }
 
@@ -156,6 +161,12 @@ impl App {
             Screen::TxDetail(txid) => self.render_tx_detail_screen(ui, txid),
             Screen::AgentActivity => self.render_agent_activity_screen(ui),
             Screen::Settings => self.render_settings_screen(ui),
+            Screen::Aa => crate::screens::Screen::show(
+                &mut self.aa_screen,
+                ui,
+                &self.theme_manager,
+                &self.localization,
+            ),
         });
 
         // Footer
@@ -170,6 +181,7 @@ impl App {
                 (Screen::Wallet, "wallet-title"),
                 (Screen::Dashboard, "dashboard-title"),
                 (Screen::AgentActivity, "agent-activity-title"),
+                (Screen::Aa, "aa-title"),
                 (Screen::Settings, "settings-title"),
             ];
 
@@ -248,6 +260,7 @@ pub enum Screen {
     Dashboard,
     TxDetail(String),
     AgentActivity,
+    Aa,
     Settings,
 }
 

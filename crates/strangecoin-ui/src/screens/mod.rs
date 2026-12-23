@@ -1,5 +1,6 @@
 //! UI screens for Strangecoin
 
+pub mod aa;
 pub mod agent_activity;
 pub mod dashboard;
 pub mod settings;
@@ -7,6 +8,7 @@ pub mod tx_detail;
 pub mod wallet;
 
 // Re-export screen types
+pub use aa::AaScreen;
 pub use agent_activity::AgentActivityScreen;
 pub use dashboard::DashboardScreen;
 pub use settings::SettingsScreen;

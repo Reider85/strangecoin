@@ -9,10 +9,13 @@ import type {
   FeeView,
   HealthView,
   Page,
+  PaymasterView,
   SearchResponse,
   TipView,
   TxDetail,
   TxSummary,
+  UserOpDetail,
+  UserOpsView,
   WitnessResponse,
 } from '../types';
 
@@ -45,6 +48,9 @@ export interface ExplorerApi {
   contract(address: string): Promise<ContractView>;
   events(query?: EventsQuery): Promise<EventsView>;
   fees(): Promise<FeeView>;
+  userops(cursor?: number, limit?: number): Promise<UserOpsView>;
+  userop(hash: string): Promise<UserOpDetail>;
+  paymaster(address: string, agent?: string): Promise<PaymasterView>;
   search(query: string): Promise<SearchResponse>;
   tip(): Promise<TipView | null>;
   witness(height: number | 'latest'): Promise<WitnessResponse | null>;
@@ -140,6 +146,23 @@ export class ExplorerClient implements ExplorerApi {
 
   fees(): Promise<FeeView> {
     return this.request<FeeView>('fees');
+  }
+
+  userops(cursor?: number, limit?: number): Promise<UserOpsView> {
+    const params = new URLSearchParams();
+    if (cursor !== undefined) params.set('cursor', String(cursor));
+    if (limit !== undefined) params.set('limit', String(limit));
+    return this.request<UserOpsView>('userops', params);
+  }
+
+  userop(hash: string): Promise<UserOpDetail> {
+    return this.request<UserOpDetail>(`userops/${encodeURIComponent(hash)}`);
+  }
+
+  paymaster(address: string, agent?: string): Promise<PaymasterView> {
+    const params = new URLSearchParams();
+    if (agent) params.set('agent', agent);
+    return this.request<PaymasterView>(`paymaster/${encodeURIComponent(address)}`, params);
   }
 
   search(query: string): Promise<SearchResponse> {

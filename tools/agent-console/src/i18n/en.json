@@ -96,5 +96,10 @@
   "escrow.feeQuote": "Fee quote",
   "escrow.feeBase": "Base fee",
   "escrow.feeTip": "Suggested tip",
-  "escrow.feeDeadline": "Quote deadline height"
+  "escrow.feeDeadline": "Quote deadline height",
+  "activity.userops": "UserOp state",
+  "activity.sponsor": "Sponsor",
+  "activity.filterUserop": "UserOp state filter",
+  "playground.submitUserop": "submit_userop (MCP)",
+  "playground.useropHint": "submit_userop requires an explicitly pasted session token"
 }

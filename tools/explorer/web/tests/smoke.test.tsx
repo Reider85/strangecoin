@@ -12,9 +12,15 @@ import { BlockPage } from '../src/pages/BlockPage';
 import { ContractPage } from '../src/pages/ContractPage';
 import { FeesPage } from '../src/pages/FeesPage';
 import { Overview } from '../src/pages/Overview';
+import { PaymasterPage } from '../src/pages/PaymasterPage';
 import { SearchPage } from '../src/pages/SearchPage';
+import { UserOpPage } from '../src/pages/UserOpPage';
+import { UserOpsPage } from '../src/pages/UserOpsPage';
 import { TxPage } from '../src/pages/TxPage';
-import { address, ALICE, block, contract, detail, events, fees, health, HASH, searchResponse, TXID, tx } from './fixtures';
+import {
+  address, ALICE, block, contract, detail, events, fees, health, HASH,
+  OP_HASH, paymaster, PAYMASTER, searchResponse, TXID, tx, userop, userops,
+} from './fixtures';
 
 // Recorded S4-core-P05 response shapes (explorer_api.yaml / types.rs), served over
 // real HTTP so the SPA exercises the full fetch → decode → render path.
@@ -30,6 +36,9 @@ const server = createServer((request, response) => {
   else if (url.pathname.startsWith('/api/v1/contracts/')) body = contract;
   else if (url.pathname === '/api/v1/events') body = events;
   else if (url.pathname === '/api/v1/fees') body = fees;
+  else if (url.pathname === '/api/v1/userops') body = userops;
+  else if (url.pathname.startsWith('/api/v1/userops/')) body = userop;
+  else if (url.pathname.startsWith('/api/v1/paymaster/')) body = paymaster;
   else if (url.pathname === '/api/v1/search') body = searchResponse(url.searchParams.get('q') ?? '');
   response.writeHead(body === null ? 404 : 200, { 'content-type': 'application/json' });
   response.end(JSON.stringify(body));
@@ -54,6 +63,9 @@ afterEach(() => {
 const pages = [
   { name: 'overview', hash: '#/', route: '/', component: Overview, marker: 'Network overview' },
   { name: 'fees', hash: '#/fees', route: '/fees', component: FeesPage, marker: 'Fee market' },
+  { name: 'userops', hash: '#/userops', route: '/userops', component: UserOpsPage, marker: 'UserOp lifecycle' },
+  { name: 'userop', hash: `#/userop/${OP_HASH}`, route: '/userop/:hash', component: UserOpPage, marker: 'UserOperation' },
+  { name: 'paymaster', hash: `#/paymaster/${PAYMASTER}`, route: '/paymaster/:address', component: PaymasterPage, marker: 'Paymaster' },
   { name: 'block', hash: `#/block/${HASH}`, route: '/block/:selector', component: BlockPage, marker: 'Block' },
   { name: 'transaction', hash: `#/tx/${TXID}`, route: '/tx/:txid', component: TxPage, marker: 'Transaction' },
   { name: 'address', hash: `#/address/${ALICE}`, route: '/address/:address', component: AddressPage, marker: '1000' },
@@ -61,7 +73,7 @@ const pages = [
   { name: 'search', hash: '#/search?q=50', route: '/search', component: SearchPage, marker: 'Block' },
 ];
 
-describe('seven-page HTTP smoke against recorded REST responses', () => {
+describe('ten-page HTTP smoke against recorded REST responses', () => {
   for (const page of pages) {
     it(`${page.name}: fetch → decode → render`, async () => {
       window.location.hash = page.hash;

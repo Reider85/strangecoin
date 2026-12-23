@@ -7,10 +7,14 @@ import type {
   FeeView,
   HealthView,
   Page,
+  PaymasterView,
   SearchResponse,
   TipView,
   TxDetail,
   TxSummary,
+  UserOpDetail,
+  UserOpView,
+  UserOpsView,
   WitnessResponse,
 } from '../src/types';
 
@@ -63,6 +67,62 @@ export const detail: TxDetail = {
     miner_tip: 84000,
     available: true,
   },
+  sponsor: null,
+};
+
+export const OP_HASH = `0x${'c'.repeat(64)}`;
+export const PAYMASTER = 'sc1paymaster';
+
+export const userOpRow: UserOpView = {
+  hash: OP_HASH,
+  sender: ALICE,
+  nonce: 7,
+  max_fee_per_gas: 516,
+  max_priority_fee_per_gas: 4,
+  state: 'pooled',
+  height: 50,
+  reason: null,
+  sponsor: PAYMASTER,
+  receipt_available: false,
+};
+
+export const userops: UserOpsView = {
+  items: [
+    userOpRow,
+    { ...userOpRow, state: 'rejected', height: 49, reason: 'QuotaExceeded', sponsor: null },
+  ],
+  next_cursor: null,
+  limit: 20,
+  source: 'pool+lifecycle',
+  historical_available: true,
+};
+
+export const userop: UserOpDetail = {
+  hash: OP_HASH,
+  pool: userOpRow,
+  lifecycle: [
+    { ...userOpRow, state: 'submitted', height: 49 },
+    userOpRow,
+  ],
+  receipt: null,
+  sponsor: { sponsored: true, paymaster: PAYMASTER, op_hash: OP_HASH },
+  historical_available: true,
+};
+
+export const paymaster: PaymasterView = {
+  address: PAYMASTER,
+  contract: PAYMASTER,
+  enabled: true,
+  deposit_floor: 1000,
+  quota_window_blocks: 2016,
+  per_agent_quota: 10,
+  agent: ALICE,
+  agent_deposit: 5000,
+  quota_used: 2,
+  policy_available: true,
+  deposit_available: true,
+  quota_available: true,
+  source: 'chain+config',
 };
 
 export const fees: FeeView = {
@@ -160,6 +220,9 @@ export function fixtureApi(withRpc = true): ExplorerApi {
     contract: async () => contract,
     events: async (_query?: EventsQuery) => events,
     fees: async () => fees,
+    userops: async () => userops,
+    userop: async () => userop,
+    paymaster: async () => paymaster,
     search: async (query) => searchResponse(query),
     tip: async () => tip,
     witness: async () => witness,

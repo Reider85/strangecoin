@@ -22,9 +22,11 @@ describe('generated MCP catalogue (sdk/catalog/catalog.json)', () => {
     expect(catalog.resources).toHaveLength(7);
   });
 
-  it('marks submit_tx as a session-bound write tool', () => {
-    const submit = catalog.tools.find((tool) => tool.name === 'submit_tx')!;
-    expect(JSON.stringify(submit.inputSchema)).toContain('session_token');
+  it('marks submit_tx and submit_userop as session-bound write tools', () => {
+    for (const name of ['submit_tx', 'submit_userop']) {
+      const submit = catalog.tools.find((tool) => tool.name === name)!;
+      expect(JSON.stringify(submit.inputSchema), `${name} schema`).toContain('session_token');
+    }
   });
 
   it('builds the SSE snippet only from runtime config', () => {

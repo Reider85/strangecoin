@@ -1,13 +1,14 @@
 //! GET handlers. Every function is a pure projection of `ChainBackend`
 //! reads — no clock, no RNG, no write path.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde_json::Value;
+use strangecoin_core::aa::{decode_bundle, paymaster_address, user_op_hash, UserOperation};
 use strangecoin_core::economics::fee_market::{
     decompose_fee, effective_gas_price, tx_gas_limit, FEE_HISTORY_BLOCKS,
     FEE_MARKET_CONSENSUS_VERSION,
@@ -18,7 +19,8 @@ use strangecoin_core::vm::{Receipt, TxStatus, BLOCK_GAS_LIMIT};
 
 use super::types::*;
 use super::{
-    ApiError, ApiResult, ExplorerConfig, ExplorerState, HARD_MAX_LIMIT, MAX_CALL_DATA_BYTES,
+    ApiError, ApiResult, ExplorerConfig, ExplorerState, UserOpLifecycleRow, HARD_MAX_LIMIT,
+    MAX_CALL_DATA_BYTES,
 };
 use crate::backend::BackendError;
 use crate::event_index::{EventQuery, IndexedLog};
@@ -349,6 +351,238 @@ pub async fn transaction(
         receipt,
         receipt_available,
         fee_breakdown: breakdown,
+        sponsor: sponsor_from_tx(&tx),
+    }))
+}
+
+/// Derive a sponsor badge from real EntryPoint `0x08` bundle calldata
+/// (S5-ui-P02 / ADR-0024 Amendment G). Never fabricates a badge.
+fn sponsor_from_tx(tx: &Transaction) -> Option<SponsorBadge> {
+    let Transaction::Call(call) = tx else {
+        return None;
+    };
+    if call.to != "0x08" {
+        return None;
+    }
+    let ops = decode_bundle(&call.data).ok()?;
+    let (op, paymaster) = ops
+        .iter()
+        .find_map(|op| paymaster_address(op).map(|paymaster| (op, paymaster)))?;
+    Some(SponsorBadge {
+        sponsored: true,
+        paymaster: Some(paymaster),
+        op_hash: Some(format!("0x{}", hex::encode(user_op_hash(op)))),
+    })
+}
+
+fn enrich_lifecycle_row(state: &ExplorerState, row: &UserOpLifecycleRow) -> UserOpView {
+    let id = decode_hash(&row.hash).ok();
+    let op = id.and_then(|bytes| state.backend.user_op_by_hash(&bytes));
+    UserOpView {
+        hash: row.hash.clone(),
+        sender: row
+            .sender
+            .clone()
+            .or_else(|| op.as_ref().map(|o| o.sender.clone())),
+        nonce: row.nonce.or_else(|| op.as_ref().map(|o| o.nonce)),
+        max_fee_per_gas: op.as_ref().map(|o| o.max_fee_per_gas).unwrap_or(0),
+        max_priority_fee_per_gas: op.as_ref().map(|o| o.max_priority_fee_per_gas).unwrap_or(0),
+        state: row.state,
+        height: row.height,
+        reason: row.reason.clone(),
+        sponsor: op.as_ref().and_then(paymaster_address),
+        receipt_available: id
+            .and_then(|bytes| state.backend.user_op_receipt(&bytes))
+            .is_some(),
+    }
+}
+
+fn lifecycle_snapshot(state: &ExplorerState) -> Vec<UserOpLifecycleRow> {
+    state
+        .lifecycle
+        .lock()
+        .map(|rows| rows.clone())
+        .unwrap_or_default()
+}
+
+/// `GET /api/v1/userops?cursor=&limit=` — pooled UserOps plus bounded lifecycle
+/// digest (S5-ui-P02 / ADR-0024 Amendment G).
+pub async fn userops(
+    State(state): State<ExplorerState>,
+    Query(params): Query<Params>,
+) -> ApiResult<Json<UserOpsView>> {
+    let limit = parse_limit(&params, &state.config)?;
+    let cursor = parse_u64_param(&params, "cursor")?.unwrap_or(0);
+    let tip = state.backend.tip_height().unwrap_or(0);
+    let lifecycle = lifecycle_snapshot(&state);
+    let mut rows: BTreeMap<(String, &'static str, u64, Option<String>), UserOpView> =
+        BTreeMap::new();
+    for row in &lifecycle {
+        let view = enrich_lifecycle_row(&state, row);
+        rows.insert(
+            (
+                view.hash.clone(),
+                view.state,
+                view.height,
+                view.reason.clone(),
+            ),
+            view,
+        );
+    }
+    let mut pooled: Vec<UserOpView> = state
+        .backend
+        .user_op_pool_entries()
+        .iter()
+        .map(|op| user_op_view(op, "pooled", tip, None, &state))
+        .collect();
+    pooled.sort_by(|a, b| a.hash.cmp(&b.hash));
+    for view in pooled {
+        let key = (
+            view.hash.clone(),
+            view.state,
+            view.height,
+            view.reason.clone(),
+        );
+        rows.entry(key).or_insert(view);
+    }
+    let mut items: Vec<UserOpView> = rows.into_values().collect();
+    items.sort_by(|a, b| {
+        b.height
+            .cmp(&a.height)
+            .then_with(|| a.hash.cmp(&b.hash))
+            .then_with(|| a.state.cmp(&b.state))
+    });
+    let start = (cursor as usize).min(items.len());
+    let end = start.saturating_add(limit).min(items.len());
+    let page = items[start..end].to_vec();
+    let next_cursor = (end < items.len()).then_some(end as u64);
+    Ok(Json(UserOpsView {
+        items: page,
+        next_cursor,
+        limit,
+        source: if lifecycle.is_empty() {
+            "pool-only"
+        } else {
+            "pool+lifecycle"
+        },
+        historical_available: !lifecycle.is_empty(),
+    }))
+}
+
+fn user_op_view(
+    op: &UserOperation,
+    state: &'static str,
+    height: u64,
+    reason: Option<String>,
+    backend: &ExplorerState,
+) -> UserOpView {
+    let bytes = user_op_hash(op);
+    UserOpView {
+        hash: hex_data(&bytes),
+        sender: Some(op.sender.clone()),
+        nonce: Some(op.nonce),
+        max_fee_per_gas: op.max_fee_per_gas,
+        max_priority_fee_per_gas: op.max_priority_fee_per_gas,
+        state,
+        height,
+        reason,
+        sponsor: paymaster_address(op),
+        receipt_available: backend.backend.user_op_receipt(&bytes).is_some(),
+    }
+}
+
+/// `GET /api/v1/userops/{hash}` — one UserOperation's pool entry, lifecycle and
+/// tip-only receipt (S5-ui-P02 / ADR-0024 Amendment G).
+pub async fn userop_detail(
+    State(state): State<ExplorerState>,
+    Path(hash_hex): Path<String>,
+) -> ApiResult<Json<UserOpDetail>> {
+    let id = decode_hash(&hash_hex)?;
+    let normalized = hex_data(&id);
+    let tip = state.backend.tip_height().unwrap_or(0);
+    let pool = state
+        .backend
+        .user_op_by_hash(&id)
+        .map(|op| user_op_view(&op, "pooled", tip, None, &state));
+    let lifecycle: Vec<UserOpView> = lifecycle_snapshot(&state)
+        .iter()
+        .filter(|row| row.hash.eq_ignore_ascii_case(&normalized))
+        .map(|row| enrich_lifecycle_row(&state, row))
+        .collect();
+    let raw_receipt = state.backend.user_op_receipt(&id);
+    let receipt = raw_receipt.as_ref().map(|r| TipReceipt {
+        status: status_str(r.status),
+        gas_used: r.gas_used,
+        log_count: r.logs.len(),
+    });
+    if pool.is_none() && lifecycle.is_empty() && raw_receipt.is_none() {
+        return Err(ApiError::not_found("user operation not found"));
+    }
+    let sponsor = pool.as_ref().and_then(|view| {
+        view.sponsor.as_ref().map(|paymaster| SponsorBadge {
+            sponsored: true,
+            paymaster: Some(paymaster.clone()),
+            op_hash: Some(view.hash.clone()),
+        })
+    });
+    let historical_available = !lifecycle.is_empty();
+    Ok(Json(UserOpDetail {
+        hash: normalized,
+        pool,
+        lifecycle,
+        receipt,
+        sponsor,
+        historical_available,
+    }))
+}
+
+/// `GET /api/v1/paymaster/{address}?agent=` — chain deposit and node-local
+/// policy/quota with explicit availability flags (ADR-0024 Amendment G).
+pub async fn paymaster(
+    State(state): State<ExplorerState>,
+    Path(address): Path<String>,
+    Query(params): Query<Params>,
+) -> ApiResult<Json<PaymasterView>> {
+    let agent = params
+        .get("agent")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let Some(policy) = state.backend.paymaster_policy(agent.as_deref()) else {
+        return Ok(Json(PaymasterView {
+            address,
+            contract: None,
+            enabled: false,
+            deposit_floor: 0,
+            quota_window_blocks: 0,
+            per_agent_quota: 0,
+            agent,
+            agent_deposit: None,
+            quota_used: None,
+            policy_available: false,
+            deposit_available: false,
+            quota_available: false,
+            source: "unavailable",
+        }));
+    };
+    let source = if policy.agent_deposit.is_some() {
+        "chain+config"
+    } else {
+        "config-only"
+    };
+    Ok(Json(PaymasterView {
+        address,
+        contract: Some(policy.contract),
+        enabled: policy.enabled,
+        deposit_floor: policy.deposit_floor,
+        quota_window_blocks: policy.quota_window_blocks,
+        per_agent_quota: policy.per_agent_quota,
+        agent: policy.agent,
+        agent_deposit: policy.agent_deposit,
+        quota_used: policy.quota_used,
+        policy_available: true,
+        deposit_available: policy.agent_deposit.is_some(),
+        quota_available: policy.quota_used.is_some(),
+        source,
     }))
 }
 

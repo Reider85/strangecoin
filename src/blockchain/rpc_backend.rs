@@ -6,8 +6,8 @@
 //! consensus rule is touched here.
 
 use strangecoin_api::backend::{
-    BackendError, ChainBackend, ChainEvent, ConfirmedTx, EmissionInfo, ScipStatus, SealedStatus,
-    ValidatorDepositView, ValidatorSetInfo,
+    BackendError, ChainBackend, ChainEvent, ConfirmedTx, EmissionInfo, PaymasterPolicyView,
+    ScipStatus, SealedStatus, ValidatorDepositView, ValidatorSetInfo,
 };
 use strangecoin_core::consensus::{u256_div, u256_from_u64, u256_mul_sat};
 use strangecoin_core::economics::emission::{
@@ -238,6 +238,21 @@ impl ChainBackend for BlockchainFacade {
                     NodeEvent::TailEmissionActivated { activation_height } => {
                         Some(ChainEvent::TailEmissionActivated { activation_height })
                     }
+                    NodeEvent::UserOpLifecycle {
+                        hash_hex,
+                        state,
+                        height,
+                        sender,
+                        nonce,
+                        reason,
+                    } => Some(ChainEvent::UserOpLifecycle {
+                        hash_hex,
+                        state,
+                        height,
+                        sender,
+                        nonce,
+                        reason,
+                    }),
                     _ => None,
                 };
                 if let Some(event) = converted {
@@ -381,6 +396,35 @@ impl ChainBackend for BlockchainFacade {
         (amount > 0).then(|| ValidatorDepositView {
             validator: validator.to_string(),
             amount,
+        })
+    }
+
+    fn paymaster_policy(&self, agent: Option<&str>) -> Option<PaymasterPolicyView> {
+        let snapshot = BlockchainFacade::paymaster_policy(self)?;
+        let config = snapshot.config;
+        let height = self.tip_height().unwrap_or(0);
+        let (agent_deposit, quota_used) = match agent {
+            Some(address) => {
+                let deposit = BlockchainFacade::paymaster_deposit(self, &config.contract, address);
+                let used = snapshot
+                    .quota
+                    .used(address, height, config.quota_window_blocks)
+                    .ok();
+                (Some(deposit), used)
+            }
+            None => (None, None),
+        };
+        Some(PaymasterPolicyView {
+            contract: config.contract,
+            enabled: config.enabled,
+            deposit_floor: config.deposit_floor,
+            quota_window_blocks: config.quota_window_blocks,
+            per_agent_quota: config.per_agent_quota,
+            max_gas_per_op: config.max_gas_per_op,
+            rate_limit_per_minute: config.rate_limit_per_minute,
+            agent: agent.map(str::to_string),
+            agent_deposit,
+            quota_used,
         })
     }
 

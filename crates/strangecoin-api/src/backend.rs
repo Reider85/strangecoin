@@ -299,6 +299,33 @@ pub enum ChainEvent {
     /// SCIP-4 activated tail emission (S5-core-P02 / ADR-0038). Published
     /// once at the activation height, height-derived only.
     TailEmissionActivated { activation_height: u64 },
+    /// S5-ui-P02 / S5-mcp-P02: a real UserOp admission/bundle/receipt state
+    /// transition. Height-derived only; mirrors `NodeEvent::UserOpLifecycle`.
+    UserOpLifecycle {
+        hash_hex: String,
+        state: String,
+        height: u64,
+        sender: Option<String>,
+        nonce: Option<u64>,
+        reason: Option<String>,
+    },
+}
+
+/// S5-ui-P02 (ADR-0024 Amendment G): node-local paymaster policy and optional
+/// per-agent on-chain deposit/quota. Policy is operator config, never chain
+/// state; the explorer flags them separately.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PaymasterPolicyView {
+    pub contract: String,
+    pub enabled: bool,
+    pub deposit_floor: u64,
+    pub quota_window_blocks: u64,
+    pub per_agent_quota: u64,
+    pub max_gas_per_op: u64,
+    pub rate_limit_per_minute: u64,
+    pub agent: Option<String>,
+    pub agent_deposit: Option<u64>,
+    pub quota_used: Option<u64>,
 }
 
 /// Deterministic `sc_getScipStatus` snapshot (S5-core-P01). Work values are
@@ -483,6 +510,13 @@ pub trait ChainBackend: Send + Sync {
     fn validator_deposit(&self, _validator: &str) -> Option<ValidatorDepositView> {
         None
     }
+
+    /// S5-ui-P02 (ADR-0024 Amendment G): node-local `[paymaster]` policy plus
+    /// optional per-agent on-chain deposit / height-window quota. Default =
+    /// honest "not available" for backends without paymaster wiring.
+    fn paymaster_policy(&self, _agent: Option<&str>) -> Option<PaymasterPolicyView> {
+        None
+    }
 }
 
 /// S5-core-P04 lifecycle status of a sealed transaction, derived from the
@@ -514,6 +548,10 @@ pub struct MockChainBackend {
     pub submitted: std::sync::Mutex<Vec<[u8; 32]>>,
     /// Gas price returned by `eth_gasPrice` (fixed until Stage 5).
     pub price: u64,
+    /// S5-ui-P02: deterministic UserOp pool and tip receipts for tests.
+    pub user_ops: Vec<strangecoin_core::aa::UserOperation>,
+    pub user_op_receipts: std::collections::HashMap<[u8; 32], Receipt>,
+    pub paymaster: Option<PaymasterPolicyView>,
     event_tx: broadcast::Sender<ChainEvent>,
 }
 
@@ -531,6 +569,9 @@ impl Default for MockChainBackend {
             witnesses: std::collections::HashMap::new(),
             submitted: std::sync::Mutex::new(Vec::new()),
             price: 0,
+            user_ops: Vec::new(),
+            user_op_receipts: std::collections::HashMap::new(),
+            paymaster: None,
             event_tx,
         }
     }
@@ -694,5 +735,27 @@ impl ChainBackend for MockChainBackend {
             validator: validator.to_string(),
             amount,
         })
+    }
+
+    fn user_op_by_hash(&self, hash: &[u8; 32]) -> Option<strangecoin_core::aa::UserOperation> {
+        self.user_ops.iter().find(|op| &op.hash() == hash).cloned()
+    }
+
+    fn user_op_receipt(&self, hash: &[u8; 32]) -> Option<Receipt> {
+        self.user_op_receipts.get(hash).cloned()
+    }
+
+    fn user_op_pool_entries(&self) -> Vec<strangecoin_core::aa::UserOperation> {
+        self.user_ops.clone()
+    }
+
+    fn paymaster_policy(&self, agent: Option<&str>) -> Option<PaymasterPolicyView> {
+        let mut view = self.paymaster.clone()?;
+        view.agent = agent.map(str::to_string);
+        if agent.is_some() {
+            view.agent_deposit = view.agent_deposit.or(Some(0));
+            view.quota_used = view.quota_used.or(Some(0));
+        }
+        Some(view)
     }
 }

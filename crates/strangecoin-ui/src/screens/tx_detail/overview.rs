@@ -81,6 +81,12 @@ impl OverviewPanel {
                     .color(colors.text_secondary.as_egui()),
             );
         }
+        if let Some(sponsor) = &overview.sponsor {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(loc.tx_detail_sponsor()).strong());
+                ui.label(sponsor);
+            });
+        }
 
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(loc.tx_detail_status()).strong());
@@ -131,6 +137,7 @@ impl OverviewPanel {
             ("tx-detail-fee-burned", loc.tx_detail_fee_burned()),
             ("tx-detail-fee-tip", loc.tx_detail_fee_tip()),
             ("tx-detail-fee-base", loc.tx_detail_fee_base()),
+            ("tx-detail-sponsor", loc.tx_detail_sponsor()),
         ] {
             probes.push(WidgetProbe::non_interactive(
                 WidgetMeta::new(id, "status", label),

@@ -49,6 +49,30 @@ pub fn decode_address(s: &str) -> Result<(PublicKey, u32), CoreError> {
     Ok((pk, network_id))
 }
 
+/// Decode any network-bound bech32m address (33-byte EOA pubkey or 32-byte
+/// contract payload), verifying both HRP and checksum. Used by UI/API adapters
+/// that must accept contract targets as well as EOA addresses.
+pub fn decode_any_address(s: &str, network_id: u32) -> Result<Vec<u8>, CoreError> {
+    let expected = hrp_for_network(network_id)?;
+    let (hrp, data) = decode(s).map_err(|err| CoreError::InvalidAddressFormat {
+        reason: format!("invalid bech32m address: {err}"),
+    })?;
+    if hrp.as_str() != expected {
+        return Err(CoreError::InvalidAddressFormat {
+            reason: format!(
+                "address HRP `{}` does not match network {network_id}",
+                hrp.as_str()
+            ),
+        });
+    }
+    if data.len() != 32 && data.len() != 33 {
+        return Err(CoreError::InvalidAddressFormat {
+            reason: format!("address payload must be 32 or 33 bytes, got {}", data.len()),
+        });
+    }
+    Ok(data)
+}
+
 /// Deterministic contract address derivation (S1.5-P08): the address of the
 /// contract deployed by `creator_addr` at nonce `nonce` is the bech32m encoding
 /// of `blake3("sc-contract-addr" || creator || nonce)` with the network HRP.

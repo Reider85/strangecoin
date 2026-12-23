@@ -1,4 +1,5 @@
 import { createSignal, For, Show } from 'solid-js';
+import { catalog } from '../catalog';
 import { useApi } from '../api/context';
 import { ApiFailure } from '../api/client';
 import { ErrorBox, Notice, Section } from '../components/ui';
@@ -23,7 +24,8 @@ const WRITE_METHODS = [
   'agent_getSponsorships',
   'agent_revokeSponsorship',
 ];
-const METHODS = [...READ_METHODS, ...WRITE_METHODS];
+const SUBMIT_USEROP = catalog.tools.find((tool) => tool.name === 'submit_userop')?.name ?? 'submit_userop';
+const METHODS = [...READ_METHODS, ...WRITE_METHODS, SUBMIT_USEROP];
 
 function describe(err: unknown): string {
   return err instanceof ApiFailure ? `${err.code}: ${err.message}` : String(err);
@@ -82,8 +84,9 @@ export function Playground() {
     setError(null);
     setResult(null);
     const selected = method();
-    if (WRITE_METHODS.includes(selected) && manualBearer().trim().length === 0) {
-      setError(t('playground.warning'));
+    const isWrite = WRITE_METHODS.includes(selected) || selected === SUBMIT_USEROP;
+    if (isWrite && manualBearer().trim().length === 0) {
+      setError(selected === SUBMIT_USEROP ? t('playground.useropHint') : t('playground.warning'));
       return;
     }
     let parsed: Record<string, unknown>;
@@ -96,8 +99,10 @@ export function Playground() {
     }
     setBusy(true);
     try {
-      const token = WRITE_METHODS.includes(selected) ? manualBearer().trim() : bearer();
-      const response = await api.agentCall(selected, parsed, token);
+      const token = isWrite ? manualBearer().trim() : bearer();
+      const response = selected === SUBMIT_USEROP
+        ? await api.mcpToolCall(selected, parsed, token)
+        : await api.agentCall(selected, parsed, token);
       setResult(JSON.stringify(response, null, 2));
     } catch (err) {
       setError(describe(err));

@@ -25,7 +25,7 @@ use axum::{Json, Router};
 use tower_http::cors::CorsLayer;
 use tracing::info;
 
-use crate::backend::ChainBackend;
+use crate::backend::{ChainBackend, ChainEvent};
 use crate::event_index::{EventLogIndex, UnavailableEventIndex};
 use crate::rate_limit::{TokenBucketConfig, TokenBucketRateLimiter};
 
@@ -45,6 +45,8 @@ pub const DEFAULT_SCAN_BLOCKS: u64 = 1_000;
 /// Maximum decoded calldata bytes accepted by the read-only `call` proxy.
 /// Bounded before hex decoding (fail-closed before allocation/VM work).
 pub const MAX_CALL_DATA_BYTES: usize = 2 * 1024;
+/// Bounded in-memory `ChainEvent::UserOpLifecycle` digest (S5-ui-P02).
+pub const MAX_USEROP_LIFECYCLE_ROWS: usize = 256;
 
 /// Route inventory — the single source of truth checked against
 /// `docs/spec/explorer_api.yaml` by `tests/explorer_openapi_sync.rs`.
@@ -57,6 +59,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("/api/v1/contracts/{address}/call", "GET"),
     ("/api/v1/events", "GET"),
     ("/api/v1/fees", "GET"),
+    ("/api/v1/userops", "GET"),
+    ("/api/v1/userops/{hash}", "GET"),
+    ("/api/v1/paymaster/{address}", "GET"),
     ("/api/v1/search", "GET"),
     ("/health", "GET"),
 ];
@@ -129,8 +134,21 @@ pub struct ExplorerState {
     /// Historical event-log source. Without a live indexer this fails closed
     /// and the events handler degrades to tip receipts with `source: "tip-only"`.
     pub events: Arc<dyn EventLogIndex>,
+    /// Bounded height-keyed UserOp lifecycle digest, fed by `ChainEvent`.
+    pub lifecycle: Arc<Mutex<Vec<UserOpLifecycleRow>>>,
     /// Injected clock edge — wall clock in production, a fixed value in tests.
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+}
+
+/// One deterministic row of the bounded lifecycle digest.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct UserOpLifecycleRow {
+    pub hash: String,
+    pub state: &'static str,
+    pub height: u64,
+    pub sender: Option<String>,
+    pub nonce: Option<u64>,
+    pub reason: Option<String>,
 }
 
 impl ExplorerState {
@@ -161,6 +179,7 @@ impl ExplorerState {
             limiter: Arc::new(Mutex::new(TokenBucketRateLimiter::new(bucket_config))),
             config: Arc::new(config),
             events: Arc::new(UnavailableEventIndex),
+            lifecycle: Arc::new(Mutex::new(Vec::new())),
             now_ms: Arc::new(clock),
         }
     }
@@ -169,6 +188,68 @@ impl ExplorerState {
     /// existing constructors: without it, events fail closed to tip-only.
     pub fn with_events(mut self, events: Arc<dyn EventLogIndex>) -> Self {
         self.events = events;
+        self
+    }
+
+    /// Fold one `ChainEvent` into the bounded lifecycle digest. Pure and
+    /// deterministic: no wall clock, dedup by `(hash, state, height, reason)`.
+    pub fn record_chain_event(&self, event: ChainEvent) {
+        let ChainEvent::UserOpLifecycle {
+            hash_hex,
+            state,
+            height,
+            sender,
+            nonce,
+            reason,
+        } = event
+        else {
+            return;
+        };
+        let state = match state.as_str() {
+            "submitted" => "submitted",
+            "pooled" => "pooled",
+            "bundled" => "bundled",
+            "included" => "included",
+            "rejected" => "rejected",
+            _ => return,
+        };
+        let row = UserOpLifecycleRow {
+            hash: hash_hex,
+            state,
+            height,
+            sender,
+            nonce,
+            reason,
+        };
+        if let Ok(mut rows) = self.lifecycle.lock() {
+            let key = (row.hash.clone(), row.state, row.height, row.reason.clone());
+            let exists = rows
+                .iter()
+                .any(|old| (old.hash.clone(), old.state, old.height, old.reason.clone()) == key);
+            if !exists {
+                rows.push(row);
+                rows.sort_by(|a, b| {
+                    a.height
+                        .cmp(&b.height)
+                        .then_with(|| a.hash.cmp(&b.hash))
+                        .then_with(|| a.state.cmp(&b.state))
+                });
+                if rows.len() > MAX_USEROP_LIFECYCLE_ROWS {
+                    let excess = rows.len() - MAX_USEROP_LIFECYCLE_ROWS;
+                    rows.drain(..excess);
+                }
+            }
+        }
+    }
+
+    /// Attach the node's `ChainEvent` stream to the lifecycle digest (S5-ui-P02).
+    pub fn with_chain_events(self, mut rx: tokio::sync::mpsc::Receiver<ChainEvent>) -> Self {
+        let state = self.clone();
+        tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                state.record_chain_event(event);
+            }
+        });
         self
     }
 
@@ -270,6 +351,13 @@ impl ExplorerServer {
         self
     }
 
+    /// Attach the node's `ChainEvent` stream to the UserOp lifecycle digest.
+    pub fn with_chain_events(self, rx: tokio::sync::mpsc::Receiver<ChainEvent>) -> Self {
+        ExplorerServer {
+            state: self.state.with_chain_events(rx),
+        }
+    }
+
     pub fn state(&self) -> &ExplorerState {
         &self.state
     }
@@ -320,6 +408,9 @@ pub fn explorer_router(state: ExplorerState) -> Router {
         )
         .route("/api/v1/events", get(handlers::events))
         .route("/api/v1/fees", get(handlers::fees))
+        .route("/api/v1/userops", get(handlers::userops))
+        .route("/api/v1/userops/{hash}", get(handlers::userop_detail))
+        .route("/api/v1/paymaster/{address}", get(handlers::paymaster))
         .route("/api/v1/search", get(handlers::search))
         .route("/health", get(handlers::health))
         .layer(middleware::from_fn_with_state(

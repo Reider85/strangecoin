@@ -9,13 +9,19 @@ import { BlockPage } from '../src/pages/BlockPage';
 import { ContractPage } from '../src/pages/ContractPage';
 import { FeesPage } from '../src/pages/FeesPage';
 import { Overview } from '../src/pages/Overview';
+import { PaymasterPage } from '../src/pages/PaymasterPage';
 import { SearchPage } from '../src/pages/SearchPage';
+import { UserOpPage } from '../src/pages/UserOpPage';
+import { UserOpsPage } from '../src/pages/UserOpsPage';
 import { TxPage } from '../src/pages/TxPage';
-import { ALICE, fixtureApi, HASH, TXID } from './fixtures';
+import { ALICE, fixtureApi, HASH, OP_HASH, PAYMASTER, TXID } from './fixtures';
 
 const pages = [
   { name: 'overview', hash: '#/', route: '/', component: Overview },
   { name: 'fees', hash: '#/fees', route: '/fees', component: FeesPage },
+  { name: 'userops', hash: '#/userops', route: '/userops', component: UserOpsPage },
+  { name: 'userop', hash: `#/userop/${OP_HASH}`, route: '/userop/:hash', component: UserOpPage },
+  { name: 'paymaster', hash: `#/paymaster/${PAYMASTER}`, route: '/paymaster/:address', component: PaymasterPage },
   { name: 'block', hash: `#/block/${HASH}`, route: '/block/:selector', component: BlockPage },
   { name: 'transaction', hash: `#/tx/${TXID}`, route: '/tx/:txid', component: TxPage },
   { name: 'address', hash: `#/address/${ALICE}`, route: '/address/:address', component: AddressPage },

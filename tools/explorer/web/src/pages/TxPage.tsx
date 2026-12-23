@@ -1,4 +1,4 @@
-import { useParams } from '@solidjs/router';
+import { A, useParams } from '@solidjs/router';
 import { createResource, For, Show } from 'solid-js';
 import { eventsForTx } from '../api/client';
 import { useApi } from '../api/context';
@@ -42,6 +42,9 @@ export function TxPage() {
                   <Field label={t('tx.nonce')} value={data.nonce} />
                   <Field label={t('tx.gasLimit')} value={data.gas_limit} />
                   <Field label={t('tx.input')} value={<Mono value={data.input || '0x'} />} mono />
+                  <Show when={data.sponsor?.sponsored}>
+                    <Field label={t('tx.sponsor')} value={<A href={`/paymaster/${encodeURIComponent(data.sponsor!.paymaster ?? '')}`}>{data.sponsor!.paymaster}</A>} />
+                  </Show>
                 </dl>
               </Section>
 

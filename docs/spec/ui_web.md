@@ -6,9 +6,11 @@
 
 ## 1. Scope
 
-Six browser pages over the read-only explorer REST API and, optionally, the
-JSON-RPC `sc_*` surface. Desktop egui UI is unaffected (`ADR-0031` remains
-authoritative there). No consensus or backend changes are part of this prompt.
+Ten browser pages over the read-only explorer REST API and, optionally, the
+JSON-RPC `sc_*` surface (6 pages in S4-ui-P01, `#/fees` in S5-ui-P01,
+`#/userops`, `#/userop/:hash`, `#/paymaster/:address` in S5-ui-P02). Desktop
+egui UI is unaffected (`ADR-0031` remains authoritative there). No consensus
+or backend changes are part of this prompt.
 
 ## 2. Routes and data sources
 
@@ -19,7 +21,14 @@ authoritative there). No consensus or backend changes are part of this prompt.
 | `#/tx/<txid>` | detail, receipt, tip-only events, witness | `GET /api/v1/txs/{txid}`, `GET /api/v1/events?limit=100`, optional `sc_getWitness` |
 | `#/address/<addr>` | balance, nonce, type, bounded history | `GET /api/v1/addresses/{addr}` |
 | `#/contract/<addr>` | code size/hash, storage root, ABI/verification markers | `GET /api/v1/contracts/{addr}` |
+| `#/fees` | EIP-1559 fee history, presets, burn/tip split, gas gauge | `GET /api/v1/fees`, `GET /api/v1/blocks?limit=1` (S5-ui-P01) |
+| `#/userops` | pooled UserOps + height-keyed lifecycle, sponsor column | `GET /api/v1/userops` (S5-ui-P02 / ADR-0024 Am.G) |
+| `#/userop/<hash>` | lifecycle rows, pool entry, tip receipt, sponsor | `GET /api/v1/userops/{hash}` |
+| `#/paymaster/<address>` | deposit, floor, quota, policy availability flags | `GET /api/v1/paymaster/{address}` |
 | `#/search?q=<q>` | txid/height/hash/address hit | `GET /api/v1/search?q=` |
+
+`TxDetail.sponsor` (sponsor badge) is derived strictly from real EntryPoint
+`0x08` bundle paymaster data; absent data produces no badge, never a stub.
 
 `SearchHit.url` deep links from the backend are used verbatim (with the hash
 router prefix). A `0x`-prefixed block hash is stripped by

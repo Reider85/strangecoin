@@ -96,5 +96,10 @@
   "escrow.feeQuote": "Котировка комиссии",
   "escrow.feeBase": "Базовая комиссия",
   "escrow.feeTip": "Рекомендуемая награда",
-  "escrow.feeDeadline": "Высота истечения котировки"
+  "escrow.feeDeadline": "Высота истечения котировки",
+  "activity.userops": "Состояние UserOp",
+  "activity.sponsor": "Спонсор",
+  "activity.filterUserop": "Фильтр состояния UserOp",
+  "playground.submitUserop": "submit_userop (MCP)",
+  "playground.useropHint": "submit_userop требует явно вставленного токена сессии"
 }

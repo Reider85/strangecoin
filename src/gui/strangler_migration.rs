@@ -12,8 +12,8 @@ use std::time::SystemTime;
 use tracing::{debug, error, info, warn};
 
 use crate::api::{
-    InProcessAgentActivityBackend, InProcessDashboardBackend, InProcessSettingsBackend,
-    InProcessTxDetailBackend, InProcessWalletBackend,
+    InProcessAaBackend, InProcessAgentActivityBackend, InProcessDashboardBackend,
+    InProcessSettingsBackend, InProcessTxDetailBackend, InProcessWalletBackend,
 };
 use crate::error::StrangecoinError;
 use crate::events::NodeEvent;
@@ -22,9 +22,9 @@ use strangecoin_wallet::Wallet;
 
 use strangecoin_ui::theme::Theme;
 use strangecoin_ui::{
-    AgentActivityBackend, AgentActivityScreen, DashboardBackend, DashboardScreen, Localization,
-    SettingsBackend, SettingsScreen, ThemeManager, TxDetailBackend, TxDetailScreen, WalletBackend,
-    WalletScreen,
+    AaBackend, AaScreen, AgentActivityBackend, AgentActivityScreen, DashboardBackend,
+    DashboardScreen, Localization, SettingsBackend, SettingsScreen, ThemeManager, TxDetailBackend,
+    TxDetailScreen, WalletBackend, WalletScreen,
 };
 
 /// Strangler migration launcher for UI
@@ -42,6 +42,7 @@ pub struct StranglerLauncher {
     pub tx_detail_screen: TxDetailScreen,
     pub agent_activity_screen: AgentActivityScreen,
     pub settings_screen: SettingsScreen,
+    pub aa_screen: AaScreen,
     pub mining_status: Arc<Mutex<MiningStatus>>,
     pub mining_progress: Arc<Mutex<Option<String>>>,
     pub progress_rx: Option<mpsc::Receiver<String>>,
@@ -57,6 +58,8 @@ pub struct StranglerLauncher {
     /// UI-P05: in-process data sources for the agent activity / settings screens.
     pub agent_activity_backend: Arc<InProcessAgentActivityBackend>,
     pub settings_backend: Arc<InProcessSettingsBackend>,
+    /// S5-ui-P02: wallet-side AA UX adapter (real devnet contract calls).
+    pub aa_backend: Arc<InProcessAaBackend>,
     /// UI-P04: `NodeEvent` subscription owned by the launcher; drained once
     /// per frame into the dashboard digest (never consumed in the UI crate).
     pub event_rx: Option<crossbeam_channel::Receiver<NodeEvent>>,
@@ -69,6 +72,7 @@ pub enum ScreenType {
     Dashboard,
     TxDetail,
     AgentActivity,
+    Aa,
     Settings,
 }
 
@@ -175,6 +179,12 @@ impl StranglerLauncher {
         let settings_screen =
             SettingsScreen::with_backend(settings_backend.clone() as Arc<dyn SettingsBackend>);
 
+        let aa_backend = Arc::new(InProcessAaBackend::new(
+            Arc::clone(&node.blockchain),
+            Arc::clone(&wallet_backend),
+        ));
+        let aa_screen = AaScreen::with_backend(aa_backend.clone() as Arc<dyn AaBackend>);
+
         Self {
             node,
             wallet_address: String::new(),
@@ -189,6 +199,7 @@ impl StranglerLauncher {
             tx_detail_screen,
             agent_activity_screen,
             settings_screen,
+            aa_screen,
             mining_status,
             mining_progress: Arc::new(Mutex::new(None)),
             progress_rx: None,
@@ -201,6 +212,7 @@ impl StranglerLauncher {
             tx_detail_backend,
             agent_activity_backend,
             settings_backend,
+            aa_backend,
             event_rx,
         }
     }
@@ -217,6 +229,10 @@ impl StranglerLauncher {
             match receiver.try_recv() {
                 Ok(event) => {
                     self.dashboard_backend.record_event(&event);
+                    self.aa_backend.record_event(&event);
+                    if let NodeEvent::BlockApplied { height, .. } = &event {
+                        self.aa_screen.set_height(*height);
+                    }
                     seen += 1;
                 }
                 Err(crossbeam_channel::TryRecvError::Empty)
@@ -292,6 +308,10 @@ impl StranglerLauncher {
                 self.settings_screen
                     .render(ctx, &self.theme_manager, &self.localization);
             }
+            ScreenType::Aa => {
+                self.aa_screen
+                    .render(ctx, &self.theme_manager, &self.localization);
+            }
         }
 
         // UI-P03 → UI-P04 wire: a History row click selects a txid; the
@@ -327,6 +347,15 @@ impl StranglerLauncher {
                 }
                 if ui.button("🤖 Agents").clicked() {
                     self.current_screen = ScreenType::AgentActivity;
+                }
+                if ui
+                    .button(
+                        self.localization
+                            .tr("aa-title", std::collections::HashMap::new()),
+                    )
+                    .clicked()
+                {
+                    self.current_screen = ScreenType::Aa;
                 }
                 if ui.button("⚙️ Settings").clicked() {
                     self.current_screen = ScreenType::Settings;

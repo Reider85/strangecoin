@@ -69,6 +69,59 @@ export interface TxDetail extends TxSummary {
   receipt: ReceiptView | null;
   receipt_available: boolean;
   fee_breakdown: FeeBreakdown;
+  sponsor?: SponsorBadge | null;
+}
+
+export interface SponsorBadge {
+  sponsored: boolean;
+  paymaster: string | null;
+  op_hash: string | null;
+}
+
+export interface UserOpView {
+  hash: string;
+  sender: string | null;
+  nonce: number | null;
+  max_fee_per_gas: number;
+  max_priority_fee_per_gas: number;
+  state: 'submitted' | 'pooled' | 'bundled' | 'included' | 'rejected';
+  height: number;
+  reason: string | null;
+  sponsor: string | null;
+  receipt_available: boolean;
+}
+
+export interface UserOpsView {
+  items: UserOpView[];
+  next_cursor: number | null;
+  limit: number;
+  source: 'pool+lifecycle' | 'pool-only';
+  historical_available: boolean;
+}
+
+export interface UserOpDetail {
+  hash: string;
+  pool: UserOpView | null;
+  lifecycle: UserOpView[];
+  receipt: ReceiptView | null;
+  sponsor: SponsorBadge | null;
+  historical_available: boolean;
+}
+
+export interface PaymasterView {
+  address: string;
+  contract: string | null;
+  enabled: boolean;
+  deposit_floor: number;
+  quota_window_blocks: number;
+  per_agent_quota: number;
+  agent: string | null;
+  agent_deposit: number | null;
+  quota_used: number | null;
+  policy_available: boolean;
+  deposit_available: boolean;
+  quota_available: boolean;
+  source: 'chain+config' | 'config-only' | 'unavailable';
 }
 
 export interface ScanInfo {

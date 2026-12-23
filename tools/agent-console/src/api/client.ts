@@ -33,6 +33,8 @@ export interface ConsoleApi {
   activities(filter: ActivityFilter): Promise<ActivityRow[]>;
   lifecycles(filter: LifecycleFilter): Promise<LifecycleRow[]>;
   agentCall(method: string, params?: Json, bearer?: string | null): Promise<unknown>;
+  /** S5-ui-P02: catalog-driven MCP `tools/call` (write tools require a session token). */
+  mcpToolCall(name: string, args?: Json, sessionToken?: string | null): Promise<unknown>;
   subscribe(
     query: string,
     onData: (data: Json) => void,
@@ -113,6 +115,34 @@ export class ConsoleClient implements ConsoleApi {
     });
     const payload = (await response.json()) as { result?: unknown; error?: { code: number; message: string } };
     if (payload.error) throw new ApiFailure(`rpc_${payload.error.code}`, payload.error.message);
+    return payload.result;
+  }
+
+  async mcpToolCall(
+    name: string,
+    args: Json = {},
+    sessionToken?: string | null,
+  ): Promise<unknown> {
+    const url = this.mcpHttpUrl();
+    if (!url) throw new ApiFailure('mcp_unavailable', 'MCP HTTP URL not configured');
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (sessionToken) headers.authorization = `Bearer ${sessionToken}`;
+    const argumentsWithSession = sessionToken
+      ? { ...args, session_token: sessionToken }
+      : args;
+    const response = await this.fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: argumentsWithSession },
+      }),
+    });
+    if (!response.ok) throw new ApiFailure('mcp_http', `MCP HTTP ${response.status}`);
+    const payload = (await response.json()) as { result?: unknown; error?: { code: number; message: string } };
+    if (payload.error) throw new ApiFailure(`mcp_${payload.error.code}`, payload.error.message);
     return payload.result;
   }
 

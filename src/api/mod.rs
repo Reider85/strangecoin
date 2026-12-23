@@ -143,6 +143,80 @@ impl InProcessWalletBackend {
         }
         data
     }
+
+    /// Fee fields for internal AA contract calls: zero before SCIP-3 fee-market
+    /// activation, otherwise the deterministic standard preset.
+    fn call_fee_fields(&self) -> (u64, u64) {
+        let quote = self.fee_quote();
+        if quote.active {
+            (quote.presets.standard, quote.suggested_tip_per_gas)
+        } else {
+            (0, 0)
+        }
+    }
+
+    /// S5-ui-P02: signed contract call with an explicit gas budget, accepting
+    /// both EOA and 32-byte contract addresses.
+    pub fn submit_call_with_gas(
+        &self,
+        to: &str,
+        method: &str,
+        args: &[String],
+        value: u64,
+        gas_limit: u64,
+    ) -> Result<TxHash, WalletError> {
+        if strangecoin_core::address::decode_any_address(to.trim(), self.network_id).is_err() {
+            return Err(WalletError::InvalidAddress(to.to_string()));
+        }
+        let from = self.session_address();
+        if from.is_empty() {
+            return Err(WalletError::Backend("wallet is not unlocked".into()));
+        }
+        let nonce = self.blockchain.get_nonce(&from).saturating_add(1);
+        let mut tx = Transaction::call(
+            &from,
+            to.trim(),
+            Self::calldata(method, args),
+            value,
+            gas_limit,
+            nonce,
+            self.network_id,
+        );
+        if let Transaction::Call(call) = &mut tx {
+            let (max_fee, tip) = self.call_fee_fields();
+            call.max_fee_per_gas = max_fee;
+            call.max_priority_fee_per_gas = tip;
+        }
+        self.sign_and_admit(tx)
+    }
+
+    /// S5-ui-P02: sign and admit a real `Transaction::Create` carrying WASM/WAT
+    /// code, returning `(txid, derived_contract_address)`. Used by the AA UX
+    /// adapter to deploy the session-key validator and social-recovery modules
+    /// on devnet/regtest. No fabricated contract address.
+    pub fn submit_create(
+        &self,
+        init_code: Vec<u8>,
+        value: u64,
+    ) -> Result<(TxHash, String), WalletError> {
+        let from = self.session_address();
+        if from.is_empty() {
+            return Err(WalletError::Backend("wallet is not unlocked".into()));
+        }
+        let nonce = self.blockchain.get_nonce(&from).saturating_add(1);
+        let mut tx =
+            Transaction::create(&from, init_code, Vec::new(), value, nonce, self.network_id);
+        if let Transaction::Create(create) = &mut tx {
+            let (max_fee, tip) = self.call_fee_fields();
+            create.max_fee_per_gas = max_fee;
+            create.max_priority_fee_per_gas = tip;
+        }
+        let txid = self.sign_and_admit(tx)?;
+        let address =
+            strangecoin_core::address::derive_contract_address(&from, nonce, self.network_id)
+                .map_err(|err| WalletError::Backend(format!("contract address: {err}")))?;
+        Ok((txid, address))
+    }
 }
 
 impl WalletBackend for InProcessWalletBackend {
@@ -315,24 +389,7 @@ impl WalletBackend for InProcessWalletBackend {
         args: &[String],
         value: u64,
     ) -> Result<TxHash, WalletError> {
-        if !self.validate_address(to) {
-            return Err(WalletError::InvalidAddress(to.to_string()));
-        }
-        let from = self.session_address();
-        if from.is_empty() {
-            return Err(WalletError::Backend("wallet is not unlocked".into()));
-        }
-        let nonce = self.blockchain.get_nonce(&from).saturating_add(1);
-        let tx = Transaction::call(
-            &from,
-            to.trim(),
-            Self::calldata(method, args),
-            value,
-            BLOCK_GAS_LIMIT / 4,
-            nonce,
-            self.network_id,
-        );
-        self.sign_and_admit(tx)
+        self.submit_call_with_gas(to, method, args, value, BLOCK_GAS_LIMIT / 4)
     }
 }
 
@@ -723,6 +780,16 @@ impl TxDetailBackend for InProcessTxDetailBackend {
             timestamp,
             input,
             fee_breakdown: FeeBreakdown::default(),
+            sponsor: match &transaction {
+                CoreTransaction::Call(call) if call.to == "0x08" => {
+                    strangecoin_core::aa::decode_bundle(&call.data)
+                        .ok()
+                        .and_then(|ops| {
+                            ops.iter().find_map(strangecoin_core::aa::paymaster_address)
+                        })
+                }
+                _ => None,
+            },
         };
 
         let receipt = self
@@ -1107,6 +1174,489 @@ impl SettingsBackend for InProcessSettingsBackend {
 
     fn set_acp_enabled(&self, _enabled: bool) -> Result<(), String> {
         Err("ACP toggle requires config.toml and a node restart".to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// S5-ui-P02 (ADR-0036 Amendment G): wallet-side AA UX adapter.
+// ---------------------------------------------------------------------------
+
+use strangecoin_core::aa::{
+    paymaster_address, session_key_in_scope, social_recovery_approved,
+    ACCOUNT_ABSTRACTION_CONSENSUS_VERSION,
+};
+use strangecoin_ui::{
+    AaBackend, PaymasterQuotaView, RecoveryGuardian, RecoveryState, SessionKeyRecord,
+    UserOpLifecycleRow,
+};
+
+const MAX_AA_LIFECYCLE_ROWS: usize = 256;
+const MAX_AA_SESSION_KEYS: usize = 32;
+/// Bounded gas budget for wallet-side AA validator/recovery contract calls.
+const AA_CALL_GAS_LIMIT: u64 = 8_000;
+
+#[derive(Debug, Default)]
+struct AaStore {
+    keys: Vec<SessionKeyRecord>,
+    next_key: u64,
+    validator_contract: Option<String>,
+    recovery_contract: Option<String>,
+    guardians: Vec<String>,
+    threshold: u32,
+    lifecycle: Vec<UserOpLifecycleRow>,
+}
+
+/// In-process `AaBackend` (ADR-0036 Amendment G).
+///
+/// Session keys are **wallet-side delegations**, anchored to real on-chain
+/// WAT validator/recovery contract calls on devnet/regtest; there is no
+/// protocol-level session-key registry. Scope `(target, method)` and
+/// block-height TTL are checked with `core::aa::session_key_in_scope`, and
+/// guardian approvals with `core::aa::social_recovery_approved` before any
+/// recovery transaction is admitted. Every unavailable branch fails closed.
+pub struct InProcessAaBackend {
+    blockchain: Arc<BlockchainFacade>,
+    wallet: Arc<InProcessWalletBackend>,
+    store: Arc<Mutex<AaStore>>,
+}
+
+impl InProcessAaBackend {
+    pub fn new(blockchain: Arc<BlockchainFacade>, wallet: Arc<InProcessWalletBackend>) -> Self {
+        Self {
+            blockchain,
+            wallet,
+            store: Arc::new(Mutex::new(AaStore::default())),
+        }
+    }
+
+    fn lock_store(&self) -> Result<std::sync::MutexGuard<'_, AaStore>, WalletError> {
+        self.store
+            .lock()
+            .map_err(|_| WalletError::Backend("AA store lock poisoned".into()))
+    }
+
+    /// Check SCIP-6 activation at the tip and wallet unlock; returns tip height.
+    fn aa_height(&self) -> Result<u64, WalletError> {
+        let tip = self.blockchain.tip().ok_or(WalletError::NotImplemented(
+            "AA requires an initialized chain",
+        ))?;
+        if tip.consensus_version < ACCOUNT_ABSTRACTION_CONSENSUS_VERSION {
+            return Err(WalletError::NotImplemented(
+                "Account Abstraction requires SCIP-6 activation (consensus_version >= 5)",
+            ));
+        }
+        if self.wallet.wallet_address().is_empty() {
+            return Err(WalletError::Backend("wallet is not unlocked".into()));
+        }
+        Ok(tip.index)
+    }
+
+    /// Fold a `NodeEvent` into the bounded, height-keyed lifecycle digest.
+    pub fn record_event(&self, event: &NodeEvent) {
+        let NodeEvent::UserOpLifecycle {
+            hash_hex,
+            state,
+            height,
+            sender,
+            nonce: _,
+            reason,
+        } = event
+        else {
+            return;
+        };
+        let state = match state.as_str() {
+            "submitted" => "submitted",
+            "pooled" => "pooled",
+            "bundled" => "bundled",
+            "included" => "included",
+            "rejected" => "rejected",
+            _ => return,
+        };
+        let Ok(mut store) = self.lock_store() else {
+            return;
+        };
+        let sponsor = decode_hash_hex(hash_hex).and_then(|id| {
+            self.blockchain
+                .user_op_by_hash(&id)
+                .and_then(|op| paymaster_address(&op))
+        });
+        let row = UserOpLifecycleRow {
+            hash: hash_hex.clone(),
+            state,
+            height: *height,
+            sender: sender.clone(),
+            reason: reason.clone(),
+            sponsor,
+        };
+        let key = (row.hash.clone(), row.state, row.height, row.reason.clone());
+        let exists = store
+            .lifecycle
+            .iter()
+            .any(|old| (old.hash.clone(), old.state, old.height, old.reason.clone()) == key);
+        if !exists {
+            store.lifecycle.push(row);
+            store.lifecycle.sort_by(|a, b| {
+                b.height
+                    .cmp(&a.height)
+                    .then_with(|| a.hash.cmp(&b.hash))
+                    .then_with(|| a.state.cmp(b.state))
+            });
+            if store.lifecycle.len() > MAX_AA_LIFECYCLE_ROWS {
+                store.lifecycle.truncate(MAX_AA_LIFECYCLE_ROWS);
+            }
+        }
+    }
+
+    /// Configure the devnet recovery contract and guardian signatures before
+    /// invoking `submit_recovery`. Operator/test seam, not a UI mutation:
+    /// signatures are verified by `core::aa::social_recovery_approved`.
+    pub fn configure_recovery(
+        &self,
+        guardians: Vec<String>,
+        threshold: u32,
+        approvals: Vec<(String, Vec<u8>)>,
+    ) -> Result<String, WalletError> {
+        let height = self.aa_height()?;
+        if threshold == 0 || threshold as usize > guardians.len() {
+            return Err(WalletError::Rejected(
+                "guardian threshold must be in 1..=guardians.len()".into(),
+            ));
+        }
+        let mut sorted = guardians;
+        sorted.sort();
+        let message = blake3::hash(b"strangecoin-aa-social-recovery-v1")
+            .as_bytes()
+            .to_vec();
+        if !social_recovery_approved(
+            &sorted,
+            threshold,
+            &approvals,
+            &message,
+            self.blockchain.chain_id(),
+        ) {
+            return Err(WalletError::Rejected(
+                "guardian signatures do not meet the threshold".into(),
+            ));
+        }
+        let mut store = self.lock_store()?;
+        store.guardians = sorted;
+        store.threshold = threshold;
+        let (txid, address) = self.deploy_recovery_contract(threshold, height)?;
+        store.recovery_contract = Some(address);
+        Ok(txid)
+    }
+
+    #[cfg(feature = "vm-wasm")]
+    fn deploy_validator_contract(
+        &self,
+        valid_until_height: u64,
+    ) -> Result<(String, String), WalletError> {
+        let wat = strangecoin_vm_wasm::aa_contracts::session_key_validator_wat(valid_until_height);
+        self.wallet.submit_create(wat.into_bytes(), 0)
+    }
+
+    #[cfg(not(feature = "vm-wasm"))]
+    fn deploy_validator_contract(
+        &self,
+        _valid_until_height: u64,
+    ) -> Result<(String, String), WalletError> {
+        Err(WalletError::NotImplemented(
+            "session-key validator requires the vm-wasm feature",
+        ))
+    }
+
+    #[cfg(feature = "vm-wasm")]
+    fn deploy_recovery_contract(
+        &self,
+        threshold: u32,
+        _height: u64,
+    ) -> Result<(String, String), WalletError> {
+        let wat = strangecoin_vm_wasm::aa_contracts::social_recovery_wat(threshold);
+        self.wallet.submit_create(wat.into_bytes(), 0)
+    }
+
+    #[cfg(not(feature = "vm-wasm"))]
+    fn deploy_recovery_contract(
+        &self,
+        _threshold: u32,
+        _height: u64,
+    ) -> Result<(String, String), WalletError> {
+        Err(WalletError::NotImplemented(
+            "social-recovery contract requires the vm-wasm feature",
+        ))
+    }
+}
+
+fn decode_hash_hex(raw: &str) -> Option<[u8; 32]> {
+    let bytes = hex::decode(raw.strip_prefix("0x").unwrap_or(raw)).ok()?;
+    bytes.as_slice().try_into().ok()
+}
+
+fn parse_selector(raw: &str) -> Option<[u8; 4]> {
+    let digits = raw.strip_prefix("0x").unwrap_or(raw);
+    if digits.len() != 8 {
+        return None;
+    }
+    let bytes = hex::decode(digits).ok()?;
+    bytes.as_slice().try_into().ok()
+}
+
+impl AaBackend for InProcessAaBackend {
+    fn session_keys(&self, height: u64) -> Result<Vec<SessionKeyRecord>, WalletError> {
+        let store = self.lock_store()?;
+        let mut keys: Vec<SessionKeyRecord> = store
+            .keys
+            .iter()
+            .filter(|key| {
+                !key.revoked && height >= key.created_height && height <= key.valid_until_height
+            })
+            .cloned()
+            .collect();
+        keys.sort_by(|a, b| a.id.cmp(&b.id));
+        keys.truncate(MAX_AA_SESSION_KEYS);
+        Ok(keys)
+    }
+
+    fn create_session_key(
+        &self,
+        target: &str,
+        method: &str,
+        ttl_blocks: u64,
+    ) -> Result<SessionKeyRecord, WalletError> {
+        let height = self.aa_height()?;
+        if target.trim().is_empty() || ttl_blocks == 0 {
+            return Err(WalletError::Rejected(
+                "session key needs a target and positive height TTL".into(),
+            ));
+        }
+        let selector = parse_selector(method)
+            .ok_or_else(|| WalletError::Rejected("method must be a 4-byte hex selector".into()))?;
+        let valid_until_height = height.saturating_add(ttl_blocks);
+        if !session_key_in_scope(
+            target.trim(),
+            &selector,
+            target.trim(),
+            &selector,
+            height,
+            valid_until_height,
+        ) {
+            return Err(WalletError::Rejected("session key scope rejected".into()));
+        }
+        let (txid, contract) = self.deploy_validator_contract(valid_until_height)?;
+        let mut store = self.lock_store()?;
+        let id = format!("sk-{:02}", store.next_key + 1);
+        store.next_key += 1;
+        let record = SessionKeyRecord {
+            id,
+            label: format!("session-{}", store.next_key),
+            target: target.trim().to_string(),
+            method: hex::encode(selector),
+            created_height: height,
+            valid_until_height,
+            revoked: false,
+            txid: Some(txid),
+        };
+        store.validator_contract = Some(contract);
+        store.keys.push(record.clone());
+        Ok(record)
+    }
+
+    fn use_session_key(
+        &self,
+        id: &str,
+        target: &str,
+        method: &str,
+        height: u64,
+    ) -> Result<String, WalletError> {
+        let store = self.lock_store()?;
+        let record = store
+            .keys
+            .iter()
+            .find(|key| key.id == id)
+            .ok_or_else(|| WalletError::NotFound(id.to_string()))?;
+        let selector = parse_selector(method).unwrap_or([0; 4]);
+        if !session_key_in_scope(
+            target,
+            &selector,
+            &record.target,
+            &selector,
+            height,
+            record.valid_until_height,
+        ) || record.method != hex::encode(selector)
+        {
+            return Err(WalletError::Rejected("session key out of scope".into()));
+        }
+        let contract = store
+            .validator_contract
+            .clone()
+            .ok_or_else(|| WalletError::NotFound("session-key validator not deployed".into()))?;
+        drop(store);
+        self.wallet.submit_call_with_gas(
+            &contract,
+            "validateUserOp",
+            &[id.to_string(), target.to_string(), method.to_string()],
+            0,
+            AA_CALL_GAS_LIMIT,
+        )
+    }
+
+    fn revoke_session_key(&self, id: &str) -> Result<String, WalletError> {
+        self.aa_height()?;
+        let store = self.lock_store()?;
+        if !store.keys.iter().any(|key| key.id == id) {
+            return Err(WalletError::NotFound(id.to_string()));
+        }
+        let contract = store.validator_contract.clone();
+        drop(store);
+        let contract = contract
+            .ok_or_else(|| WalletError::NotFound("session-key validator not deployed".into()))?;
+        let txid = self.wallet.submit_call_with_gas(
+            &contract,
+            "revoke",
+            &[id.to_string()],
+            0,
+            AA_CALL_GAS_LIMIT,
+        )?;
+        self.lock_store()?
+            .keys
+            .iter_mut()
+            .find(|key| key.id == id)
+            .ok_or_else(|| WalletError::NotFound(id.to_string()))?
+            .revoked = true;
+        Ok(txid)
+    }
+
+    fn recovery_state(&self) -> Result<RecoveryState, WalletError> {
+        let store = self.lock_store()?;
+        let available = store.recovery_contract.is_some() && store.threshold > 0;
+        Ok(RecoveryState {
+            guardians: store
+                .guardians
+                .iter()
+                .map(|address| RecoveryGuardian {
+                    address: address.clone(),
+                    approved: false,
+                })
+                .collect(),
+            threshold: store.threshold,
+            approvals: 0,
+            available,
+        })
+    }
+
+    fn submit_recovery(
+        &self,
+        new_owner: &str,
+        approvals: &[(String, String)],
+    ) -> Result<String, WalletError> {
+        let height = self.aa_height()?;
+        let store = self.lock_store()?;
+        let contract = store
+            .recovery_contract
+            .clone()
+            .ok_or(WalletError::NotImplemented(
+                "recovery contract not deployed",
+            ))?;
+        if new_owner.trim().is_empty() {
+            return Err(WalletError::InvalidAddress(new_owner.to_string()));
+        }
+        let decoded: Vec<(String, Vec<u8>)> = approvals
+            .iter()
+            .filter_map(|(guardian, sig)| {
+                hex::decode(sig.strip_prefix("0x").unwrap_or(sig))
+                    .ok()
+                    .map(|bytes| (guardian.clone(), bytes))
+            })
+            .collect();
+        let message = blake3::hash(b"strangecoin-aa-social-recovery-v1")
+            .as_bytes()
+            .to_vec();
+        if !social_recovery_approved(
+            &store.guardians,
+            store.threshold,
+            &decoded,
+            &message,
+            self.blockchain.chain_id(),
+        ) {
+            return Err(WalletError::Rejected("guardian threshold not met".into()));
+        }
+        drop(store);
+        let mut args = vec![new_owner.trim().to_string(), height.to_string()];
+        for (guardian, sig) in approvals {
+            args.push(guardian.clone());
+            args.push(sig.clone());
+        }
+        self.wallet
+            .submit_call_with_gas(&contract, "recover", &args, 0, AA_CALL_GAS_LIMIT)
+    }
+
+    fn userop_lifecycle(&self) -> Result<Vec<UserOpLifecycleRow>, WalletError> {
+        let tip = self.blockchain.tip().map(|b| b.index).unwrap_or(0);
+        let mut rows = self.lock_store()?.lifecycle.clone();
+        for op in self.blockchain.user_op_pool_entries(MAX_AA_LIFECYCLE_ROWS) {
+            let hash = format!("0x{}", hex::encode(op.hash()));
+            if rows.iter().any(|row| row.hash == hash) {
+                continue;
+            }
+            rows.push(UserOpLifecycleRow {
+                hash,
+                state: "pooled",
+                height: tip,
+                sender: Some(op.sender.clone()),
+                reason: None,
+                sponsor: paymaster_address(&op),
+            });
+        }
+        rows.sort_by(|a, b| {
+            b.height
+                .cmp(&a.height)
+                .then_with(|| a.hash.cmp(&b.hash))
+                .then_with(|| a.state.cmp(b.state))
+        });
+        rows.truncate(MAX_AA_LIFECYCLE_ROWS);
+        Ok(rows)
+    }
+
+    fn paymaster(&self, agent: &str) -> Result<PaymasterQuotaView, WalletError> {
+        let Some(snapshot) = BlockchainFacade::paymaster_policy(&self.blockchain) else {
+            return Ok(PaymasterQuotaView {
+                available: false,
+                contract: String::new(),
+                enabled: false,
+                deposit_floor: 0,
+                quota_window_blocks: 0,
+                per_agent_quota: 0,
+                quota_used: 0,
+                deposit: None,
+            });
+        };
+        let config = snapshot.config;
+        let height = self.blockchain.tip().map(|b| b.index).unwrap_or(0);
+        let (quota_used, deposit) = if agent.is_empty() {
+            (0, None)
+        } else {
+            (
+                snapshot
+                    .quota
+                    .used(agent, height, config.quota_window_blocks)
+                    .unwrap_or(0),
+                Some(BlockchainFacade::paymaster_deposit(
+                    &self.blockchain,
+                    &config.contract,
+                    agent,
+                )),
+            )
+        };
+        Ok(PaymasterQuotaView {
+            available: true,
+            contract: config.contract,
+            enabled: config.enabled,
+            deposit_floor: config.deposit_floor,
+            quota_window_blocks: config.quota_window_blocks,
+            per_agent_quota: config.per_agent_quota,
+            quota_used,
+            deposit,
+        })
     }
 }
 

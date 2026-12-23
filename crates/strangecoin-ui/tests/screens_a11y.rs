@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use strangecoin_ui::accessibility::{AccessibilityCIGate, AccessibilityTestSuite, WidgetProbe};
 use strangecoin_ui::screens::{
-    AgentActivityScreen, DashboardScreen, SettingsScreen, TxDetailScreen, WalletScreen,
+    AaScreen, AgentActivityScreen, DashboardScreen, SettingsScreen, TxDetailScreen, WalletScreen,
 };
 use strangecoin_ui::theme::{Theme, ThemeManager};
 
@@ -59,4 +59,9 @@ fn settings_screen_a11y_probes_pass_gate() {
     assert_screen_probes("settings", |manager| {
         SettingsScreen::new().a11y_probes(manager)
     });
+}
+
+#[test]
+fn aa_screen_a11y_probes_pass_gate() {
+    assert_screen_probes("aa", |manager| AaScreen::new().a11y_probes(manager));
 }

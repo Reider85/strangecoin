@@ -67,7 +67,7 @@ pub use activity::{ActivityIndex, ActivityQuery, ActivityRecord, UnavailableInde
 pub use auth::{AgentAuth, SessionToken};
 pub use backend::{
     AgentBackend, ChainBackend, ChainEvent, ConfirmedTx, EmissionInfo, MockBackend,
-    MockChainBackend, SimOutcome, TxConfirmation, TxRecord,
+    MockChainBackend, PaymasterPolicyView, SimOutcome, TxConfirmation, TxRecord,
 };
 pub use context::{
     derive_session_subkey, far_future_datetime, subkey_address, ApiContext, BatchRecord,

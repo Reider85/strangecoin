@@ -390,6 +390,9 @@ pub struct TxOverview {
     /// Burn/tip decomposition (ADR-0039, invariant #20); `available=false`
     /// when no tip receipt exists or SCIP-3 is not active.
     pub fee_breakdown: FeeBreakdown,
+    /// Paymaster address decoded from a real EntryPoint bundle; `None` when
+    /// the transaction is unsponsored (S5-ui-P02 / ADR-0024 Amendment G).
+    pub sponsor: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -579,6 +582,7 @@ impl MockTxDetailBackend {
                         miner_tip: 84_000,
                         available: true,
                     },
+                    sponsor: None,
                 }),
                 receipt: Some(TxReceipt {
                     status: TxStatus::Success,
@@ -945,6 +949,284 @@ impl SettingsBackend for MockSettingsBackend {
     }
 }
 
+// ---------------------------------------------------------------------------
+// S5-ui-P02 (ADR-0036 Amendment G): Account Abstraction UX data-source seam.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionKeyRecord {
+    pub id: String,
+    pub label: String,
+    /// Allowed target address (or `0x08` EntryPoint).
+    pub target: String,
+    /// Allowed 4-byte method selector (hex, without `0x`).
+    pub method: String,
+    /// Inclusive height window start.
+    pub created_height: u64,
+    /// Inclusive height-based TTL (never a wall-clock timestamp).
+    pub valid_until_height: u64,
+    pub revoked: bool,
+    /// On-chain txid of the create/revoke call, when submitted.
+    pub txid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryGuardian {
+    pub address: String,
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryState {
+    pub guardians: Vec<RecoveryGuardian>,
+    pub threshold: u32,
+    pub approvals: u32,
+    /// `false` means no guardian/recovery contract is configured — never
+    /// fabricate a recovery flow.
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserOpLifecycleRow {
+    pub hash: String,
+    /// `submitted` / `pooled` / `bundled` / `included` / `rejected`.
+    pub state: &'static str,
+    pub height: u64,
+    pub sender: Option<String>,
+    pub reason: Option<String>,
+    pub sponsor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymasterQuotaView {
+    pub available: bool,
+    pub contract: String,
+    pub enabled: bool,
+    pub deposit_floor: u64,
+    pub quota_window_blocks: u64,
+    pub per_agent_quota: u64,
+    pub quota_used: u64,
+    pub deposit: Option<u64>,
+}
+
+/// Pull/mutate seam for AA UX. Session keys are wallet-side delegations backed
+/// by real contract calls on the node adapter; no protocol-level registry is
+/// assumed. Every unavailable branch returns a typed error, never fake state.
+pub trait AaBackend: Send + Sync {
+    fn session_keys(&self, height: u64) -> Result<Vec<SessionKeyRecord>, WalletError>;
+    fn create_session_key(
+        &self,
+        target: &str,
+        method: &str,
+        ttl_blocks: u64,
+    ) -> Result<SessionKeyRecord, WalletError>;
+    fn use_session_key(
+        &self,
+        id: &str,
+        target: &str,
+        method: &str,
+        height: u64,
+    ) -> Result<String, WalletError>;
+    fn revoke_session_key(&self, id: &str) -> Result<String, WalletError>;
+    fn recovery_state(&self) -> Result<RecoveryState, WalletError>;
+    fn submit_recovery(
+        &self,
+        new_owner: &str,
+        approvals: &[(String, String)],
+    ) -> Result<String, WalletError>;
+    fn userop_lifecycle(&self) -> Result<Vec<UserOpLifecycleRow>, WalletError>;
+    fn paymaster(&self, agent: &str) -> Result<PaymasterQuotaView, WalletError>;
+}
+
+/// Deterministic mock AA backend for UI unit tests, a11y probes and gallery.
+pub struct MockAaBackend {
+    height: u64,
+    keys: Vec<SessionKeyRecord>,
+    next_key: u64,
+    recovery: RecoveryState,
+    lifecycle: Vec<UserOpLifecycleRow>,
+    paymaster: PaymasterQuotaView,
+}
+
+impl MockAaBackend {
+    pub fn new() -> Self {
+        Self {
+            height: 100,
+            keys: vec![SessionKeyRecord {
+                id: "sk-01".into(),
+                label: "agent-01".into(),
+                target: "0x08".into(),
+                method: "a9059cbb".into(),
+                created_height: 90,
+                valid_until_height: 200,
+                revoked: false,
+                txid: Some(format!("0x{:064x}", 1)),
+            }],
+            next_key: 2,
+            recovery: RecoveryState {
+                guardians: vec![
+                    RecoveryGuardian {
+                        address: "sc1guardian1".into(),
+                        approved: true,
+                    },
+                    RecoveryGuardian {
+                        address: "sc1guardian2".into(),
+                        approved: true,
+                    },
+                    RecoveryGuardian {
+                        address: "sc1guardian3".into(),
+                        approved: false,
+                    },
+                ],
+                threshold: 2,
+                approvals: 2,
+                available: true,
+            },
+            lifecycle: vec![
+                UserOpLifecycleRow {
+                    hash: format!("0x{:064x}", 11),
+                    state: "submitted",
+                    height: 98,
+                    sender: Some("sc1agent".into()),
+                    reason: None,
+                    sponsor: Some("sc1paymaster".into()),
+                },
+                UserOpLifecycleRow {
+                    hash: format!("0x{:064x}", 11),
+                    state: "pooled",
+                    height: 98,
+                    sender: Some("sc1agent".into()),
+                    reason: None,
+                    sponsor: Some("sc1paymaster".into()),
+                },
+                UserOpLifecycleRow {
+                    hash: format!("0x{:064x}", 12),
+                    state: "rejected",
+                    height: 99,
+                    sender: Some("sc1agent".into()),
+                    reason: Some("QuotaExceeded".into()),
+                    sponsor: None,
+                },
+            ],
+            paymaster: PaymasterQuotaView {
+                available: true,
+                contract: "sc1paymaster".into(),
+                enabled: true,
+                deposit_floor: 1_000,
+                quota_window_blocks: 2_016,
+                per_agent_quota: 10,
+                quota_used: 2,
+                deposit: Some(5_000),
+            },
+        }
+    }
+
+    pub fn with_height(mut self, height: u64) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+impl Default for MockAaBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AaBackend for MockAaBackend {
+    fn session_keys(&self, height: u64) -> Result<Vec<SessionKeyRecord>, WalletError> {
+        Ok(self
+            .keys
+            .iter()
+            .filter(|key| crate::aa::session_key_active(key, height))
+            .cloned()
+            .collect())
+    }
+
+    fn create_session_key(
+        &self,
+        target: &str,
+        method: &str,
+        ttl_blocks: u64,
+    ) -> Result<SessionKeyRecord, WalletError> {
+        if ttl_blocks == 0 || method.len() != 8 || hex::decode(method).is_err() {
+            return Err(WalletError::Rejected(
+                "session key needs a 4-byte selector and positive height TTL".into(),
+            ));
+        }
+        Ok(SessionKeyRecord {
+            id: format!("sk-{:02}", self.next_key),
+            label: format!("session-{}", self.next_key),
+            target: target.to_string(),
+            method: method.to_ascii_lowercase(),
+            created_height: self.height,
+            valid_until_height: self.height.saturating_add(ttl_blocks),
+            revoked: false,
+            txid: Some(format!("0x{:064x}", self.next_key)),
+        })
+    }
+
+    fn use_session_key(
+        &self,
+        id: &str,
+        target: &str,
+        method: &str,
+        height: u64,
+    ) -> Result<String, WalletError> {
+        let key = self
+            .keys
+            .iter()
+            .find(|key| key.id == id)
+            .ok_or_else(|| WalletError::NotFound(id.to_string()))?;
+        if !crate::aa::session_key_scope_ok(key, target, method, height) {
+            return Err(WalletError::Rejected("session key out of scope".into()));
+        }
+        Ok(format!("0x{:064x}", height))
+    }
+
+    fn revoke_session_key(&self, id: &str) -> Result<String, WalletError> {
+        if !self.keys.iter().any(|key| key.id == id) {
+            return Err(WalletError::NotFound(id.to_string()));
+        }
+        Ok(format!("0x{:064x}", self.next_key))
+    }
+
+    fn recovery_state(&self) -> Result<RecoveryState, WalletError> {
+        Ok(self.recovery.clone())
+    }
+
+    fn submit_recovery(
+        &self,
+        new_owner: &str,
+        approvals: &[(String, String)],
+    ) -> Result<String, WalletError> {
+        if new_owner.is_empty() || !self.recovery.available {
+            return Err(WalletError::Rejected("recovery is unavailable".into()));
+        }
+        let count = approvals
+            .iter()
+            .filter(|(guardian, _)| {
+                self.recovery
+                    .guardians
+                    .iter()
+                    .any(|g| g.address == *guardian)
+            })
+            .count() as u32;
+        if count < self.recovery.threshold {
+            return Err(WalletError::Rejected("guardian threshold not met".into()));
+        }
+        Ok(format!("0x{:064x}", self.next_key))
+    }
+
+    fn userop_lifecycle(&self) -> Result<Vec<UserOpLifecycleRow>, WalletError> {
+        Ok(self.lifecycle.clone())
+    }
+
+    fn paymaster(&self, _agent: &str) -> Result<PaymasterQuotaView, WalletError> {
+        Ok(self.paymaster.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1024,5 +1306,27 @@ mod tests {
         assert!(backend.add_seed("seed.example:8333").is_err());
         assert!(backend.set_mcp_enabled(true).is_err());
         assert!(backend.set_acp_enabled(true).is_err());
+    }
+
+    #[test]
+    fn aa_mock_is_deterministic_and_enforces_scope() {
+        let backend: Arc<dyn AaBackend> = Arc::new(MockAaBackend::new());
+        assert_eq!(
+            backend.session_keys(100).unwrap(),
+            backend.session_keys(100).unwrap()
+        );
+        assert!(backend.session_keys(201).unwrap().is_empty());
+        assert!(backend
+            .use_session_key("sk-01", "0x08", "a9059cbb", 100)
+            .is_ok());
+        assert!(backend
+            .use_session_key("sk-01", "0x07", "a9059cbb", 100)
+            .is_err());
+        assert_eq!(
+            backend.recovery_state().unwrap(),
+            backend.recovery_state().unwrap()
+        );
+        assert_eq!(backend.userop_lifecycle().unwrap().len(), 3);
+        assert!(backend.paymaster("sc1agent").unwrap().available);
     }
 }

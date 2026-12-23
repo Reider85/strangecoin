@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiFailure, ExplorerClient, eventsForTx, normalizeBlockSelector } from '../src/api/client';
-import { fees, HASH, TXID, witness } from './fixtures';
+import { fees, HASH, OP_HASH, paymaster, PAYMASTER, TXID, userop, userops, witness } from './fixtures';
 
 function client(config: { apiBaseUrl?: string; rpcUrl?: string | null } = {}, onCall?: (url: string, init?: RequestInit) => void) {
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -9,6 +9,9 @@ function client(config: { apiBaseUrl?: string; rpcUrl?: string | null } = {}, on
     if (url.endsWith('/health')) return new Response(JSON.stringify({ status: 'healthy' }), { status: 200 });
     if (url.includes('sc_getWitness')) return new Response(JSON.stringify({ result: witness }), { status: 200 });
     if (url.endsWith('/api/v1/fees')) return new Response(JSON.stringify(fees), { status: 200 });
+    if (url.includes('/api/v1/userops/')) return new Response(JSON.stringify(userop), { status: 200 });
+    if (url.startsWith('/api/v1/userops')) return new Response(JSON.stringify(userops), { status: 200 });
+    if (url.startsWith('/api/v1/paymaster/')) return new Response(JSON.stringify(paymaster), { status: 200 });
     return new Response(JSON.stringify({ items: [], next_cursor: null, limit: 20, truncated: false }), { status: 200 });
   }) as typeof fetch;
   return new ExplorerClient({ apiBaseUrl: '', rpcUrl: null, ...config }, fetchImpl);
@@ -53,6 +56,19 @@ describe('explorer API client', () => {
     const result = await client({}, (url) => calls.push(url)).fees();
     expect(calls[0]).toBe('/api/v1/fees');
     expect(result).toEqual(fees);
+  });
+
+  it('reads UserOp lifecycle and paymaster quota endpoints', async () => {
+    const calls: string[] = [];
+    const api = client({}, (url) => calls.push(url));
+    expect(await api.userops(2, 5)).toEqual(userops);
+    expect(await api.userop(OP_HASH)).toEqual(userop);
+    expect(await api.paymaster(PAYMASTER, HASH)).toEqual(paymaster);
+    expect(calls).toEqual([
+      '/api/v1/userops?cursor=2&limit=5',
+      `/api/v1/userops/${OP_HASH}`,
+      `/api/v1/paymaster/${PAYMASTER}?agent=${HASH}`,
+    ]);
   });
 
   it('filters events by txid case-insensitively', () => {

@@ -11,6 +11,20 @@ const LIVE_QUERY =
   'subscription { agentActivity { id height seq kind agentId counterparty txid escrowTxid details } }';
 
 const KINDS = ['', 'acp_negotiate', 'acp_task', 'acp_settle', 'acp_revoke', 'batch', 'faucet'];
+const USEROP_STATES = ['', 'submitted', 'pooled', 'bundled', 'included', 'rejected'];
+
+function rowUserOpState(row: ActivityRow): string | null {
+  const value = row.details?.userop_state ?? row.details?.userOpState;
+  return typeof value === 'string' && USEROP_STATES.includes(value) ? value : null;
+}
+
+function rowSponsor(row: ActivityRow): string | null {
+  const details = row.details ?? {};
+  const sponsor = details.sponsor_paymaster ?? details.sponsorPaymaster ?? details.sponsor;
+  if (typeof sponsor === 'string' && sponsor.length > 0) return sponsor;
+  const verdict = decodeAcp(details).feeQuote?.sponsorVerdict;
+  return typeof verdict === 'string' && verdict.length > 0 ? verdict : null;
+}
 
 function rowFee(row: ActivityRow): number | null {
   const details = row.details ?? {};
@@ -35,6 +49,7 @@ export function Activity() {
   const [agentId, setAgentId] = createSignal('');
   const [counterparty, setCounterparty] = createSignal('');
   const [kind, setKind] = createSignal('');
+  const [useropState, setUseropState] = createSignal('');
   const [fromHeight, setFromHeight] = createSignal('');
   const [toHeight, setToHeight] = createSignal('');
   let disposed = false;
@@ -103,6 +118,12 @@ export function Activity() {
             </select>
           </label>
           <label>
+            {t('activity.filterUserop')}
+            <select value={useropState()} onChange={(e) => setUseropState(e.currentTarget.value)}>
+              <For each={USEROP_STATES}>{(item) => <option value={item}>{item === '' ? '—' : item}</option>}</For>
+            </select>
+          </label>
+          <label>
             {t('label.fromHeight')}
             <input type="number" min="0" value={fromHeight()} onInput={(e) => setFromHeight(e.currentTarget.value)} />
           </label>
@@ -115,7 +136,7 @@ export function Activity() {
 
         <Show when={error()}>{(message) => <ErrorBox message={message()} />}</Show>
         <Show when={loading()} fallback={
-          <Show when={rows().length > 0} fallback={<Empty text={t('activity.empty')} />}>
+          <Show when={(useropState() ? rows().filter((row) => rowUserOpState(row) === useropState()) : rows()).length > 0} fallback={<Empty text={t('activity.empty')} />}>
             <table aria-label={t('a11y.feedLabel')}>
               <thead>
                 <tr>
@@ -125,10 +146,12 @@ export function Activity() {
                   <th scope="col">{t('label.counterparty')}</th>
                   <th scope="col">{t('label.escrowTxid')}</th>
                   <th scope="col">{t('activity.fee')}</th>
+                  <th scope="col">{t('activity.userops')}</th>
+                  <th scope="col">{t('activity.sponsor')}</th>
                 </tr>
               </thead>
               <tbody>
-                <For each={rows()}>
+                <For each={useropState() ? rows().filter((row) => rowUserOpState(row) === useropState()) : rows()}>
                   {(row) => (
                     <tr>
                       <td>{row.height}</td>
@@ -148,6 +171,22 @@ export function Activity() {
                             fallback={<Unavailable hint={t('activity.feeUnavailable')} />}
                           >
                             {rowFee(row)}
+                          </Show>
+                        </td>
+                        <td>
+                          <Show
+                            when={rowUserOpState(row) !== null}
+                            fallback={<Unavailable hint={t('activity.userops')} />}
+                          >
+                            {rowUserOpState(row)}
+                          </Show>
+                        </td>
+                        <td>
+                          <Show
+                            when={rowSponsor(row) !== null}
+                            fallback={<Unavailable hint={t('activity.sponsor')} />}
+                          >
+                            {rowSponsor(row)}
                           </Show>
                         </td>
                       </tr>
