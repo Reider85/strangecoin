@@ -155,6 +155,35 @@ pre { overflow-x: auto; background: var(--sc-surface); padding: var(--sc-spacing
 .form-grid label { display: grid; gap: 0.25rem; }
 .form-actions { display: flex; gap: var(--sc-spacing-sm); flex-wrap: wrap; }
 
+@media (max-width: 720px) {
+  .header-inner {
+    flex-direction: column;
+    align-items: stretch;
+    padding-left: max(var(--sc-spacing-base), env(safe-area-inset-left));
+    padding-right: max(var(--sc-spacing-base), env(safe-area-inset-right));
+  }
+  .header-controls { margin-left: 0; justify-content: flex-start; }
+  nav a { min-height: var(--sc-target-min); display: inline-flex; align-items: center; }
+  main {
+    padding: var(--sc-spacing-base) max(var(--sc-spacing-base), env(safe-area-inset-right))
+      max(var(--sc-spacing-base), env(safe-area-inset-bottom))
+      max(var(--sc-spacing-base), env(safe-area-inset-left));
+  }
+  .field { grid-template-columns: 1fr; }
+  .filters { flex-direction: column; align-items: stretch; }
+  .filters input, .filters select { max-width: none; width: 100%; }
+  .form-grid { max-width: none; }
+  .section-head { flex-wrap: wrap; }
+  table, pre { max-width: 100%; overflow-x: auto; }
+}
+
+@media (max-width: 480px) {
+  .header-inner { gap: var(--sc-spacing-sm); }
+  .form-actions, .pagination { flex-direction: column; align-items: stretch; }
+  .form-actions > button, .form-actions > a { width: 100%; }
+  .timeline li { padding: var(--sc-spacing-sm); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .spinner { animation: none; }

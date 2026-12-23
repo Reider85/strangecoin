@@ -174,6 +174,9 @@ jobs:
       - name: No hand-duplicated token literals
         run: python tools/web-kit/check_token_duplicates.py
 
+      - name: PWA manifest + responsive-pass contract (ADR-0033)
+        run: python tools/web-kit/gen_pwa.py --check
+
   test-core:
     name: Test (ubuntu, stable)
     # [GITHUB-P06] hybrid runner (see header).

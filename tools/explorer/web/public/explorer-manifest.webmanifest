@@ -1,0 +1,19 @@
+{
+  "background_color": "#fafafa",
+  "description": "Read-only Strangecoin block explorer web UI over the explorer REST API",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any maskable",
+      "sizes": "any",
+      "src": "./pwa-icon.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "lang": "en",
+  "name": "Strangecoin Explorer",
+  "scope": "./",
+  "short_name": "Explorer",
+  "start_url": "./",
+  "theme_color": "#2563eb"
+}

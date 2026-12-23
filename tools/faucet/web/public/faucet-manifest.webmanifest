@@ -1,0 +1,19 @@
+{
+  "background_color": "#fafafa",
+  "description": "Strangecoin testnet faucet web UI",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any maskable",
+      "sizes": "any",
+      "src": "./pwa-icon.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "lang": "en",
+  "name": "Strangecoin Faucet",
+  "scope": "./",
+  "short_name": "Faucet",
+  "start_url": "./",
+  "theme_color": "#2563eb"
+}

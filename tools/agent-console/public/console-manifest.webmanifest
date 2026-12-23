@@ -1,0 +1,19 @@
+{
+  "background_color": "#fafafa",
+  "description": "Strangecoin agent console: ACP activity, escrow lifecycle and agent RPC",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any maskable",
+      "sizes": "any",
+      "src": "./pwa-icon.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "lang": "en",
+  "name": "Strangecoin Agent Console",
+  "scope": "./",
+  "short_name": "Console",
+  "start_url": "./",
+  "theme_color": "#2563eb"
+}
