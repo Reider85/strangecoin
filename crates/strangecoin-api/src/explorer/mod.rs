@@ -56,6 +56,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("/api/v1/contracts/{address}", "GET"),
     ("/api/v1/contracts/{address}/call", "GET"),
     ("/api/v1/events", "GET"),
+    ("/api/v1/fees", "GET"),
     ("/api/v1/search", "GET"),
     ("/health", "GET"),
 ];
@@ -318,6 +319,7 @@ pub fn explorer_router(state: ExplorerState) -> Router {
             get(handlers::call_contract),
         )
         .route("/api/v1/events", get(handlers::events))
+        .route("/api/v1/fees", get(handlers::fees))
         .route("/api/v1/search", get(handlers::search))
         .route("/health", get(handlers::health))
         .layer(middleware::from_fn_with_state(

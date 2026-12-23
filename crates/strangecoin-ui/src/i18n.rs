@@ -760,6 +760,22 @@ impl Localization {
         settings_acp_ban_agent => "settings-acp-ban-agent",
         settings_status_saved => "settings-status-saved",
         settings_status_error => "settings-status-error",
+        wallet_send_max_fee => "wallet-send-max-fee",
+        wallet_send_tip => "wallet-send-tip",
+        wallet_send_preset_low => "wallet-send-preset-low",
+        wallet_send_preset_standard => "wallet-send-preset-standard",
+        wallet_send_preset_high => "wallet-send-preset-high",
+        wallet_send_fee_inactive => "wallet-send-fee-inactive",
+        wallet_send_fee_warning_base => "wallet-send-fee-warning-base",
+        wallet_send_fee_warning_tip => "wallet-send-fee-warning-tip",
+        wallet_send_fee_warning_suggested => "wallet-send-fee-warning-suggested",
+        wallet_send_fee_active => "wallet-send-fee-active",
+        tx_detail_fee_burned => "tx-detail-fee-burned",
+        tx_detail_fee_tip => "tx-detail-fee-tip",
+        tx_detail_fee_base => "tx-detail-fee-base",
+        tx_detail_fee_unavailable => "tx-detail-fee-unavailable",
+        dashboard_gas_gauge => "dashboard-gas-gauge",
+        dashboard_fee_base => "dashboard-fee-base",
     }
 }
 

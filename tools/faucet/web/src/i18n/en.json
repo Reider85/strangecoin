@@ -65,5 +65,10 @@
   "captcha.noticeTitle": "Captcha",
   "state.loading": "Loading…",
   "state.unavailable": "unavailable",
-  "state.empty": "No data"
+  "state.empty": "No data",
+  "status.feeSponsored": "Transfer fees are paid by the faucet hot wallet",
+  "status.feeActive": "Fee market active",
+  "status.feeInactive": "Fee market inactive",
+  "status.feeUnavailable": "Fee market data unavailable",
+  "status.feeGasPrice": "Current gas price"
 }

@@ -24,6 +24,7 @@ pub mod accessibility;
 pub mod axe;
 pub mod backend;
 pub mod components;
+pub mod fee;
 pub mod focus;
 pub mod i18n;
 pub mod screens;
@@ -34,11 +35,14 @@ pub mod tokens_generated;
 pub use crate::backend::{
     AbiMethod, AcpSessionRow, AcpSettings, ActivityEventType, ActivityFilterSpec, ActivityRecord,
     AgentActivityBackend, BatchCall, BlockRow, ConfigSettings, ContractRecord, DashboardBackend,
-    DashboardSnapshot, KeystoreEntry, KeystoreSettings, McpSettings, MempoolRow,
+    DashboardSnapshot, FeeBreakdown, KeystoreEntry, KeystoreSettings, McpSettings, MempoolRow,
     MockAgentActivityBackend, MockDashboardBackend, MockSettingsBackend, MockTxDetailBackend,
     MockWalletBackend, NetworkSettings, PeerRow, SettingsBackend, SettingsPeerRow,
     SettingsSnapshot, SyncStatus, TxDetailBackend, TxDetailData, TxEventLog, TxHash, TxOverview,
     TxReceipt, TxRecord, TxStatus, TxVerifyResult, WalletBackend, WalletError, WitnessProof,
+};
+pub use crate::fee::{
+    check_fee_fields, FeePresets, FeeQuote, FeeWarning, FEE_HISTORY_BLOCKS, FEE_PRESET_PERCENTILES,
 };
 pub use crate::i18n::Localization;
 pub use crate::theme::ThemeManager;

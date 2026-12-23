@@ -10,6 +10,7 @@ pub mod card;
 pub mod chart;
 pub mod codeblock;
 pub mod drawer;
+pub mod fee;
 pub mod input;
 pub mod modal;
 pub mod stat;
@@ -26,6 +27,7 @@ pub use card::{Card, CardBuilder, CardChild, CardDivider, CardSection, CardSpace
 pub use chart::{Chart, ChartDataPoint, ChartType};
 pub use codeblock::{CodeBlock, CodeTheme};
 pub use drawer::Drawer;
+pub use fee::{FeeChart, Gauge};
 pub use input::{Input, InputType};
 pub use modal::Modal;
 pub use stat::{Stat, StatSize, StatTrend};

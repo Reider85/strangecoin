@@ -120,6 +120,62 @@ export function createUi(t: T) {
     return <Show when={props.when}>{props.children}</Show>;
   }
 
+  function FeeChart(props: {
+    title: string;
+    series: { label: string; values: number[] }[];
+  }) {
+    const max = () => Math.max(1, ...props.series.flatMap((line) => line.values));
+    return (
+      <div class="fee-chart" role="img" aria-label={props.title} data-testid="fee-chart">
+        <For each={props.series}>
+          {(line) => (
+            <div class="fee-chart-series">
+              <span class="fee-chart-label">{line.label}</span>
+              <div class="fee-chart-bars" aria-hidden="true">
+                <For each={line.values}>
+                  {(value) => (
+                    <div
+                      class="fee-chart-bar"
+                      style={{ height: `${Math.max(2, Math.round((value / max()) * 100))}%` }}
+                      title={`${line.label}: ${value}`}
+                    />
+                  )}
+                </For>
+              </div>
+              <span class="mono">{line.values.length ? line.values[line.values.length - 1] : '—'}</span>
+            </div>
+          )}
+        </For>
+      </div>
+    );
+  }
+
+  function Gauge(props: { label: string; value: number; max: number; target?: number }) {
+    const pct = () => Math.min(100, Math.round((props.value / Math.max(1, props.max)) * 100));
+    return (
+      <div
+        class="gauge"
+        role="meter"
+        aria-label={props.label}
+        aria-valuemin={0}
+        aria-valuemax={props.max}
+        aria-valuenow={props.value}
+        data-testid="gauge"
+      >
+        <div class="gauge-head">
+          <span>{props.label}</span>
+          <span class="mono">
+            {props.value} / {props.max}
+            {props.target !== undefined ? ` (target ${props.target})` : ''}
+          </span>
+        </div>
+        <div class="gauge-track" aria-hidden="true">
+          <div class="gauge-fill" style={{ width: `${pct()}%` }} />
+        </div>
+      </div>
+    );
+  }
+
   return {
     Section,
     Field,
@@ -133,6 +189,8 @@ export function createUi(t: T) {
     Pagination,
     Mono,
     MaybeShow,
+    FeeChart,
+    Gauge,
   };
 }
 

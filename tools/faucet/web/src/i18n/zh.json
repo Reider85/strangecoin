@@ -65,5 +65,10 @@
   "captcha.noticeTitle": "验证码",
   "state.loading": "加载中…",
   "state.unavailable": "不可用",
-  "state.empty": "无数据"
+  "state.empty": "无数据",
+  "status.feeSponsored": "转账费用由水龙头热钱包支付",
+  "status.feeActive": "费用市场已激活",
+  "status.feeInactive": "费用市场未激活",
+  "status.feeUnavailable": "费用市场数据不可用",
+  "status.feeGasPrice": "当前 gas 价格"
 }

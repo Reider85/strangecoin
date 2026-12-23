@@ -36,9 +36,9 @@ use strangecoin_core::types::Transaction;
 use strangecoin_indexer::graphql::{schema, IndexerSchema, IndexerSchemaData};
 use strangecoin_net::discovery::addr_gossip::AddrEntry;
 use strangecoin_net::{
-    AcpEnvelope, AcpHandler, AcpHandlerConfig, AcpMessage, AcpNegotiate, AcpQuote, AcpRevoke,
-    AcpSettle, AcpTask, AgentId, BlockchainView, MemoryNonceStore, NodeKeypair, PeerManager,
-    PeerManagerConfig,
+    AcpEnvelope, AcpFeeQuote, AcpHandler, AcpHandlerConfig, AcpMessage, AcpNegotiate, AcpQuote,
+    AcpRevoke, AcpSettle, AcpTask, AgentId, BlockchainView, MemoryNonceStore, NodeKeypair,
+    PeerManager, PeerManagerConfig,
 };
 
 const ACTIVITIES_QUERY: &str =
@@ -313,7 +313,15 @@ async fn two_agents_activity_and_timeout_are_real_console_rows() {
     let quote = AcpQuote {
         amount_sc: 50,
         deadline_blocks: 1000,
-        fee_quote: None,
+        fee_quote: Some(AcpFeeQuote {
+            gas_units: 21_000,
+            base_fee_per_gas: 512,
+            suggested_tip_per_gas: 4,
+            escrow_cost_sc: "10752000".to_string(),
+            height: env.facade.tip().expect("tip").index,
+            deadline_height: env.facade.tip().expect("tip").index + 64,
+            sponsor_verdict: None,
+        }),
     };
 
     env.handler
@@ -488,6 +496,15 @@ async fn two_agents_activity_and_timeout_are_real_console_rows() {
     assert!(activities
         .iter()
         .any(|row| row.get("escrowTxid").and_then(Value::as_str) == Some(&hex::encode(deposit))));
+    assert!(
+        activities.iter().any(|row| row
+            .get("details")
+            .and_then(|details| details.get("message"))
+            .and_then(|message| message.get("quote"))
+            .and_then(|quote| quote.get("fee_quote"))
+            .is_some()),
+        "the console inspector must receive the real ACP_NEGOTIATE fee_quote"
+    );
     let wire_kinds: std::collections::BTreeSet<&str> = activities
         .iter()
         .filter_map(|row| {

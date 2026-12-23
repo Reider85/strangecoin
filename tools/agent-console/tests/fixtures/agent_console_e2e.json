@@ -6,7 +6,7 @@
       "details": {
         "entry_count": 1,
         "total_value": 0,
-        "txid": "751c59072178336d65dac7cafae0c30d6351c8dbffffa1c3566b7efb31ac6b7a"
+        "txid": "849b3e4f21acedbd5bfb064362672330fbaec2f56a99f9dd13361f53aecc2f38"
       },
       "escrowTxid": null,
       "height": 12,
@@ -21,7 +21,7 @@
       "details": {
         "entry_count": 1,
         "total_value": 0,
-        "txid": "fb8b533f5c6b0ec0348e058a5b80312262ee0a3147bdf0dc6a599b8b6199544c"
+        "txid": "057c1440553e013f5840f56de021e16a220ae3df02621b8b5f837c45ab585600"
       },
       "escrowTxid": null,
       "height": 11,
@@ -39,7 +39,7 @@
           "agent_id_b": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
           "agent_nonce": 10,
           "deadline_block": 9,
-          "escrow_txid": "16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470",
+          "escrow_txid": "7c50f6a0d585ecbe0bc37d022ff5d9acab4453df30d486ea02456b28fc2cd36a",
           "task_spec": {
             "description": "deadline sweep task"
           },
@@ -47,9 +47,9 @@
         },
         "nonce": 10,
         "sender_agent_id": "03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d",
-        "signature": "df35d595ba0043bbe039733c22726fad30d6eb0c46d489bf76ca1893029412857741504298cc3db119ae7de8a00caa1b05735dfe2d443b00d22936be96cf64d7"
+        "signature": "5ba045ec14d220ed10af6a696da213f036059e3fb16693db9d8bc04b6d0f11137dc69d2a4a3b89c2806893863c1c610614f03b5a000b4c512a7cf099999de299"
       },
-      "escrowTxid": "16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470",
+      "escrowTxid": "7c50f6a0d585ecbe0bc37d022ff5d9acab4453df30d486ea02456b28fc2cd36a",
       "height": 7,
       "id": "b3a3f4a7eb79e318be7b1d88a5467167b96615f7272ca57a1e660453e4a92220",
       "kind": "acp_task",
@@ -65,16 +65,16 @@
           "agent_id_b": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
           "agent_nonce": 8,
           "deadline_passed": false,
-          "escrow_txid": "f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032",
+          "escrow_txid": "6ec7bc6fc1add20d053209c733c6c65360635b5dee6e1b156fc467ef9b1a84f6",
           "revoke_signature_a": "44429cc915d7645acb24ab7ee0f81c9de4b0591de15df6ba02ed670844ea882473326de6994eb211c020f0ceca9dec904a4234000d8d3841fd6d468faec57028",
           "revoke_signature_b": "e8d63ca395ad971a31a5eaa9b81b56cadd6fe48fda51105d903dfdc4b8b495511ed89962ea96d92be1c3921c3671a889dcae78908db8bb80e632068e95fdb121",
           "type": "ACP_REVOKE"
         },
         "nonce": 8,
         "sender_agent_id": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
-        "signature": "4704e9f9012e1cab7f7d925cec2bd1c631099f8878c314c0175331302bacb3e402b2d6f9b9e2ecb4c968c0083a68419c98a384114dee2dc73f3dc07d4a054a86"
+        "signature": "302e977205066a40b2ccc382bc1317df0f9329e3b17ad46aea229df2c18506ac68437f58c203286629e99bf2ffe6cc4e0dd9db3f7bbca224b74efce39b4e1537"
       },
-      "escrowTxid": "f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032",
+      "escrowTxid": "6ec7bc6fc1add20d053209c733c6c65360635b5dee6e1b156fc467ef9b1a84f6",
       "height": 6,
       "id": "3524933dfbe7241d77d35b7dfbb96480282ce8ab8ba8f275920482ca31fb65dd",
       "kind": "acp_revoke",
@@ -114,7 +114,7 @@
           "agent_id_b": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
           "agent_nonce": 7,
           "deadline_block": 4999,
-          "escrow_txid": "f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032",
+          "escrow_txid": "6ec7bc6fc1add20d053209c733c6c65360635b5dee6e1b156fc467ef9b1a84f6",
           "task_spec": {
             "description": "mutual cancel task"
           },
@@ -122,9 +122,9 @@
         },
         "nonce": 7,
         "sender_agent_id": "03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d",
-        "signature": "47819d6d82fc8feaab64e0fcc31f9d22b2ee96904fd702fe5b186ed5e46320022ba8ea829592ee5bbecd97e985c71a911ff488a02266c43d26b9904d3cef896d"
+        "signature": "1f5bc0f6b6ab7e9797061f1823ab40d45997b45921cd3ec435110c568af7281f4cb325dc7bd7c03f9202998efb90405cec20222cb8124716cc72b1f3df825fc6"
       },
-      "escrowTxid": "f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032",
+      "escrowTxid": "6ec7bc6fc1add20d053209c733c6c65360635b5dee6e1b156fc467ef9b1a84f6",
       "height": 5,
       "id": "3aa6b53030c19c5a37f52e3fe7685eb9001253c6279f42a8be687a0d9c49416d",
       "kind": "acp_task",
@@ -163,16 +163,16 @@
           "agent_id_a": "03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d",
           "agent_id_b": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
           "agent_nonce": 3,
-          "escrow_txid": "85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187",
+          "escrow_txid": "d9d3394eef98d96bf060012def7529c89384a0989a2b70e4e61918822518c663",
           "settle_signature_a": "31c65a9af936b3b3c82dbae39e90492c90206ac1a4ac0af5ae40f6b2b9612f007bca77af8607ac4e31987997b55ff6942bff85a1a0a23a2a505562c0615be842",
           "settle_signature_b": "8df059c03bde86751753f5a37abf41d402940d523bd7de356d09114c0bc5e11254289d1e00b7cfcc00690f8f6341e22db30f36cf7ae16521a88accf2e87c1a64",
           "type": "ACP_SETTLE"
         },
         "nonce": 3,
         "sender_agent_id": "03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d",
-        "signature": "38945ae451e3137c98fe82d0c1be86409672e65aa91b071aacfe3feba689496548e0eae0fc790fefd79738f1942b40c407364ce7fcbf2bc5992deedf6614fa70"
+        "signature": "a458e09f61ff56b15f34583487e902cf2852d9da4d9bacd009f170293344cbd64e60dea3da79d6276ee4ae5b4aa88c03be2e08243130a5dffcd6b17366a44a34"
       },
-      "escrowTxid": "85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187",
+      "escrowTxid": "d9d3394eef98d96bf060012def7529c89384a0989a2b70e4e61918822518c663",
       "height": 4,
       "id": "9fc34d9be91eff624372a4b0c14683f208eae435888fe8d424b2f6fe70ec9b94",
       "kind": "acp_settle",
@@ -188,7 +188,7 @@
           "agent_id_b": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
           "agent_nonce": 2,
           "deadline_block": 5000,
-          "escrow_txid": "85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187",
+          "escrow_txid": "d9d3394eef98d96bf060012def7529c89384a0989a2b70e4e61918822518c663",
           "task_spec": {
             "description": "summarize document X"
           },
@@ -196,9 +196,9 @@
         },
         "nonce": 2,
         "sender_agent_id": "03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d",
-        "signature": "9285e43f95f64573a4515250c587ffc1b09a4201dc12438fd822f866a064cc3019eaa5f0d8d7667f7e07c0d644244b92e01c3fc679f8b6ebb648810098051378"
+        "signature": "039f639e3dfa22682aa2dad2d140904fa6579f669d41798e8ea471f109de20b829be53c5c87931d8378dac5612d07d1228a1a3f25b786b48ce4bc8d314c63109"
       },
-      "escrowTxid": "85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187",
+      "escrowTxid": "d9d3394eef98d96bf060012def7529c89384a0989a2b70e4e61918822518c663",
       "height": 3,
       "id": "22ca8d5af84ded12764860bba8075fcd94fbea2db3230885753307272f7a0352",
       "kind": "acp_task",
@@ -215,7 +215,15 @@
           "agent_nonce": 1,
           "quote": {
             "amount_sc": 50,
-            "deadline_blocks": 1000
+            "deadline_blocks": 1000,
+            "fee_quote": {
+              "base_fee_per_gas": 512,
+              "deadline_height": 66,
+              "escrow_cost_sc": "10752000",
+              "gas_units": 21000,
+              "height": 2,
+              "suggested_tip_per_gas": 4
+            }
           },
           "task_spec": {
             "description": "summarize document X"
@@ -224,7 +232,7 @@
         },
         "nonce": 1,
         "sender_agent_id": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
-        "signature": "198f902e24d1469bd1ac033749f01f61093008d1c86668b03ac42d3cb5513e3f5c804272f09813803d43cfd2dfc2033f894a60cbd6b222931863a30d95056397"
+        "signature": "54775579889a8857d27217f77ea68f7db5a117061e610544b34fab99f534bf2811938237fdb389232fdb0f0fb2b7811fb94416a9312054674b14d74f2465fa1f"
       },
       "escrowTxid": null,
       "height": 2,
@@ -258,14 +266,14 @@
       "txid": null
     }
   ],
-  "deposit": "85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187",
+  "deposit": "d9d3394eef98d96bf060012def7529c89384a0989a2b70e4e61918822518c663",
   "lifecycles": [
     {
       "agentA": "03ab5d2e79cfd621b1b027ffb24e2453ed7fb571ba9a841ff0e2473466cabd168d",
       "agentB": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
       "createdHeight": 6,
       "deadlineBlock": 9,
-      "escrowTxid": "16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470",
+      "escrowTxid": "7c50f6a0d585ecbe0bc37d022ff5d9acab4453df30d486ea02456b28fc2cd36a",
       "idBytes": "6b2a7d35bfbec148",
       "state": "Timeout",
       "taskHash": "cc08f5f7cd46dd7d15a81dcd221dfb346755c08116ee88474a6df519de0ce250",
@@ -276,7 +284,7 @@
       "agentB": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
       "createdHeight": 4,
       "deadlineBlock": 4999,
-      "escrowTxid": "f5952b41f165f20f9a612d7b93fd6dea73fd9246b5dad83d554bea6dbe9ff032",
+      "escrowTxid": "6ec7bc6fc1add20d053209c733c6c65360635b5dee6e1b156fc467ef9b1a84f6",
       "idBytes": "47dc40440bf67a45",
       "state": "Revoked",
       "taskHash": "a8d1ce90f9e7639572ed3b77531351302d936181a77409627c7b76ebe05620ab",
@@ -287,14 +295,14 @@
       "agentB": "036aa3da9b5c1d61956076cb3014ffdaa0996bacdae29ba4b89e39b4088f86ec78",
       "createdHeight": 2,
       "deadlineBlock": 5000,
-      "escrowTxid": "85f18a05fa8b1b30a6ac05cc5756a4acabfa1f80fc4ad5cd6e77f0c94bdb4187",
+      "escrowTxid": "d9d3394eef98d96bf060012def7529c89384a0989a2b70e4e61918822518c663",
       "idBytes": "4d014ae75039eed2",
       "state": "Settled",
       "taskHash": "8782aa3762355fdd20b55b62a895ea6bfe39bf156efd839f530b07fc0302e305",
       "updatedHeight": 3
     }
   ],
-  "timeoutDeposit": "16d27a520881d2648f75893e3399fae64cbf5feb645ecfbed0e20d35e1ef2470",
+  "timeoutDeposit": "7c50f6a0d585ecbe0bc37d022ff5d9acab4453df30d486ea02456b28fc2cd36a",
   "vectors": {
     "bearerToken": "{\"session_id\":\"agent_vector\",\"agent_id\":[3,44,11,124,249,83,36,160,125,5,57,139,36,1,116,220,12,43,228,68,217,107,21,154,166,199,247,177,230,104,104,9,145],\"expires_at\":{\"secs_since_epoch\":4102444800,\"nanos_since_epoch\":0},\"signature\":\"3a8808adbcfe05cb2f14727f687504d3f25aa904fe70cff6d401fb20d5229356\"}",
     "challenge": "5555555555555555555555555555555555555555555555555555555555555555",

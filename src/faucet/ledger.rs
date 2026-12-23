@@ -157,6 +157,18 @@ impl Ledger {
         }
     }
 
+    /// S5-ui-P01: live `eth_gasPrice` quote (None for the mock ledger — honest
+    /// "fee market data unavailable", never a fabricated value).
+    pub async fn gas_price(&self) -> Result<Option<u64>, FaucetError> {
+        match self {
+            Self::Rpc(rpc) => {
+                let value = rpc.call("eth_gasPrice", json!([])).await?;
+                Ok(Some(quantity(&value)?))
+            }
+            Self::Mock(_) => Ok(None),
+        }
+    }
+
     pub async fn submit(&self, raw_hex: &str) -> Result<String, FaucetError> {
         match self {
             Self::Rpc(rpc) => {

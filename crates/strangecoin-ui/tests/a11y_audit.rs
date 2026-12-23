@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use strangecoin_ui::accessibility::{AccessibilityCIGate, AccessibilityTestSuite, WidgetProbe};
 use strangecoin_ui::components::{
-    Avatar, Badge, Breadcrumb, Button, Card, Chart, ChartType, CodeBlock, Drawer, Input, Modal,
-    Stat, Table, Tabs, TextTabContent, Toast, ToastLevel,
+    Avatar, Badge, Breadcrumb, Button, Card, Chart, ChartType, CodeBlock, Drawer, FeeChart, Gauge,
+    Input, Modal, Stat, Table, Tabs, TextTabContent, Toast, ToastLevel,
 };
 use strangecoin_ui::focus::{WidgetMeta, FOCUS_OUTLINE_WIDTH, MIN_TOUCH_TARGET};
 use strangecoin_ui::theme::{Theme, ThemeManager};
@@ -42,6 +42,18 @@ fn component_probes(manager: &ThemeManager) -> Vec<(&'static str, WidgetProbe)> 
         (
             "drawer",
             Drawer::new("drawer").title("Details").a11y_probe(manager),
+        ),
+        (
+            "fee-chart",
+            FeeChart::new("fee-chart", "Base fee")
+                .series("base", vec![512, 576])
+                .a11y_probe(manager),
+        ),
+        (
+            "gauge",
+            Gauge::new("gas-gauge", "Block gas", 42_000, 1_000_000)
+                .target(500_000)
+                .a11y_probe(manager),
         ),
         ("input", Input::new("Recipient").a11y_probe(manager)),
         (
@@ -85,13 +97,13 @@ fn suite_for(manager: &ThemeManager) -> AccessibilityTestSuite {
 
 fn assert_compliant(manager: &ThemeManager) {
     let suite = suite_for(manager);
-    assert_eq!(suite.component_probes.len(), 14);
+    assert_eq!(suite.component_probes.len(), 16);
     let results = suite.run_all();
-    assert_eq!(results.len(), 14);
+    assert_eq!(results.len(), 16);
     let report = AccessibilityCIGate::new().generate_ci_report(&results);
     assert!(
         AccessibilityCIGate::new().check_compliance(&results),
-        "CI gate must accept all 14 real component probes:\n{report}"
+        "CI gate must accept all 16 real component probes:\n{report}"
     );
 }
 

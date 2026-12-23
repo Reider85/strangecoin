@@ -70,4 +70,19 @@ describe('recorded e2e responses (zero mocks)', () => {
     expect(decoded.senderAgentId).toMatch(/^[0-9a-f]{66}$/);
     expect(timelineIndex('acp_settle')).toBeLessThan(timelineIndex('acp_revoke'));
   });
+
+  it('decodes the real ACP_NEGOTIATE fee_quote for the escrow inspector', () => {
+    const negotiate = fixture.activities.find(
+      (row) => (row.details.message as { quote?: { fee_quote?: unknown } } | undefined)?.quote?.fee_quote,
+    );
+    expect(negotiate).toBeDefined();
+    const decoded = decodeAcp(negotiate!.details);
+    expect(decoded.feeQuote).toMatchObject({
+      gasUnits: 21_000,
+      baseFeePerGas: 512,
+      suggestedTipPerGas: 4,
+      escrowCostSc: '10752000',
+    });
+    expect(decoded.feeQuote!.deadlineHeight).toBeGreaterThan(decoded.feeQuote!.height);
+  });
 });

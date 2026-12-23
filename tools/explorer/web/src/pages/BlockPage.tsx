@@ -75,6 +75,10 @@ export function BlockPage() {
                 <Field label={t('block.stateRoot')} value={<Mono value={data.state_root} />} mono />
                 <Field label={t('block.transactionsRoot')} value={<Mono value={data.transactions_root} />} mono />
                 <Field label={t('block.size')} value={data.size} />
+                <Field label={t('block.gasUsed')} value={data.gas_used} />
+                <Field label={t('block.gasTarget')} value={data.gas_target} />
+                <Field label={t('fee.baseFee')} value={data.base_fee_per_gas} />
+                <Field label={t('block.gasSource')} value={data.gas_source} />
                 <Field label={t('block.witness')} value={t('block.witnessHint')} />
               </dl>
             </Section>

@@ -14,4 +14,6 @@ export const {
   Pagination,
   Mono,
   MaybeShow,
+  FeeChart,
+  Gauge,
 } = createUi(t);

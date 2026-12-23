@@ -62,6 +62,26 @@ impl OverviewPanel {
             });
         }
 
+        ui.add_space(theme.tokens().spacing.xs);
+        let fee = &overview.fee_breakdown;
+        if fee.available {
+            for (label, value) in [
+                (loc.tx_detail_fee_base(), fee.base_fee_per_gas.to_string()),
+                (loc.tx_detail_fee_burned(), fee.burned_fee.to_string()),
+                (loc.tx_detail_fee_tip(), fee.miner_tip.to_string()),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(label).strong());
+                    ui.label(value);
+                });
+            }
+        } else {
+            ui.label(
+                egui::RichText::new(loc.tx_detail_fee_unavailable())
+                    .color(colors.text_secondary.as_egui()),
+            );
+        }
+
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(loc.tx_detail_status()).strong());
             let (text, color) = match overview.status {
@@ -108,6 +128,9 @@ impl OverviewPanel {
             ("tx-detail-gas-used", loc.tx_detail_gas_used()),
             ("tx-detail-block", loc.tx_detail_block()),
             ("tx-detail-timestamp", loc.tx_detail_timestamp()),
+            ("tx-detail-fee-burned", loc.tx_detail_fee_burned()),
+            ("tx-detail-fee-tip", loc.tx_detail_fee_tip()),
+            ("tx-detail-fee-base", loc.tx_detail_fee_base()),
         ] {
             probes.push(WidgetProbe::non_interactive(
                 WidgetMeta::new(id, "status", label),

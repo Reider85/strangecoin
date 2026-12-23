@@ -9,6 +9,15 @@ export interface AcpDecoded {
   nonce: number | null;
   taskSpec: unknown;
   quote: { amountSc: number; deadlineBlocks: number } | null;
+  feeQuote: {
+    gasUnits: number;
+    baseFeePerGas: number;
+    suggestedTipPerGas: number;
+    escrowCostSc: string;
+    height: number;
+    deadlineHeight: number;
+    sponsorVerdict: string | null;
+  } | null;
   escrowTxid: string | null;
   deadlineBlock: number | null;
   signatureA: string | null;
@@ -33,6 +42,9 @@ export function decodeAcp(details: Record<string, unknown>): AcpDecoded {
   const quote = (message.quote && typeof message.quote === 'object'
     ? message.quote
     : null) as Record<string, unknown> | null;
+  const feeQuote = (quote?.fee_quote && typeof quote.fee_quote === 'object'
+    ? quote.fee_quote
+    : null) as Record<string, unknown> | null;
   return {
     type: str(message.type) ?? 'UNKNOWN',
     agentA: str(message.agent_id_a),
@@ -43,6 +55,17 @@ export function decodeAcp(details: Record<string, unknown>): AcpDecoded {
       ? {
           amountSc: num(quote.amount_sc) ?? 0,
           deadlineBlocks: num(quote.deadline_blocks) ?? 0,
+        }
+      : null,
+    feeQuote: feeQuote
+      ? {
+          gasUnits: num(feeQuote.gas_units) ?? 0,
+          baseFeePerGas: num(feeQuote.base_fee_per_gas) ?? 0,
+          suggestedTipPerGas: num(feeQuote.suggested_tip_per_gas) ?? 0,
+          escrowCostSc: str(feeQuote.escrow_cost_sc) ?? '0',
+          height: num(feeQuote.height) ?? 0,
+          deadlineHeight: num(feeQuote.deadline_height) ?? 0,
+          sponsorVerdict: str(feeQuote.sponsor_verdict),
         }
       : null,
     escrowTxid: str(message.escrow_txid),

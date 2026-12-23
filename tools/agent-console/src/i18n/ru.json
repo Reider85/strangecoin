@@ -90,5 +90,11 @@
   "state.error": "Запрос не удался",
   "state.loading": "Загрузка…",
   "state.unavailable": "Недоступно",
-  "state.unavailableHint": "Нет живых данных для этого поля"
+  "state.unavailableHint": "Нет живых данных для этого поля",
+  "activity.fee": "Комиссия (SC)",
+  "activity.feeUnavailable": "Комиссия недоступна",
+  "escrow.feeQuote": "Котировка комиссии",
+  "escrow.feeBase": "Базовая комиссия",
+  "escrow.feeTip": "Рекомендуемая награда",
+  "escrow.feeDeadline": "Высота истечения котировки"
 }

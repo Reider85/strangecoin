@@ -26,6 +26,13 @@ pub struct BlockSummary {
     pub state_root: String,
     pub transactions_root: String,
     pub size: u64,
+    pub gas_used: u64,
+    pub gas_limit: u64,
+    pub gas_target: u64,
+    pub base_fee_per_gas: u64,
+    /// `receipts` only for the tip when real tip receipts exist; otherwise
+    /// `reservations` (sum of `tx_gas_limit`, ADR-0024 Amendment F).
+    pub gas_source: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -47,6 +54,48 @@ pub struct TipReceipt {
     pub status: &'static str,
     pub gas_used: u64,
     pub log_count: usize,
+}
+
+/// Deterministic burn/tip split of one transaction (ADR-0039 §4, invariant #20).
+#[derive(Debug, Clone, Serialize)]
+pub struct FeeBreakdown {
+    pub max_fee_per_gas: u64,
+    pub max_priority_fee_per_gas: u64,
+    pub base_fee_per_gas: u64,
+    pub effective_gas_price: u64,
+    pub gas_used: u64,
+    pub burned_fee: u64,
+    pub miner_tip: u64,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FeePresets {
+    pub low: u64,
+    pub standard: u64,
+    pub high: u64,
+    pub base_fee_per_gas: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RewardSplit {
+    pub burned: u64,
+    pub miner: u64,
+}
+
+/// Deterministic fee-market projection over the last ≤16 blocks.
+#[derive(Debug, Clone, Serialize)]
+pub struct FeeView {
+    pub active: bool,
+    pub oldest_block: Option<u64>,
+    pub base_fee_per_gas: Vec<u64>,
+    pub gas_used_ratio: Vec<String>,
+    pub reward: Vec<Vec<u64>>,
+    pub presets: FeePresets,
+    pub burn_total: u64,
+    pub reward_split: RewardSplit,
+    pub window_blocks: usize,
+    pub source: &'static str,
 }
 
 /// Deterministic result of a read-only `eth_call` proxy (BF-S4-P01). The VM
@@ -80,6 +129,8 @@ pub struct TxDetail {
     pub receipt: Option<TipReceipt>,
     /// Explicit honesty flag — never fabricate a historical receipt.
     pub receipt_available: bool,
+    /// Burn/tip decomposition; `available=false` without a real tip receipt.
+    pub fee_breakdown: FeeBreakdown,
 }
 
 #[derive(Debug, Clone, Serialize)]

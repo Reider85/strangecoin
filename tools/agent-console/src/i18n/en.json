@@ -90,5 +90,11 @@
   "state.error": "Request failed",
   "state.loading": "Loading…",
   "state.unavailable": "Unavailable",
-  "state.unavailableHint": "No live backend data for this field"
+  "state.unavailableHint": "No live backend data for this field",
+  "activity.fee": "Fee (SC)",
+  "activity.feeUnavailable": "Fee unavailable",
+  "escrow.feeQuote": "Fee quote",
+  "escrow.feeBase": "Base fee",
+  "escrow.feeTip": "Suggested tip",
+  "escrow.feeDeadline": "Quote deadline height"
 }

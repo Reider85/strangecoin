@@ -5,6 +5,7 @@ import {
   contract,
   detail,
   events,
+  fees,
   health,
   searchResponse,
   tip,
@@ -35,6 +36,7 @@ export async function installRecordedRoutes(page: Page): Promise<void> {
     if (path.startsWith('/api/v1/addresses/')) return json(route, address);
     if (path.startsWith('/api/v1/contracts/')) return json(route, contract);
     if (path === '/api/v1/events') return json(route, events);
+    if (path === '/api/v1/fees') return json(route, fees);
     if (path === '/api/v1/search') return json(route, searchResponse(url.searchParams.get('q') ?? ''));
     // Unknown routes fail closed instead of masquerading as a valid response.
     return route.fulfill({

@@ -28,6 +28,13 @@ export const status: FaucetStatus = {
   captcha_required: false,
   utc_day: 20_800,
   clock_scope: 'ops-service-only',
+  fee_sponsorship: {
+    sponsored: true,
+    fees_paid_by: 'faucet_hot_wallet',
+    available: true,
+    fee_market_active: true,
+    gas_price_per_gas: 516,
+  },
 };
 
 export const success: FundSuccess = {

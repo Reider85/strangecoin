@@ -185,6 +185,13 @@ async fn funded_txid_is_visible_in_the_explorer() {
     assert_eq!(body["chain_id"], 3);
     assert_eq!(body["captcha_required"], false);
     assert_eq!(body["funds_available"], true);
+    assert_eq!(body["fee_sponsorship"]["sponsored"], true);
+    assert_eq!(body["fee_sponsorship"]["fees_paid_by"], "faucet_hot_wallet");
+
+    let (status, fees_body) = http(explorer_port, "GET", "/api/v1/fees", None).await;
+    assert_eq!(status, 200);
+    assert!(fees_body["presets"].is_object());
+    assert!(fees_body["active"].is_boolean());
 
     let recipient = dev_account_address(1).unwrap();
     let payload = json!({ "address": recipient, "captcha_token": "" }).to_string();
@@ -199,6 +206,7 @@ async fn funded_txid_is_visible_in_the_explorer() {
     assert_eq!(explorer_body["txid"], json!(txid));
     assert_eq!(explorer_body["height"], Value::Null);
     assert!(explorer_body["receipt_available"] == false);
+    assert_eq!(explorer_body["fee_breakdown"]["available"], false);
     assert_eq!(explorer_body["value"], json!(1));
 
     let (status, second) = http(faucet_port, "POST", "/fund", Some(&payload)).await;

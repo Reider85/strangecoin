@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiFailure, ExplorerClient, eventsForTx, normalizeBlockSelector } from '../src/api/client';
-import { HASH, TXID, witness } from './fixtures';
+import { fees, HASH, TXID, witness } from './fixtures';
 
 function client(config: { apiBaseUrl?: string; rpcUrl?: string | null } = {}, onCall?: (url: string, init?: RequestInit) => void) {
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -8,6 +8,7 @@ function client(config: { apiBaseUrl?: string; rpcUrl?: string | null } = {}, on
     const url = String(input);
     if (url.endsWith('/health')) return new Response(JSON.stringify({ status: 'healthy' }), { status: 200 });
     if (url.includes('sc_getWitness')) return new Response(JSON.stringify({ result: witness }), { status: 200 });
+    if (url.endsWith('/api/v1/fees')) return new Response(JSON.stringify(fees), { status: 200 });
     return new Response(JSON.stringify({ items: [], next_cursor: null, limit: 20, truncated: false }), { status: 200 });
   }) as typeof fetch;
   return new ExplorerClient({ apiBaseUrl: '', rpcUrl: null, ...config }, fetchImpl);
@@ -45,6 +46,13 @@ describe('explorer API client', () => {
       expect(JSON.parse(String(init?.body)).method).toBe('sc_getWitness');
     }).witness(50);
     expect(calls).toEqual(['http://127.0.0.1:8545']);
+  });
+
+  it('reads the deterministic fee-history endpoint', async () => {
+    const calls: string[] = [];
+    const result = await client({}, (url) => calls.push(url)).fees();
+    expect(calls[0]).toBe('/api/v1/fees');
+    expect(result).toEqual(fees);
   });
 
   it('filters events by txid case-insensitively', () => {

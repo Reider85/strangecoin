@@ -227,7 +227,7 @@ components:
         nonce: { type: integer, format: uint64 }
     BlockSummary:
       type: object
-      required: [height, hash, parent_hash, timestamp, tx_count, state_root, transactions_root, size, gas_used, gas_limit, gas_target, base_fee_per_gas]
+      required: [height, hash, parent_hash, timestamp, tx_count, state_root, transactions_root, size, gas_used, gas_limit, gas_target, base_fee_per_gas, gas_source]
       properties:
         height: { type: integer, format: uint64 }
         hash: { type: string }
@@ -241,6 +241,7 @@ components:
         gas_limit: { type: integer, format: uint64 }
         gas_target: { type: integer, format: uint64 }
         base_fee_per_gas: { type: integer, format: uint64 }
+        gas_source: { type: string, enum: [receipts, reservations] }
     FeeBreakdown:
       type: object
       required: [max_fee_per_gas, max_priority_fee_per_gas, base_fee_per_gas, effective_gas_price, gas_used, burned_fee, miner_tip, available]

@@ -7,9 +7,14 @@ use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use serde_json::Value;
+use strangecoin_core::economics::fee_market::{
+    decompose_fee, effective_gas_price, tx_gas_limit, FEE_HISTORY_BLOCKS,
+    FEE_MARKET_CONSENSUS_VERSION,
+};
 use strangecoin_core::serialize::{serialize_block, txid};
 use strangecoin_core::types::{Account, Block, Transaction};
-use strangecoin_core::vm::{TxStatus, BLOCK_GAS_LIMIT};
+use strangecoin_core::vm::{Receipt, TxStatus, BLOCK_GAS_LIMIT};
 
 use super::types::*;
 use super::{
@@ -57,7 +62,26 @@ fn hex_data(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
-fn block_summary(block: &Block) -> BlockSummary {
+fn quantity_u64(value: &Value) -> u64 {
+    let raw = value.as_str().unwrap_or("0x0");
+    let raw = raw.strip_prefix("0x").unwrap_or(raw);
+    u64::from_str_radix(raw, 16).unwrap_or(0)
+}
+
+fn block_summary(block: &Block, tip_receipts: &[Receipt]) -> BlockSummary {
+    let (gas_used, gas_source) = if !tip_receipts.is_empty() {
+        (tip_receipts.iter().map(|r| r.gas_used).sum(), "receipts")
+    } else {
+        (
+            block
+                .transactions
+                .iter()
+                .filter(|tx| !tx.is_coinbase())
+                .map(tx_gas_limit)
+                .sum(),
+            "reservations",
+        )
+    };
     BlockSummary {
         height: block.index,
         hash: format!("0x{}", block.hash),
@@ -67,6 +91,37 @@ fn block_summary(block: &Block) -> BlockSummary {
         state_root: hex_data(&block.state_root),
         transactions_root: hex_data(&block.tx_root),
         size: serialize_block(block).len() as u64,
+        gas_used,
+        gas_limit: BLOCK_GAS_LIMIT,
+        gas_target: (BLOCK_GAS_LIMIT / 2).max(1),
+        base_fee_per_gas: block.base_fee_per_gas,
+        gas_source,
+    }
+}
+
+fn fee_breakdown(
+    tx: &Transaction,
+    base_fee_per_gas: u64,
+    receipt: &Receipt,
+    active: bool,
+) -> FeeBreakdown {
+    let effective_gas_price = effective_gas_price(tx, base_fee_per_gas);
+    let gas_used = receipt.gas_used;
+    let total_fees = if tx.is_coinbase() {
+        0
+    } else {
+        effective_gas_price.saturating_mul(gas_used)
+    };
+    let (burned_fee, miner_tip) = decompose_fee(total_fees, base_fee_per_gas, gas_used);
+    FeeBreakdown {
+        max_fee_per_gas: tx.max_fee_per_gas(),
+        max_priority_fee_per_gas: tx.max_priority_fee_per_gas(),
+        base_fee_per_gas,
+        effective_gas_price,
+        gas_used,
+        burned_fee,
+        miner_tip,
+        available: active,
     }
 }
 
@@ -104,17 +159,6 @@ fn tx_input(tx: &Transaction) -> String {
         Transaction::Sealed(sealed) => hex_data(&sealed.ciphertext),
         Transaction::Reveal(reveal) => hex_data(&reveal.plaintext),
         Transaction::ValidatorDeposit(_) => "0x".into(),
-    }
-}
-
-fn tx_gas_limit(tx: &Transaction) -> u64 {
-    match tx {
-        Transaction::Transfer(_) => 21_000,
-        Transaction::Create(create) => create.gas_limit,
-        Transaction::Call(call) => call.gas_limit,
-        Transaction::Sealed(sealed) => sealed.open.gas_limit,
-        Transaction::Reveal(reveal) => reveal.open.gas_limit,
-        Transaction::ValidatorDeposit(_) => 0,
     }
 }
 
@@ -179,11 +223,13 @@ pub async fn blocks(
     if height > tip {
         return Err(ApiError::bad_request("cursor is above the chain tip"));
     }
+    let tip_receipts = state.backend.tip_receipts();
     let mut items = Vec::with_capacity(limit);
     let mut scanned = 0u64;
     while items.len() < limit && scanned < config.scan_blocks {
         if let Some(block) = state.backend.block_by_height(height) {
-            items.push(block_summary(&block));
+            let receipts: &[Receipt] = if height == tip { &tip_receipts } else { &[] };
+            items.push(block_summary(&block, receipts));
         }
         if height == 0 {
             break;
@@ -261,12 +307,29 @@ pub async fn transaction(
     } else {
         return Err(ApiError::not_found("transaction not found"));
     };
-    let receipt = state
+    let raw_receipt = state
         .backend
         .tip_receipt(&id)
         .filter(|_| height == Some(tip));
-    let receipt_available = receipt.is_some();
-    let receipt = receipt.map(|r| TipReceipt {
+    let block = height.and_then(|h| state.backend.block_by_height(h));
+    let active = block
+        .as_ref()
+        .is_some_and(|b| b.consensus_version >= FEE_MARKET_CONSENSUS_VERSION);
+    let breakdown = match (&raw_receipt, &block) {
+        (Some(receipt), Some(block)) => fee_breakdown(&tx, block.base_fee_per_gas, receipt, active),
+        _ => FeeBreakdown {
+            max_fee_per_gas: tx.max_fee_per_gas(),
+            max_priority_fee_per_gas: tx.max_priority_fee_per_gas(),
+            base_fee_per_gas: 0,
+            effective_gas_price: 0,
+            gas_used: 0,
+            burned_fee: 0,
+            miner_tip: 0,
+            available: false,
+        },
+    };
+    let receipt_available = raw_receipt.is_some();
+    let receipt = raw_receipt.map(|r| TipReceipt {
         status: status_str(r.status),
         gas_used: r.gas_used,
         log_count: r.logs.len(),
@@ -285,6 +348,126 @@ pub async fn transaction(
         gas_limit: tx_gas_limit(&tx),
         receipt,
         receipt_available,
+        fee_breakdown: breakdown,
+    }))
+}
+
+/// `GET /api/v1/fees` — EIP-1559 history, deterministic presets and burn/tip
+/// split (ADR-0024 Amendment F, ADR-0036 Amendment F). Presets are exact
+/// percentiles of the tip block's `eth_feeHistory` reward row; no prediction.
+pub async fn fees(State(state): State<ExplorerState>) -> ApiResult<Json<FeeView>> {
+    let history = crate::eth::fee_history(
+        state.backend.as_ref(),
+        FEE_HISTORY_BLOCKS as u64,
+        &[25, 50, 75],
+    );
+    let tip = state.backend.tip_height().unwrap_or(0);
+    let active = state
+        .backend
+        .block_by_height(tip)
+        .is_some_and(|b| b.consensus_version >= FEE_MARKET_CONSENSUS_VERSION);
+    let oldest_block = history.get("oldestBlock").map(|value| quantity_u64(value));
+    let base_fee_per_gas: Vec<u64> = history
+        .get("baseFeePerGas")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().map(|value| quantity_u64(value)).collect())
+        .unwrap_or_default();
+    let gas_used_ratio: Vec<String> = history
+        .get("gasUsedRatio")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|v| v.as_str().unwrap_or("0.0000").to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let reward: Vec<Vec<u64>> = history
+        .get("reward")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|row| {
+                    row.as_array()
+                        .map(|cells| cells.iter().map(quantity_u64).collect())
+                        .unwrap_or_default()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let base_fee = base_fee_per_gas.last().copied().unwrap_or(0);
+    let tip_percentiles = reward.last().cloned().unwrap_or_default();
+    let presets = if active {
+        FeePresets {
+            low: base_fee.saturating_add(tip_percentiles.first().copied().unwrap_or(0)),
+            standard: base_fee.saturating_add(tip_percentiles.get(1).copied().unwrap_or(0)),
+            high: base_fee.saturating_add(tip_percentiles.get(2).copied().unwrap_or(0)),
+            base_fee_per_gas: base_fee,
+        }
+    } else {
+        FeePresets {
+            low: 0,
+            standard: 0,
+            high: 0,
+            base_fee_per_gas: 0,
+        }
+    };
+    let mut burned = 0u64;
+    let mut miner = 0u64;
+    let mut source = "reservations";
+    if active {
+        let tip_receipts = state.backend.tip_receipts();
+        let first = oldest_block.unwrap_or(tip);
+        let window_len = tip.saturating_sub(first).saturating_add(1) as usize;
+        if window_len == 1 && !tip_receipts.is_empty() {
+            source = "receipts";
+        }
+        for height in first..=tip {
+            let Some(block) = state.backend.block_by_height(height) else {
+                continue;
+            };
+            let base_fee = block.base_fee_per_gas;
+            if height == tip && !tip_receipts.is_empty() {
+                for receipt in &tip_receipts {
+                    let Some(tx) = block
+                        .transactions
+                        .iter()
+                        .find(|tx| txid(tx) == receipt.txid)
+                    else {
+                        continue;
+                    };
+                    let total_fees =
+                        effective_gas_price(tx, base_fee).saturating_mul(receipt.gas_used);
+                    let (b, m) = decompose_fee(total_fees, base_fee, receipt.gas_used);
+                    burned = burned.saturating_add(b);
+                    miner = miner.saturating_add(m);
+                }
+            } else {
+                for tx in block.transactions.iter().filter(|tx| !tx.is_coinbase()) {
+                    let gas = tx_gas_limit(tx);
+                    let total_fees = effective_gas_price(tx, base_fee).saturating_mul(gas);
+                    let (b, m) = decompose_fee(total_fees, base_fee, gas);
+                    burned = burned.saturating_add(b);
+                    miner = miner.saturating_add(m);
+                }
+            }
+        }
+    }
+    let window_blocks = reward.len();
+    Ok(Json(FeeView {
+        active,
+        oldest_block,
+        base_fee_per_gas,
+        gas_used_ratio,
+        reward: if active {
+            reward
+        } else {
+            reward.iter().map(|_| vec![0, 0, 0]).collect()
+        },
+        presets,
+        burn_total: burned,
+        reward_split: RewardSplit { burned, miner },
+        window_blocks,
+        source,
     }))
 }
 

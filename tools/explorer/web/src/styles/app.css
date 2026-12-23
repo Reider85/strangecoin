@@ -183,6 +183,17 @@ td .mono { max-width: 220px; }
 .event-list li, .tx-list li { display: flex; flex-wrap: wrap; gap: var(--sc-spacing-sm); padding: var(--sc-spacing-sm) 0; border-bottom: 1px solid var(--sc-border); }
 .search-hit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sc-spacing-md); }
 
+.fee-chart { display: grid; gap: var(--sc-spacing-md); }
+.fee-chart-series { display: flex; align-items: flex-end; gap: var(--sc-spacing-sm); min-height: 72px; }
+.fee-chart-label { min-width: 9rem; color: var(--sc-muted); }
+.fee-chart-bars { display: flex; align-items: flex-end; gap: 2px; height: 64px; flex: 1; }
+.fee-chart-bar { flex: 1; min-width: 4px; background: var(--sc-primary); border-radius: var(--sc-radius-sm) var(--sc-radius-sm) 0 0; }
+:root[data-theme='dark'] .fee-chart-bar { background: var(--sc-primary-fg); }
+.gauge { display: grid; gap: var(--sc-spacing-sm); }
+.gauge-head { display: flex; justify-content: space-between; gap: var(--sc-spacing-sm); }
+.gauge-track { height: 12px; border-radius: var(--sc-radius-sm); background: var(--sc-surface-alt); overflow: hidden; }
+.gauge-fill { height: 100%; background: var(--sc-primary); }
+
 @media (max-width: 720px) {
   .header-inner { flex-direction: column; align-items: stretch; }
   .app-header nav { justify-content: space-between; }

@@ -2,6 +2,7 @@ import { A } from '@solidjs/router';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { useApi } from '../api/context';
 import { ApiFailure } from '../api/client';
+import { decodeAcp } from '../acp_decode';
 import { Empty, ErrorBox, Loading, Mono, Section, Unavailable } from '../components/ui';
 import { t } from '../i18n';
 import type { ActivityRow } from '../types';
@@ -10,6 +11,14 @@ const LIVE_QUERY =
   'subscription { agentActivity { id height seq kind agentId counterparty txid escrowTxid details } }';
 
 const KINDS = ['', 'acp_negotiate', 'acp_task', 'acp_settle', 'acp_revoke', 'batch', 'faucet'];
+
+function rowFee(row: ActivityRow): number | null {
+  const details = row.details ?? {};
+  const fromFeeQuote = decodeAcp(details).feeQuote;
+  if (fromFeeQuote) return fromFeeQuote.baseFeePerGas + fromFeeQuote.suggestedTipPerGas;
+  const fee = details.fee_sc ?? details.feeSc;
+  return typeof fee === 'number' && Number.isFinite(fee) ? fee : null;
+}
 
 function merge(previous: ActivityRow[], fresh: ActivityRow[]): ActivityRow[] {
   const byId = new Map(previous.map((row) => [row.id, row]));
@@ -115,6 +124,7 @@ export function Activity() {
                   <th scope="col">{t('label.agentId')}</th>
                   <th scope="col">{t('label.counterparty')}</th>
                   <th scope="col">{t('label.escrowTxid')}</th>
+                  <th scope="col">{t('activity.fee')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -127,12 +137,20 @@ export function Activity() {
                       </td>
                       <td><Mono value={row.agentId} /></td>
                       <td><Mono value={row.counterparty} /></td>
-                      <td>
-                        <Show when={row.escrowTxid} fallback={<Unavailable hint={t('acp.noDetails')} />}>
-                          {(txid) => <Mono value={txid()} />}
-                        </Show>
-                      </td>
-                    </tr>
+                        <td>
+                          <Show when={row.escrowTxid} fallback={<Unavailable hint={t('acp.noDetails')} />}>
+                            {(txid) => <Mono value={txid()} />}
+                          </Show>
+                        </td>
+                        <td>
+                          <Show
+                            when={rowFee(row) !== null}
+                            fallback={<Unavailable hint={t('activity.feeUnavailable')} />}
+                          >
+                            {rowFee(row)}
+                          </Show>
+                        </td>
+                      </tr>
                   )}
                 </For>
               </tbody>

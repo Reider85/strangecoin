@@ -17,7 +17,7 @@ pub use sync::SyncPanel;
 
 use crate::accessibility::WidgetProbe;
 use crate::backend::{DashboardBackend, DashboardSnapshot, MockDashboardBackend};
-use crate::components::Card;
+use crate::components::{Card, Gauge};
 use crate::i18n::Localization;
 use crate::screens::Screen;
 use crate::theme::ThemeManager;
@@ -34,6 +34,11 @@ pub struct DashboardScreen {
     pub sync_panel: SyncPanel,
     pub mempool_panel: MempoolPanel,
     pub blocks_panel: BlocksPanel,
+    /// Deterministic gas gauge inputs from the newest block (S5-ui-P01).
+    pub gas_used: u64,
+    pub gas_limit: u64,
+    pub gas_target: u64,
+    pub base_fee_per_gas: u64,
 }
 
 impl DashboardScreen {
@@ -52,6 +57,10 @@ impl DashboardScreen {
             sync_panel: SyncPanel::new(),
             mempool_panel: MempoolPanel::new(),
             blocks_panel: BlocksPanel::new(),
+            gas_used: 0,
+            gas_limit: 1,
+            gas_target: 1,
+            base_fee_per_gas: 0,
         };
         screen.apply_snapshot();
         screen
@@ -94,6 +103,12 @@ impl DashboardScreen {
             self.snapshot.mempool.clone(),
         );
         self.blocks_panel.set_rows(self.snapshot.blocks.clone());
+        if let Some(tip) = self.snapshot.blocks.iter().max_by_key(|row| row.height) {
+            self.gas_used = tip.gas_used;
+            self.gas_limit = tip.gas_limit.max(1);
+            self.gas_target = tip.gas_target.max(1);
+            self.base_fee_per_gas = tip.base_fee_per_gas;
+        }
     }
 
     pub fn set_block_count(&mut self, count: usize) {
@@ -112,6 +127,14 @@ impl DashboardScreen {
         probes.extend(self.sync_panel.a11y_probes(theme, &localization));
         probes.extend(self.mempool_panel.a11y_probes(theme, &localization));
         probes.extend(self.blocks_panel.a11y_probes(theme, &localization));
+        let gauge = Gauge::new(
+            "dashboard-gas-gauge",
+            localization.dashboard_gas_gauge(),
+            self.gas_used,
+            self.gas_limit,
+        )
+        .target(self.gas_target);
+        probes.push(gauge.a11y_probe(theme));
         probes
     }
 
@@ -162,6 +185,25 @@ impl Screen for DashboardScreen {
             .title(localization.dashboard_mempool())
             .show_with(ui, theme_manager, |ui| {
                 self.mempool_panel.show(ui, theme_manager, localization);
+            });
+        ui.add_space(tokens.spacing.base);
+
+        Card::new()
+            .title(localization.dashboard_gas_gauge())
+            .show_with(ui, theme_manager, |ui| {
+                Gauge::new(
+                    "dashboard-gas-gauge",
+                    localization.dashboard_gas_gauge(),
+                    self.gas_used,
+                    self.gas_limit,
+                )
+                .target(self.gas_target)
+                .show(ui, theme_manager);
+                ui.label(format!(
+                    "{}: {}",
+                    localization.dashboard_fee_base(),
+                    self.base_fee_per_gas
+                ));
             });
         ui.add_space(tokens.spacing.base);
 

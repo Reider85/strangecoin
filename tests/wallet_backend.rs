@@ -129,3 +129,51 @@ fn backend_fails_closed_for_unavailable_features() {
     }];
     assert!(fixture.backend.submit_batch(&calls).is_err());
 }
+
+#[test]
+fn fee_quote_tracks_live_fee_market_after_scip3() {
+    use strangecoin_api::eth;
+    use strangecoin_ui::{check_fee_fields, FeeWarning};
+
+    const SCIP_FEE_MARKET: u32 = 3;
+
+    let dir = TestDir::new("wallet_backend_fee");
+    let wallet = Wallet::new(PASSWORD, dir.path()).expect("Wallet::new must succeed");
+    let address = strangecoin::address::encode_address(&wallet.public_key, CHAIN_ID_REGTEST)
+        .expect("bech32 address");
+
+    let chain = Arc::new(create_test_blockchain(dir.path()));
+    chain.set_devnet_enabled(true).expect("devnet");
+    chain
+        .grant_initial_balance_to_first_wallet(&address)
+        .expect("grant must succeed");
+    chain.save_state();
+    chain
+        .force_scip_activation(SCIP_FEE_MARKET, chain.tip().expect("tip").index + 1)
+        .expect("force scip3");
+    strangecoin::test_support::craft_block_at(&chain, vec![], 1);
+
+    let backend = InProcessWalletBackend::new(
+        Arc::clone(&chain),
+        CHAIN_ID_REGTEST,
+        dir.path().to_path_buf(),
+    );
+    let quote = backend.fee_quote();
+    let base_fee = chain.tip().expect("tip").base_fee_per_gas;
+    assert!(quote.active);
+    assert_eq!(quote.base_fee_per_gas, base_fee);
+    assert_eq!(quote.suggested_tip_per_gas, 0);
+    assert_eq!(quote.presets.low, base_fee);
+    assert_eq!(quote.presets.standard, base_fee);
+    assert_eq!(quote.presets.high, base_fee);
+    assert_eq!(quote.presets.standard, eth::gas_price(chain.as_ref()));
+    assert_eq!(backend.estimate_fee(), eth::gas_price(chain.as_ref()));
+    assert_eq!(
+        check_fee_fields(quote.presets.standard, 0, &quote),
+        FeeWarning::None
+    );
+    assert_eq!(
+        check_fee_fields(base_fee.saturating_sub(1), 0, &quote),
+        FeeWarning::BelowBaseFee
+    );
+}

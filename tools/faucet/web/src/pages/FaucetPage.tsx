@@ -94,6 +94,18 @@ export function FaucetPage(props: FaucetPageProps) {
               </dl>
               <Notice text={t('status.limitInfo', { perIp: String(current().requests_per_ip_per_day), perAddress: String(current().requests_per_address_per_day) })} />
               <Notice text={t('status.clockScope')} kind="warn" />
+              <Show when={current().fee_sponsorship?.sponsored}>
+                <Notice text={t('status.feeSponsored')} kind="info" />
+              </Show>
+              <Show when={current().fee_sponsorship}>
+                <p class="muted">
+                  {current().fee_sponsorship!.available
+                    ? current().fee_sponsorship!.fee_market_active
+                      ? `${t('status.feeActive')} · ${t('status.feeGasPrice')}: ${current().fee_sponsorship!.gas_price_per_gas}`
+                      : t('status.feeInactive')
+                    : t('status.feeUnavailable')}
+                </p>
+              </Show>
               <Notice
                 text={current().funds_available ? t('status.ready') : t('status.low')}
                 kind={current().funds_available ? 'info' : 'warn'}

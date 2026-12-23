@@ -65,5 +65,10 @@
   "captcha.noticeTitle": "Captcha",
   "state.loading": "Загрузка…",
   "state.unavailable": "недоступно",
-  "state.empty": "Нет данных"
+  "state.empty": "Нет данных",
+  "status.feeSponsored": "Комиссию за перевод оплачивает горячий кошелёк крана",
+  "status.feeActive": "Рынок комиссий активен",
+  "status.feeInactive": "Рынок комиссий неактивен",
+  "status.feeUnavailable": "Данные рынка комиссий недоступны",
+  "status.feeGasPrice": "Текущая цена газа"
 }

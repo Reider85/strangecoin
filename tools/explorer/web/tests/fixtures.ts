@@ -4,6 +4,7 @@ import type {
   BlockSummary,
   ContractView,
   EventsView,
+  FeeView,
   HealthView,
   Page,
   SearchResponse,
@@ -27,6 +28,11 @@ export const block: BlockSummary = {
   state_root: `0x${'1'.repeat(64)}`,
   transactions_root: `0x${'2'.repeat(64)}`,
   size: 123,
+  gas_used: 21000,
+  gas_limit: 1000000,
+  gas_target: 500000,
+  base_fee_per_gas: 512,
+  gas_source: 'receipts',
 };
 
 export const tx: TxSummary = {
@@ -47,6 +53,29 @@ export const detail: TxDetail = {
   gas_limit: 21000,
   receipt: { status: 'success', gas_used: 21000, log_count: 0 },
   receipt_available: true,
+  fee_breakdown: {
+    max_fee_per_gas: 516,
+    max_priority_fee_per_gas: 4,
+    base_fee_per_gas: 512,
+    effective_gas_price: 516,
+    gas_used: 21000,
+    burned_fee: 10752000,
+    miner_tip: 84000,
+    available: true,
+  },
+};
+
+export const fees: FeeView = {
+  active: true,
+  oldest_block: 48,
+  base_fee_per_gas: [512, 512, 512],
+  gas_used_ratio: ['0.0210', '0.0210', '0.0210'],
+  reward: [[2, 4, 6], [2, 4, 6], [2, 4, 6]],
+  presets: { low: 514, standard: 516, high: 518, base_fee_per_gas: 512 },
+  burn_total: 32256000,
+  reward_split: { burned: 32256000, miner: 252000 },
+  window_blocks: 3,
+  source: 'receipts',
 };
 
 export const address: AddressView = {
@@ -130,6 +159,7 @@ export function fixtureApi(withRpc = true): ExplorerApi {
     address: async () => address,
     contract: async () => contract,
     events: async (_query?: EventsQuery) => events,
+    fees: async () => fees,
     search: async (query) => searchResponse(query),
     tip: async () => tip,
     witness: async () => witness,

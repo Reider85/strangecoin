@@ -7,6 +7,7 @@ import { Layout } from '../src/components/Layout';
 import { AddressPage } from '../src/pages/AddressPage';
 import { BlockPage } from '../src/pages/BlockPage';
 import { ContractPage } from '../src/pages/ContractPage';
+import { FeesPage } from '../src/pages/FeesPage';
 import { Overview } from '../src/pages/Overview';
 import { SearchPage } from '../src/pages/SearchPage';
 import { TxPage } from '../src/pages/TxPage';
@@ -14,6 +15,7 @@ import { ALICE, fixtureApi, HASH, TXID } from './fixtures';
 
 const pages = [
   { name: 'overview', hash: '#/', route: '/', component: Overview },
+  { name: 'fees', hash: '#/fees', route: '/fees', component: FeesPage },
   { name: 'block', hash: `#/block/${HASH}`, route: '/block/:selector', component: BlockPage },
   { name: 'transaction', hash: `#/tx/${TXID}`, route: '/tx/:txid', component: TxPage },
   { name: 'address', hash: `#/address/${ALICE}`, route: '/address/:address', component: AddressPage },

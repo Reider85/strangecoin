@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use strangecoin_ui::accessibility::WidgetProbe;
 use strangecoin_ui::components::{
-    Avatar, Badge, Breadcrumb, Button, Card, Chart, ChartType, CodeBlock, Drawer, Input, Modal,
-    Stat, Table, Tabs, TextTabContent, Toast, ToastLevel,
+    Avatar, Badge, Breadcrumb, Button, Card, Chart, ChartType, CodeBlock, Drawer, FeeChart, Gauge,
+    Input, Modal, Stat, Table, Tabs, TextTabContent, Toast, ToastLevel,
 };
 use strangecoin_ui::theme::{Theme, ThemeManager};
 
@@ -40,6 +40,18 @@ fn component_probes(manager: &ThemeManager) -> Vec<(&'static str, WidgetProbe)> 
         (
             "drawer",
             Drawer::new("drawer").title("Details").a11y_probe(manager),
+        ),
+        (
+            "fee-chart",
+            FeeChart::new("fee-chart", "Base fee")
+                .series("base", vec![512, 576])
+                .a11y_probe(manager),
+        ),
+        (
+            "gauge",
+            Gauge::new("gas-gauge", "Block gas", 42_000, 1_000_000)
+                .target(500_000)
+                .a11y_probe(manager),
         ),
         ("input", Input::new("Recipient").a11y_probe(manager)),
         (
@@ -91,7 +103,7 @@ fn component_styles_are_stable_in_light_and_dark_themes() {
     for (variant, kind) in [("light", Theme::Light), ("dark", Theme::Dark)] {
         let manager = theme(kind);
         let probes = component_probes(&manager);
-        assert_eq!(probes.len(), 14);
+        assert_eq!(probes.len(), 16);
 
         for (name, probe) in probes {
             let snapshot_name = format!("{variant}_{name}");

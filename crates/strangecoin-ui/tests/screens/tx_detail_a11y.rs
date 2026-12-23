@@ -56,6 +56,9 @@ fn tx_detail_audits_all_four_panels_and_verify_control() {
         "tx-detail-witness-storage",
         "tx-detail-witness-raw",
         "tx-detail-events",
+        "tx-detail-fee-burned",
+        "tx-detail-fee-tip",
+        "tx-detail-fee-base",
     ] {
         assert!(
             names.contains(&required),

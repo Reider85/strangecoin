@@ -101,6 +101,7 @@ impl<E: StorageEngine> FaucetState<E> {
         let node_chain = self.ledger.chain_id().await?;
         let address = self.wallet.address()?;
         let balance = self.ledger.balance(&address).await?;
+        let gas_price = self.ledger.gas_price().await?;
         Ok(json!({
             "service": "strangecoin-faucet",
             "version": "1.0",
@@ -117,6 +118,13 @@ impl<E: StorageEngine> FaucetState<E> {
             "captcha_required": self.captcha.required(),
             "utc_day": utc_day(self.limiter.now()),
             "clock_scope": "ops-service-only",
+            "fee_sponsorship": {
+                "sponsored": true,
+                "fees_paid_by": "faucet_hot_wallet",
+                "available": gas_price.is_some(),
+                "fee_market_active": gas_price.map(|price| price > 0),
+                "gas_price_per_gas": gas_price
+            }
         }))
     }
 
@@ -151,7 +159,11 @@ impl<E: StorageEngine> FaucetState<E> {
             }
         }
         self.wallet.assert_funds(&self.ledger).await?;
-        let txid = self.wallet.fund(&self.ledger, &request.address).await?;
+        let gas_price = self.ledger.gas_price().await?.unwrap_or(0);
+        let txid = self
+            .wallet
+            .fund_sponsored(&self.ledger, &request.address, gas_price)
+            .await?;
         Ok(json!({
             "txid": txid,
             "address": request.address,

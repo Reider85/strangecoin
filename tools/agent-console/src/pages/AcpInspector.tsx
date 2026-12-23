@@ -35,6 +35,16 @@ function Payload(props: { decoded: AcpDecoded }) {
           {(quote) => <span>{quote().amountSc} SC / {quote().deadlineBlocks} blocks</span>}
         </Show>
       </dd>
+      <dt>{t('escrow.feeQuote')}</dt>
+      <dd>
+        <Show when={decoded().feeQuote} fallback={<Unavailable />}>
+          {(fee) => (
+            <span>
+              {t('escrow.feeBase')}: {fee().baseFeePerGas} · {t('escrow.feeTip')}: {fee().suggestedTipPerGas} · {t('escrow.feeDeadline')}: {fee().deadlineHeight}
+            </span>
+          )}
+        </Show>
+      </dd>
       <dt>{t('escrow.deadline')}</dt>
       <dd>{decoded().deadlineBlock ?? <Unavailable />}</dd>
       <dt>{t('acp.localDecode')}</dt>

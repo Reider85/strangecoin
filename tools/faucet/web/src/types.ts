@@ -14,6 +14,13 @@ export interface FaucetStatus {
   captcha_required: boolean;
   utc_day: number;
   clock_scope: string;
+  fee_sponsorship?: {
+    sponsored: boolean;
+    fees_paid_by: string;
+    available: boolean;
+    fee_market_active: boolean | null;
+    gas_price_per_gas: number | null;
+  };
 }
 
 export interface FundSuccess {

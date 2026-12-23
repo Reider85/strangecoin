@@ -55,6 +55,7 @@ export function Layout(props: { children?: JSX.Element }) {
           </A>
           <nav aria-label={t('a11y.navLabel')}>
             <A href="/" end>{t('nav.overview')}</A>
+            <A href="/fees">{t('fee.title')}</A>
             <A href="/search">{t('nav.search')}</A>
           </nav>
           <SearchBar />

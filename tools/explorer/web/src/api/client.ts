@@ -6,6 +6,7 @@ import type {
   ContractView,
   EventView,
   EventsView,
+  FeeView,
   HealthView,
   Page,
   SearchResponse,
@@ -43,6 +44,7 @@ export interface ExplorerApi {
   address(address: string): Promise<AddressView>;
   contract(address: string): Promise<ContractView>;
   events(query?: EventsQuery): Promise<EventsView>;
+  fees(): Promise<FeeView>;
   search(query: string): Promise<SearchResponse>;
   tip(): Promise<TipView | null>;
   witness(height: number | 'latest'): Promise<WitnessResponse | null>;
@@ -134,6 +136,10 @@ export class ExplorerClient implements ExplorerApi {
       if (value !== undefined) params.set(key, String(value));
     }
     return this.request<EventsView>('events', params);
+  }
+
+  fees(): Promise<FeeView> {
+    return this.request<FeeView>('fees');
   }
 
   search(query: string): Promise<SearchResponse> {

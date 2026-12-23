@@ -12,11 +12,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use strangecoin_core::address::decode_address;
+use strangecoin_core::economics::fee_market::{
+    decompose_fee, effective_gas_price, tx_gas_limit, FEE_MARKET_CONSENSUS_VERSION,
+};
 use strangecoin_core::serialize::{deserialize_block, txid};
 use strangecoin_core::types::Transaction;
 use strangecoin_core::vm::gas::BLOCK_GAS_LIMIT;
 use strangecoin_ui::{
-    AbiMethod, ContractRecord, TxHash, TxRecord, TxStatus, WalletBackend, WalletError,
+    AbiMethod, ContractRecord, FeeBreakdown, FeeQuote, TxHash, TxRecord, TxStatus, WalletBackend,
+    WalletError, FEE_HISTORY_BLOCKS,
 };
 
 use crate::storage::{block_by_height_key, Cf};
@@ -270,7 +274,21 @@ impl WalletBackend for InProcessWalletBackend {
         .map_err(|err| WalletError::Backend(format!("{err:?}")))
     }
 
+    fn fee_quote(&self) -> FeeQuote {
+        chain_fee_quote(&self.blockchain)
+    }
+
     fn submit_transaction(&self, to: &str, amount: u64, fee: u64) -> Result<TxHash, WalletError> {
+        self.submit_transaction_with_fee(to, amount, fee, 0)
+    }
+
+    fn submit_transaction_with_fee(
+        &self,
+        to: &str,
+        amount: u64,
+        max_fee: u64,
+        tip: u64,
+    ) -> Result<TxHash, WalletError> {
         if !self.validate_address(to) {
             return Err(WalletError::InvalidAddress(to.to_string()));
         }
@@ -284,10 +302,8 @@ impl WalletBackend for InProcessWalletBackend {
         let nonce = self.blockchain.get_nonce(&from).saturating_add(1);
         let mut tx = Transaction::transfer(&from, to.trim(), amount, nonce, self.network_id);
         if let Transaction::Transfer(transfer) = &mut tx {
-            // S5-core-P03: the wallet's `fee` argument becomes the EIP-1559
-            // fee cap; no priority tip is requested by this legacy surface.
-            transfer.max_fee_per_gas = fee;
-            transfer.max_priority_fee_per_gas = 0;
+            transfer.max_fee_per_gas = max_fee;
+            transfer.max_priority_fee_per_gas = tip;
         }
         self.sign_and_admit(tx)
     }
@@ -414,6 +430,51 @@ fn hex_txid(tx: &CoreTransaction) -> String {
     format!("0x{}", hex::encode(txid(tx)))
 }
 
+fn chain_fee_quote(blockchain: &BlockchainFacade) -> FeeQuote {
+    let Some(tip) = blockchain.tip() else {
+        return FeeQuote::inactive();
+    };
+    let active = tip.consensus_version >= FEE_MARKET_CONSENSUS_VERSION;
+    let tips: Vec<u64> = tip
+        .transactions
+        .iter()
+        .filter(|tx| !tx.is_coinbase())
+        .map(|tx| {
+            effective_gas_price(tx, tip.base_fee_per_gas).saturating_sub(tip.base_fee_per_gas)
+        })
+        .collect();
+    FeeQuote::from_tips(tip.base_fee_per_gas, tips, active)
+}
+
+fn ui_fee_breakdown(
+    tx: &CoreTransaction,
+    base_fee_per_gas: u64,
+    receipt: Option<&Receipt>,
+    active: bool,
+) -> FeeBreakdown {
+    let Some(receipt) = receipt else {
+        return FeeBreakdown::default();
+    };
+    let effective_gas_price = effective_gas_price(tx, base_fee_per_gas);
+    let gas_used = receipt.gas_used;
+    let total_fees = if tx.is_coinbase() {
+        0
+    } else {
+        effective_gas_price.saturating_mul(gas_used)
+    };
+    let (burned_fee, miner_tip) = decompose_fee(total_fees, base_fee_per_gas, gas_used);
+    FeeBreakdown {
+        max_fee_per_gas: tx.max_fee_per_gas(),
+        max_priority_fee_per_gas: tx.max_priority_fee_per_gas(),
+        base_fee_per_gas,
+        effective_gas_price,
+        gas_used,
+        burned_fee,
+        miner_tip,
+        available: active,
+    }
+}
+
 impl DashboardBackend for InProcessDashboardBackend {
     fn snapshot(&self) -> DashboardSnapshot {
         let chain = self.blockchain.chain_snapshot();
@@ -440,6 +501,7 @@ impl DashboardBackend for InProcessDashboardBackend {
             })
             .collect();
 
+        let tip_receipts = self.blockchain.tip_receipts();
         let mempool = self.blockchain.mempool_transactions();
         let total_fee = mempool.iter().map(|tx| tx.fee()).sum();
         let mempool_rows: Vec<MempoolRow> = mempool
@@ -450,7 +512,7 @@ impl DashboardBackend for InProcessDashboardBackend {
                 receiver: tx.receiver().unwrap_or("").to_string(),
                 amount: tx.value(),
                 fee: tx.fee(),
-                gas: 0,
+                gas: tx_gas_limit(tx),
                 rbf_conflict: false,
             })
             .collect();
@@ -459,20 +521,39 @@ impl DashboardBackend for InProcessDashboardBackend {
             .iter()
             .rev()
             .take(10)
-            .map(|block| BlockRow {
-                height: block.index,
-                hash: block.hash.clone(),
-                tx_count: block.transactions.len(),
-                gas_used: 0,
-                miner: block
-                    .transactions
-                    .iter()
-                    .find(|tx| tx.is_coinbase())
-                    .and_then(|tx| tx.receiver())
-                    .unwrap_or("")
-                    .to_string(),
-                timestamp: block.timestamp,
-                txids: block.transactions.iter().map(hex_txid).collect(),
+            .map(|block| {
+                let (gas_used, gas_source) = if block.index == height && !tip_receipts.is_empty() {
+                    (tip_receipts.iter().map(|r| r.gas_used).sum(), "receipts")
+                } else {
+                    (
+                        block
+                            .transactions
+                            .iter()
+                            .filter(|tx| !tx.is_coinbase())
+                            .map(tx_gas_limit)
+                            .sum(),
+                        "reservations",
+                    )
+                };
+                BlockRow {
+                    height: block.index,
+                    hash: block.hash.clone(),
+                    tx_count: block.transactions.len(),
+                    gas_used,
+                    gas_limit: BLOCK_GAS_LIMIT,
+                    gas_target: (BLOCK_GAS_LIMIT / 2).max(1),
+                    base_fee_per_gas: block.base_fee_per_gas,
+                    gas_source,
+                    miner: block
+                        .transactions
+                        .iter()
+                        .find(|tx| tx.is_coinbase())
+                        .and_then(|tx| tx.receiver())
+                        .unwrap_or("")
+                        .to_string(),
+                    timestamp: block.timestamp,
+                    txids: block.transactions.iter().map(hex_txid).collect(),
+                }
             })
             .collect();
 
@@ -503,6 +584,8 @@ impl DashboardBackend for InProcessDashboardBackend {
             mempool_count: self.blockchain.mempool_len(),
             blocks,
             total_fee,
+            fee_quote: chain_fee_quote(&self.blockchain),
+            fee_history_blocks: FEE_HISTORY_BLOCKS,
         }
     }
 }
@@ -606,17 +689,16 @@ impl TxDetailBackend for InProcessTxDetailBackend {
             .ok_or_else(|| WalletError::NotFound(txid.to_string()))?;
 
         let chain = self.blockchain.chain_snapshot();
-        let timestamp = location
-            .and_then(|(height, _)| chain.iter().find(|block| block.index == height))
-            .map(|block| block.timestamp)
-            .unwrap_or(0);
+        let block_at_height =
+            location.and_then(|(height, _)| chain.iter().find(|block| block.index == height));
+        let timestamp = block_at_height.map(|block| block.timestamp).unwrap_or(0);
         let input = match &transaction {
             CoreTransaction::Call(call) => format!("0x{}", hex::encode(&call.data)),
             CoreTransaction::Sealed(sealed) => format!("0x{}", hex::encode(&sealed.ciphertext)),
             CoreTransaction::Reveal(reveal) => format!("0x{}", hex::encode(&reveal.plaintext)),
             _ => "0x".to_string(),
         };
-        let overview = TxOverview {
+        let mut overview = TxOverview {
             txid: hex_txid(&transaction),
             kind: match transaction {
                 CoreTransaction::Transfer(_) => "transfer",
@@ -640,6 +722,7 @@ impl TxDetailBackend for InProcessTxDetailBackend {
             block_height: location.map(|(height, _)| height),
             timestamp,
             input,
+            fee_breakdown: FeeBreakdown::default(),
         };
 
         let receipt = self
@@ -647,6 +730,12 @@ impl TxDetailBackend for InProcessTxDetailBackend {
             .tip_receipts()
             .into_iter()
             .find(|candidate| candidate.txid == id);
+        let breakdown = ui_fee_breakdown(
+            &transaction,
+            block_at_height.map(|b| b.base_fee_per_gas).unwrap_or(0),
+            receipt.as_ref(),
+            block_at_height.is_some_and(|b| b.consensus_version >= FEE_MARKET_CONSENSUS_VERSION),
+        );
         let (receipt_data, events) = match receipt {
             Some(receipt) => {
                 let events = tx_events(&receipt);
@@ -654,7 +743,7 @@ impl TxDetailBackend for InProcessTxDetailBackend {
                     TxReceipt {
                         status: ui_status(receipt.status),
                         gas_used: receipt.gas_used,
-                        gas_limit: 0,
+                        gas_limit: tx_gas_limit(&transaction),
                         logs: events.clone(),
                         revert_reason: (receipt.status != strangecoin_core::vm::TxStatus::Success)
                             .then(|| format!("{:?}", receipt.status)),
@@ -676,6 +765,8 @@ impl TxDetailBackend for InProcessTxDetailBackend {
             ),
         };
 
+        overview.gas_used = breakdown.gas_used;
+        overview.fee_breakdown = breakdown;
         Ok(TxDetailData {
             overview: Some(overview),
             receipt: Some(receipt_data),

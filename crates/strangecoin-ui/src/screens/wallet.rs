@@ -12,6 +12,7 @@ use crate::backend::{
 };
 use crate::components::toast::show_toast;
 use crate::components::{Button, Card, CardText, CodeBlock, Input, InputType, Table, ToastLevel};
+use crate::fee::{check_fee_fields, FeeWarning};
 use crate::focus::{WidgetMeta, FOCUS_OUTLINE_WIDTH, MIN_TOUCH_TARGET};
 use crate::i18n::Localization;
 use crate::screens::Screen;
@@ -82,6 +83,14 @@ impl WalletScreen {
         probes.push(self.send_tab.recipient.a11y_probe(theme));
         probes.push(self.send_tab.amount.a11y_probe(theme));
         probes.push(self.send_tab.fee.a11y_probe(theme));
+        probes.push(self.send_tab.tip.a11y_probe(theme));
+        for (id, label) in [
+            ("wallet-fee-preset-low", "Low fee preset"),
+            ("wallet-fee-preset-standard", "Standard fee preset"),
+            ("wallet-fee-preset-high", "High fee preset"),
+        ] {
+            probes.push(Self::interactive_probe(theme, id, "button", label));
+        }
         probes.push(Button::new("Send").a11y_probe(theme));
         probes.push(Self::interactive_probe(
             theme,
@@ -302,6 +311,7 @@ pub struct SendTab {
     pub recipient: Input,
     pub amount: Input,
     pub fee: Input,
+    pub tip: Input,
     pub balance: u64,
     pub loading: bool,
     pub error: Option<String>,
@@ -323,7 +333,8 @@ impl SendTab {
             amount: Input::new("Amount")
                 .input_type(InputType::Number)
                 .required(true),
-            fee: Input::new("Fee").input_type(InputType::Number),
+            fee: Input::new("Max fee").input_type(InputType::Number),
+            tip: Input::new("Priority tip").input_type(InputType::Number),
             balance: 0,
             loading: false,
             error: None,
@@ -362,16 +373,36 @@ impl SendTab {
         let mut form = Card::new().title(localization.wallet_send_form_title());
         let error_color = colors.error.as_egui();
         let loading = self.loading;
-        let fee_default = self.backend.estimate_fee();
+        let quote = self.backend.fee_quote();
+        let fee_default = quote.presets.standard;
         if self.fee.get_value().is_empty() {
             self.fee.set_value(&fee_default.to_string());
         }
+        if self.tip.get_value().is_empty() {
+            self.tip.set_value(&quote.suggested_tip_per_gas.to_string());
+        }
+        let entered_max_fee = self.fee.get_value().trim().parse::<u64>().unwrap_or(0);
+        let entered_tip = self.tip.get_value().trim().parse::<u64>().unwrap_or(0);
+        let warning = check_fee_fields(entered_max_fee, entered_tip, &quote);
 
         let backend = Arc::clone(&self.backend);
         let result_slot = Arc::clone(&self.submit_result);
         let recipient = self.recipient.get_value().to_string();
         let amount = self.amount.get_value().to_string();
         let fee = self.fee.get_value().to_string();
+        let tip = self.tip.get_value().to_string();
+        let fee_active_msg = localization.wallet_send_fee_active();
+        let fee_inactive_msg = localization.wallet_send_fee_inactive();
+        let base_fee_msg = localization.wallet_send_max_fee();
+        let low_label = localization.wallet_send_preset_low();
+        let standard_label = localization.wallet_send_preset_standard();
+        let high_label = localization.wallet_send_preset_high();
+        let warning_msg = match warning {
+            FeeWarning::None => String::new(),
+            FeeWarning::BelowBaseFee => localization.wallet_send_fee_warning_base(),
+            FeeWarning::PriorityExceedsMaxFee => localization.wallet_send_fee_warning_tip(),
+            FeeWarning::BelowSuggested => localization.wallet_send_fee_warning_suggested(),
+        };
         let success_prefix = localization.wallet_send_success("");
         let invalid_msg = localization.wallet_send_error_invalid_address();
         let balance_msg = localization.wallet_send_error_insufficient_balance();
@@ -381,9 +412,52 @@ impl SendTab {
             ui.add_space(tokens.spacing.sm);
             self.amount.show(ui, theme_manager);
             ui.add_space(tokens.spacing.sm);
+            ui.label(egui::RichText::new(if quote.active {
+                format!("{fee_active_msg}: {}", quote.base_fee_per_gas)
+            } else {
+                fee_inactive_msg.clone()
+            }));
+            ui.add_space(tokens.spacing.xs);
+            ui.label(format!(
+                "{base_fee_msg}: {}",
+                quote.presets.base_fee_per_gas
+            ));
+            if quote.active {
+                ui.horizontal(|ui| {
+                    for (id, label, preset) in [
+                        ("wallet-fee-preset-low", low_label, quote.presets.low),
+                        (
+                            "wallet-fee-preset-standard",
+                            standard_label,
+                            quote.presets.standard,
+                        ),
+                        ("wallet-fee-preset-high", high_label, quote.presets.high),
+                    ] {
+                        let preset_tip = preset.saturating_sub(quote.base_fee_per_gas);
+                        if ui
+                            .add(
+                                egui::Button::new(label)
+                                    .min_size(egui::vec2(MIN_TOUCH_TARGET, MIN_TOUCH_TARGET)),
+                            )
+                            .clicked()
+                        {
+                            self.fee.set_value(&preset.to_string());
+                            self.tip.set_value(&preset_tip.to_string());
+                        }
+                        let _ = id;
+                    }
+                });
+            }
+            ui.add_space(tokens.spacing.sm);
             self.fee.show(ui, theme_manager);
+            ui.add_space(tokens.spacing.xs);
+            self.tip.show(ui, theme_manager);
             ui.add_space(tokens.spacing.base);
 
+            if !warning_msg.is_empty() {
+                ui.label(egui::RichText::new(&warning_msg).color(colors.warning.as_egui()));
+                ui.add_space(tokens.spacing.sm);
+            }
             if let Some(ref error) = self.error {
                 ui.label(egui::RichText::new(error).color(error_color));
                 ui.add_space(tokens.spacing.base);
@@ -405,7 +479,13 @@ impl SendTab {
                             return Err(WalletError::InvalidAmount(amount.clone()));
                         }
                         let fee_units = fee.trim().parse::<u64>().unwrap_or(0);
-                        match backend.submit_transaction(recipient.trim(), units, fee_units) {
+                        let tip_units = tip.trim().parse::<u64>().unwrap_or(0);
+                        match backend.submit_transaction_with_fee(
+                            recipient.trim(),
+                            units,
+                            fee_units,
+                            tip_units,
+                        ) {
                             Ok(txid) => Ok(txid),
                             Err(WalletError::Rejected(_)) => {
                                 Err(WalletError::Rejected(balance_msg.clone()))
@@ -486,6 +566,10 @@ impl SendTab {
 
     pub fn fee(&mut self) -> &mut Input {
         &mut self.fee
+    }
+
+    pub fn tip(&mut self) -> &mut Input {
+        &mut self.tip
     }
 }
 

@@ -15,6 +15,8 @@
 
 use std::fmt;
 
+use crate::fee::{FeeQuote, FEE_HISTORY_BLOCKS};
+
 #[cfg(test)]
 use std::sync::Arc;
 
@@ -100,9 +102,15 @@ pub trait WalletBackend: Send + Sync {
     /// `eth_getBalance`
     fn get_balance(&self, address: &str) -> Result<u64, WalletError>;
 
-    /// `agent_estimateTaskCost` seam. Fixed zero until Stage 5.
+    /// `agent_estimateTaskCost` / `eth_gasPrice` seam (S5-ui-P01). Honest zero
+    /// before SCIP-3 activation; mocks keep the inactive default.
+    fn fee_quote(&self) -> FeeQuote {
+        FeeQuote::inactive()
+    }
+
+    /// Deterministic standard unit price (`base_fee + p50 tip`).
     fn estimate_fee(&self) -> u64 {
-        0
+        self.fee_quote().presets.standard
     }
 
     /// Recent transactions involving `address`, newest first.
@@ -127,6 +135,19 @@ pub trait WalletBackend: Send + Sync {
 
     /// `eth_sendTransaction` — transfer; the adapter owns the signing key.
     fn submit_transaction(&self, to: &str, amount: u64, fee: u64) -> Result<TxHash, WalletError>;
+
+    /// EIP-1559 transfer with explicit `max_fee_per_gas` and
+    /// `max_priority_fee_per_gas`. Default keeps the legacy single-fee surface.
+    fn submit_transaction_with_fee(
+        &self,
+        to: &str,
+        amount: u64,
+        max_fee: u64,
+        tip: u64,
+    ) -> Result<TxHash, WalletError> {
+        let _ = tip;
+        self.submit_transaction(to, amount, max_fee)
+    }
 
     /// Contract write (`eth_sendTransaction` with calldata).
     fn submit_call(
@@ -295,12 +316,29 @@ pub struct MempoolRow {
     pub rbf_conflict: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeeBreakdown {
+    pub max_fee_per_gas: u64,
+    pub max_priority_fee_per_gas: u64,
+    pub base_fee_per_gas: u64,
+    pub effective_gas_price: u64,
+    pub gas_used: u64,
+    pub burned_fee: u64,
+    pub miner_tip: u64,
+    pub available: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockRow {
     pub height: u64,
     pub hash: String,
     pub tx_count: usize,
     pub gas_used: u64,
+    pub gas_limit: u64,
+    pub gas_target: u64,
+    pub base_fee_per_gas: u64,
+    /// `receipts` for the tip when real receipts exist, else `reservations`.
+    pub gas_source: &'static str,
     pub miner: String,
     pub timestamp: u64,
     /// Header + tx list for the block detail modal.
@@ -316,6 +354,10 @@ pub struct DashboardSnapshot {
     pub mempool_count: usize,
     pub blocks: Vec<BlockRow>,
     pub total_fee: u64,
+    /// Live fee-market quote (inactive/zero before SCIP-3 activation).
+    pub fee_quote: FeeQuote,
+    /// Presets window size (≤ `FEE_HISTORY_BLOCKS`).
+    pub fee_history_blocks: usize,
 }
 
 /// Pull-based seam: the launcher calls `snapshot()` once per rendered frame.
@@ -345,6 +387,9 @@ pub struct TxOverview {
     pub block_height: Option<u64>,
     pub timestamp: u64,
     pub input: String,
+    /// Burn/tip decomposition (ADR-0039, invariant #20); `available=false`
+    /// when no tip receipt exists or SCIP-3 is not active.
+    pub fee_breakdown: FeeBreakdown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -467,12 +512,18 @@ impl MockDashboardBackend {
                         hash: format!("block-{:02}", 42 - index),
                         tx_count: 2,
                         gas_used: 42000,
+                        gas_limit: 1_000_000,
+                        gas_target: 500_000,
+                        base_fee_per_gas: 512,
+                        gas_source: "reservations",
                         miner: "sc1miner".to_string(),
                         timestamp: 1_700_000_000 + (42 - index) * 60,
                         txids: vec![format!("0x{:064x}", 42 - index)],
                     })
                     .collect(),
                 total_fee: 10,
+                fee_quote: FeeQuote::from_tips(512, vec![2, 4, 6, 10], true),
+                fee_history_blocks: FEE_HISTORY_BLOCKS,
             },
         }
     }
@@ -518,6 +569,16 @@ impl MockTxDetailBackend {
                     block_height: Some(42),
                     timestamp: 1_700_000_000,
                     input: "0x".to_string(),
+                    fee_breakdown: FeeBreakdown {
+                        max_fee_per_gas: 516,
+                        max_priority_fee_per_gas: 4,
+                        base_fee_per_gas: 512,
+                        effective_gas_price: 516,
+                        gas_used: 21000,
+                        burned_fee: 10_752_000,
+                        miner_tip: 84_000,
+                        available: true,
+                    },
                 }),
                 receipt: Some(TxReceipt {
                     status: TxStatus::Success,

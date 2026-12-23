@@ -14,6 +14,35 @@ export interface BlockSummary {
   state_root: string;
   transactions_root: string;
   size: number;
+  gas_used: number;
+  gas_limit: number;
+  gas_target: number;
+  base_fee_per_gas: number;
+  gas_source: 'receipts' | 'reservations';
+}
+
+export interface FeeBreakdown {
+  max_fee_per_gas: number;
+  max_priority_fee_per_gas: number;
+  base_fee_per_gas: number;
+  effective_gas_price: number;
+  gas_used: number;
+  burned_fee: number;
+  miner_tip: number;
+  available: boolean;
+}
+
+export interface FeeView {
+  active: boolean;
+  oldest_block: number | null;
+  base_fee_per_gas: number[];
+  gas_used_ratio: string[];
+  reward: number[][];
+  presets: { low: number; standard: number; high: number; base_fee_per_gas: number };
+  burn_total: number;
+  reward_split: { burned: number; miner: number };
+  window_blocks: number;
+  source: 'receipts' | 'reservations';
 }
 
 export interface TxSummary {
@@ -39,6 +68,7 @@ export interface TxDetail extends TxSummary {
   gas_limit: number;
   receipt: ReceiptView | null;
   receipt_available: boolean;
+  fee_breakdown: FeeBreakdown;
 }
 
 export interface ScanInfo {

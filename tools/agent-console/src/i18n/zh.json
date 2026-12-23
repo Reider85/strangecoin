@@ -90,5 +90,11 @@
   "state.error": "请求失败",
   "state.loading": "加载中…",
   "state.unavailable": "不可用",
-  "state.unavailableHint": "此字段没有实时数据"
+  "state.unavailableHint": "此字段没有实时数据",
+  "activity.fee": "费用 (SC)",
+  "activity.feeUnavailable": "费用不可用",
+  "escrow.feeQuote": "费用报价",
+  "escrow.feeBase": "基础费用",
+  "escrow.feeTip": "建议小费",
+  "escrow.feeDeadline": "报价截止高度"
 }

@@ -24,8 +24,8 @@ fn wallet_screen_tabs_pass_wcag_aa_in_light_and_dark() {
         let manager = theme(kind);
         let widgets = probes(&manager);
         assert!(
-            widgets.len() >= 13,
-            "{variant}: wallet screen must expose all 3 tabs plus send/history/contracts controls"
+            widgets.len() >= 20,
+            "{variant}: wallet screen must expose all 3 tabs plus fee presets and send/history/contracts controls"
         );
 
         let mut suite = AccessibilityTestSuite::new();
@@ -60,6 +60,9 @@ fn wallet_screen_audits_all_three_tab_control_groups() {
         "wallet-contract-read",
         "wallet-contract-write",
         "wallet-contract-abi",
+        "wallet-fee-preset-low",
+        "wallet-fee-preset-standard",
+        "wallet-fee-preset-high",
     ] {
         assert!(
             names.contains(&required),

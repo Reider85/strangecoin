@@ -56,6 +56,9 @@ export function TxPage() {
                     <Field label={t('tx.status')} value={<StatusBadge status={data.receipt!.status} />} />
                     <Field label={t('tx.gasUsed')} value={data.receipt!.gas_used} />
                     <Field label="log_count" value={data.receipt!.log_count} />
+                    <Field label={t('tx.feeEffective')} value={data.fee_breakdown.available ? data.fee_breakdown.effective_gas_price : null} />
+                    <Field label={t('tx.feeBurned')} value={data.fee_breakdown.available ? data.fee_breakdown.burned_fee : null} />
+                    <Field label={t('tx.feeTip')} value={data.fee_breakdown.available ? data.fee_breakdown.miner_tip : null} />
                   </dl>
                 </Show>
               </Section>

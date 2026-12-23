@@ -140,6 +140,20 @@ impl HotWallet {
         amount: u64,
         nonce: u64,
     ) -> Result<String, FaucetError> {
+        self.fund_with_nonce_and_fee(ledger, to, amount, nonce, 0)
+            .await
+    }
+
+    /// S5-ui-P01: the faucet hot wallet pays the EIP-1559 fee cap so the
+    /// recipient receives `amount` without paying gas (`fee_sponsorship`).
+    pub async fn fund_with_nonce_and_fee(
+        &self,
+        ledger: &Ledger,
+        to: &str,
+        amount: u64,
+        nonce: u64,
+        max_fee_per_gas: u64,
+    ) -> Result<String, FaucetError> {
         let (_, address_chain) = decode_address(to)?;
         if address_chain != self.chain_id {
             return Err(FaucetError::InvalidAddress(format!(
@@ -149,6 +163,10 @@ impl HotWallet {
         }
         let from = self.address()?;
         let mut transaction = Transaction::transfer(&from, to, amount, nonce, self.chain_id);
+        if let Transaction::Transfer(transfer) = &mut transaction {
+            transfer.max_fee_per_gas = max_fee_per_gas;
+            transfer.max_priority_fee_per_gas = 0;
+        }
         self.keystore
             .sign_transaction(&mut transaction, &self.derivation_path)?;
         let raw = format!(
@@ -156,6 +174,25 @@ impl HotWallet {
             hex::encode(serialize_transaction_signed(&transaction))
         );
         ledger.submit(&raw).await
+    }
+
+    pub async fn fund_sponsored(
+        &self,
+        ledger: &Ledger,
+        to: &str,
+        gas_price: u64,
+    ) -> Result<String, FaucetError> {
+        let (_, address_chain) = decode_address(to)?;
+        if address_chain != self.chain_id {
+            return Err(FaucetError::InvalidAddress(format!(
+                "recipient chain {address_chain} != faucet chain {}",
+                self.chain_id
+            )));
+        }
+        let from = self.address()?;
+        let nonce = ledger.nonce(&from).await?.saturating_add(1);
+        self.fund_with_nonce_and_fee(ledger, to, self.amount, nonce, gas_price)
+            .await
     }
 
     /// S5-core-P06 (ADR-0032): sign a value-bearing `Call` with an explicit

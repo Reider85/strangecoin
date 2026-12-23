@@ -198,7 +198,8 @@ or index key changes: the explorer's derived read model
   `burn_total`, `reward_split { burned, miner }`, `active`, `window_blocks`,
   and an explicit `source` (`"receipts"` for tip, `"reservations"` for window
   history), computed from `ChainBackend` + core `fee_market` pure functions;
-- `BlockSummary` — `gas_used`, `gas_limit`, `gas_target`, `base_fee_per_gas`;
+- `BlockSummary` — `gas_used`, `gas_limit`, `gas_target`, `base_fee_per_gas`,
+  `gas_source`;
 - `TxDetail` — `fee_breakdown { max_fee_per_gas, max_priority_fee_per_gas,
   base_fee_per_gas, effective_gas_price, gas_used, burned_fee, miner_tip,
   available }`.

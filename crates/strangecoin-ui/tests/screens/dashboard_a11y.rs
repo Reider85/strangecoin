@@ -22,7 +22,7 @@ fn dashboard_panels_pass_wcag_aa_in_light_and_dark() {
         let manager = theme(kind);
         let widgets = probes(&manager);
         assert!(
-            widgets.len() >= 20,
+            widgets.len() >= 21,
             "{variant}: dashboard must expose probes for all four panels"
         );
 
@@ -56,6 +56,7 @@ fn dashboard_audits_all_four_panels_and_score_labels() {
         "sync-percent",
         "dashboard-mempool-rbf",
         "dashboard-block-detail",
+        "dashboard-gas-gauge",
     ] {
         assert!(
             names.contains(&required),
