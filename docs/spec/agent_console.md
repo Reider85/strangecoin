@@ -193,3 +193,7 @@ typed unavailable marker.
    with the portable Node 22.23.5 used by S4-ui-P01, but `npm ci` and artifact
    upload remain CI-authoritative (`agent-console-web` job). Contrasts are
    checked by `gen_tokens.py --check` because jsdom has no layout engine.
+7. `S5-ui-P03` (ADR-0033 PWA-first): `tests/responsive.test.ts` asserts the
+   mobile-breakpoint/viewport/manifest contract in jsdom, not real layout or
+   touch gestures (manual PR review); no service worker, SVG-only icon, no
+   native wrapper in Stage 5.

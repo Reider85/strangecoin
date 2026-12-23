@@ -447,6 +447,12 @@ delegates to Stage 4 indexer.
 - axe-core 4.9.1 is vendored (`vendor/axe.min.js`) and available as an opt-in
   harness behind `a11y-axe` (`STRANGECOIN_AXE_AUDIT=1`, `node` + `jsdom`).
   It is advisory only and never gates CI.
+- `S5-ui-P03` (ADR-0031 Amendment H): the exact pin `=0.30.0` already enables
+  `accesskit` by default in eframe (`accesskit 0.17.1` + platform backends), so
+  no breaking upgrade and no Tauri+Web migration in Stage 5. Native screen-reader
+  end-to-end verification and full AccessKit label/role population from i18n are
+  Stage 6+ criteria (`docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md`); this pure-Rust
+  gate remains authoritative.
 - CI gate: `cargo test -p strangecoin-ui --features a11y-audit` must pass
   on every PR. Failures block merge.
 
@@ -527,7 +533,10 @@ Manual PR review (jsdom has no layout or real focus simulation — honest FBP):
 - Toast and status changes are announced once (live region), not repeatedly.
 - Heading hierarchy (h1 → h2 → h3) is logical on each page; deep links move
   focus to the new page heading rather than leaving focus in the header.
-- Touch targets respect `--sc-target-min` (44 px) on mobile widths.
+- Touch targets respect `--sc-target-min` (44 px) on mobile widths; real
+  reflow at 720 px / 480 px and safe-area insets are checked manually (jsdom has
+  no layout; `tests/responsive.test.ts` verifies the CSS/HTML/manifest contract
+  deterministically — ADR-0033).
 
 ---
 
@@ -655,7 +664,9 @@ UI dependencies (the earlier list was stale).
 
 - **No new render backend in Stage 4.** Retain `eframe`/`egui`; Tauri+Web /
   iced / slint are alternatives considered and deferred (ADR-0031).
-- **No mobile UI (iOS/Android).** Stage 5+ candidate (ADR-0033 future).
+- **No mobile UI (iOS/Android).** ADR-0033 (`S5-ui-P03`) settles PWA-first:
+  responsive web pass + Web App Manifest only; native wrapper, offline keystore
+  and push remain Stage 6+ behind the readiness criteria in ADR-0033 §Decision.3.
 - **No custom design system framework.** Hand-rolled; no external egui
   design system dependency (none exists).
 - **No live Theming editor.** Theme is config-driven (`ui.theme`); a UI

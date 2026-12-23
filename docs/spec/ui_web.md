@@ -74,6 +74,13 @@ dev origin.
   axe-core 4.9.1 against all six pages (0 critical violations). `color-contrast`
   is disabled in jsdom (no layout); contrast is gated by the token checker.
   `prefers-reduced-motion` is honoured.
+- Responsive / PWA (`S5-ui-P03`, ADR-0033): mobile breakpoints
+  (`max-width: 720px`, `max-width: 480px`), safe-area viewport handling, 44 px
+  touch targets (`--sc-target-min`), horizontally scrollable `.table-wrap`, and
+  `public/explorer-manifest.webmanifest` generated from
+  `assets/design/tokens.toml` by `tools/web-kit/gen_pwa.py --check`.
+  `tests/responsive.test.ts` asserts the viewport/manifest/CSS contracts
+  (jsdom has no layout — see §9 item 9).
 
 ## 5. Determinism
 
@@ -158,3 +165,7 @@ Amendment C).
    Python over the token values (same 4.5:1 threshold as `accessibility.rs`).
 8. npm/Node toolchain installed as a portable Node 22 (winget MSI required UAC
    and was refused); CI pins `22.23.5`, exact package versions + lockfile.
+9. `S5-ui-P03` (ADR-0033 PWA-first): `tests/responsive.test.ts` checks CSS/HTML/
+   manifest contracts in jsdom, not real mobile layout or touch gestures
+   (manual PR review); no service worker/offline cache and SVG-only PWA icons
+   (installability is partial), no native mobile wrapper in Stage 5.

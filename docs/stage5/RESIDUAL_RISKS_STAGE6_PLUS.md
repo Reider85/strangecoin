@@ -37,3 +37,16 @@
    transaction/RPC is deferred to Stage 7 (explicit FBP in ADR-0042). Global
    slashing requires PoS (Stage 7); `sc_getValidatorSet` reports real deposits
    with `pos_active: false` and never claims a live validator set.
+9. **Full mobile implementation (ADR-0033, `S5-ui-P03`)**: Stage 5 fixes
+   PWA-first + responsive/PWA manifests on the three SPAs. Native wrapper
+   (Tauri Mobile / Capacitor), offline keystore, push notifications, service
+   worker offline cache and real-device layout/touch verification are deferred
+   until the readiness criteria in ADR-0033 §Decision.3 are met (Stage 6+);
+   no «mobile app soon» promise is made.
+10. **egui native accessibility maturity (ADR-0031 Amendment H, `S5-ui-P03`)**:
+    `eframe`/`egui =0.30.0` already enables `accesskit` default-on, but
+    `crates/strangecoin-ui` does not yet populate AccessKit labels/roles from
+    the Fluent catalogs, and no real OS assistive-technology (VoiceOver/NVDA/
+    TalkBack) end-to-end verification exists. Stage 6+ criteria: widget-level
+    AccessKit metadata + deterministic probe assertions + real-AT CI runs;
+    the pure-Rust WCAG AA hard gate stays authoritative meanwhile.

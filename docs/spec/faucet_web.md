@@ -113,3 +113,7 @@ E2E: `tests/faucet_explorer_e2e.rs` (`#[cfg(all(feature = "faucet", feature =
 4. CORS is limited by the backend's single `allowed_origins.first()` entry.
 5. npm checks are CI-authoritative (`faucet-web` job, Node 22.23.5); the
    developer host has no Node on PATH, so local npm results are not claimed.
+6. `S5-ui-P03` (ADR-0033 PWA-first): `tests/responsive.test.ts` asserts the
+   mobile-breakpoint/viewport/manifest contract in jsdom, not real layout or
+   touch gestures (manual PR review); no service worker, SVG-only icon, no
+   native wrapper in Stage 5.

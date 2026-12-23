@@ -155,6 +155,28 @@ reviewed: changes are limited to semantic surface/border/primary/ink colors; no
 layout, component set, or a11y gate semantics changed. No consensus change and
 no `v4.0.0-stage4` tag (FBP10; tag is S4-VER-P02).
 
+**Amendment H (2026-12-24, `[S5-ui-P03]`) — egui a11y maturity decision.**
+The prompt's reference to the current pin `=0.22.0` is stale (FBP): Amendment A
+already moved `eframe`/`egui` to `=0.30.0`, whose default feature set enables
+`accesskit` (`egui/accesskit` + `egui-winit/accesskit`; `accesskit 0.17.1` and
+the Windows/macOS/Unix platform backends are present in `Cargo.lock`). The
+framework therefore already exposes native screen-reader tree hooks via winit,
+but `crates/strangecoin-ui` does not yet populate AccessKit node labels/roles
+from its Fluent catalogs; the hard CI gate remains the deterministic pure-Rust
+`a11y-audit` suite (`accessibility.rs` + `focus.rs`, `WidgetProbe`), with
+vendored axe-core advisory (`a11y-axe`). **Decision:** retain the exact pin
+`=0.30.0` (no breaking upgrade, no Tauri+Web migration in Stage 5), and adopt
+AccessKit metadata incrementally as a Stage 6+ criterion:
+(1) wire `accessible_label`/role metadata through `Response::widget_info` from
+the single `assets/design/i18n/` catalogs for every interactive widget;
+(2) add a deterministic unit/a11y-probe assertion that each widget's AccessKit
+label is non-empty and matches the i18n key; (3) verify with real OS assistive
+technology (VoiceOver/NVDA/TalkBack) on Windows, macOS and Linux CI cells.
+Until (3) is green, native screen-reader end-to-end behaviour is an explicit
+residual in `docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md`; the pure-Rust WCAG AA
+gate is not weakened. Mobile strategy is settled separately in ADR-0033
+(PWA-first, no wrapper in Stage 5).
+
 ## Context
 
 Strangecoin today ships an `eframe`/`egui 0.22` immediate-mode GUI in
