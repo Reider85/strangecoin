@@ -358,6 +358,48 @@ deterministic fee-UX contract before any UI code lands:
    reviewed in the code commit, and preset ↔ `eth_feeHistory` parity test
    against a real devnet with SCIP-3 forced active.
 
+**Amendment G (2026-12-23, `[S5-ui-P02]`) — AA UX across egui + explorer + console.**
+S5-core-P05/P06 (ADR-0041 / SCIP-0006, ADR-0032) provide real `UserOperation`
+admission/lifecycle events, EntryPoint `0x08`, paymaster quota/deposit and
+`agent_sponsorTx`; pure `core::aa::{session_key_in_scope, social_recovery_approved}`
+and the WAT examples `session_key_validator_wat` / `social_recovery_wat` define
+session-key scope/TTL and guardian-threshold rules. There is **no** on-chain
+session-key or guardian registry. This amendment fixes the UI data contract
+before any UI code lands:
+
+1. **Wallet-side `AaBackend` seam (headless core boundary).** `strangecoin-ui`
+   gains `AaBackend` with `SessionKeyRecord`, `RecoveryState`,
+   `UserOpLifecycleRow`, `PaymasterQuotaView` — pure height-derived types, no
+   `strangecoin-core`/monolith dependency. The root in-process adapter
+   (`src/api/mod.rs`) keeps wallet-side delegation/guardian state and executes
+   real devnet contract calls/UserOps against the validator and recovery WAT
+   modules; scope, block-height TTL (`valid_until_height`) and guardian
+   signatures are validated by the pure `core::aa` helpers. Session keys are
+   client-side delegations, not protocol state: when AA (SCIP-6) is inactive,
+   no validator/recovery contract is deployed, or the wallet is locked, the
+   backend fails closed with typed errors / `available=false` — never a
+   fabricated "active session key" or "recovered owner".
+2. **Live UserOp lifecycle + sponsor badge.** `NodeEvent::UserOpLifecycle`
+   (`submitted→pooled→bundled→included/rejected`, height-keyed, no wall clock)
+   feeds both the egui `AaBackend` digest (bounded, injected by
+   `StranglerLauncher::drain_node_events`) and the explorer REST derived view
+   (ADR-0024 Amendment G). `TxDetail.sponsor` and the explorer/console sponsor
+   badge are derived strictly from real `paymaster_and_data` on EntryPoint
+   bundles (`core::aa::decode_bundle` + `paymaster_address`); absent sponsor
+   data means no badge, never a placeholder.
+3. **Three surfaces, one data contract.** egui: session keys (create with
+   `(target, method)` scope + height TTL, active list, revoke), social recovery
+   wizard (guardians, threshold, approvals), settings paymaster quota/deposit;
+   explorer web: `/userops`, `/userop/:hash` lifecycle, `/paymaster/:address`,
+   sponsor badge in tx detail; agent console: Activity sponsor context +
+   UserOp filter, Playground `submit_userop` (read-only by default, write only
+   with an explicitly entered session bearer per S4-ui-P02 precedent).
+4. **Design/i18n/a11y gates unchanged.** `check_token_duplicates.py` allowlist
+   is not extended; new colors use `var(--sc-*)` / `ThemeManager::colors()`.
+   100% en/ru/zh key parity via `key_map.toml` + `gen_i18n.py --write`, unified
+   WCAG AA contrast gate, `WidgetProbe` coverage for every new control, axe
+   0 critical, reviewed intentional `insta` snapshot diffs. No new npm pins.
+
 ## References
 
 - `analytics/prompt-stage4.md` §S4-ui-P01 (561–586) and §3 gate 2 (185)

@@ -490,8 +490,12 @@ screen, and reviewed in PR review.
   the screen reader must announce the new match count. The ACP detail modal
   (opened from an unavailable/legacy-index row) must trap and restore focus,
   and stub markers must be read as text ("stub - live source unavailable").
-  `sponsor_tx` rows are live (deterministic txid) since S5-core-P06 / ADR-0032;
-  the full AA/fee UX remains owned by S5-ui-P02.
+   `sponsor_tx` rows are live (deterministic txid) since S5-core-P06 / ADR-0032.
+   **S5-ui-P02 (ADR-0036 Amendment G)** adds the AA screen (session keys, social
+   recovery wizard, paymaster quota): every control's scope, height-based TTL,
+   guardian threshold and paymaster availability is exposed as text (not color),
+   and `NodeEvent::UserOpLifecycle` state changes are announced in a status
+   region; absent contracts or inactive SCIP-6 read as explicit unavailable text.
 - **Settings** — Save-and-Restart confirmation and all fail-closed operator
   errors (ban/unban, seed, MCP/ACP toggles, config validation) must be
   announced as text. The Operator/Agent keystore tabs must expose their names
@@ -499,8 +503,8 @@ screen, and reviewed in PR review.
   `note` text.
 
 Automated coverage: `tests/screens/{wallet,dashboard,tx_detail,agent_activity,
-settings}_a11y.rs` plus the aggregate `tests/screens_a11y.rs` run the pure-Rust
-WCAG AA gate for all five screens in light and dark themes. The vendored
+settings,aa}_a11y.rs` plus the aggregate `tests/screens_a11y.rs` run the pure-Rust
+WCAG AA gate for all six screens in light and dark themes. The vendored
 axe-core harness remains opt-in and advisory (§7.2).
 
 #### 7.4.2 Web focus / keyboard checklist (S4-ui-P04)

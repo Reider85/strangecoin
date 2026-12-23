@@ -12,10 +12,11 @@
 
 ```
 SPA (S4-ui-P01)
-  → GET /api/v1/{blocks,txs,addresses,contracts,events,search,contracts/*/call}
+  → GET /api/v1/{blocks,txs,addresses,contracts,events,fees,userops,paymaster,search,contracts/*/call}
     → crates/strangecoin-api/src/explorer (feature `explorer`, axum)
       → ChainBackend (same seam as eth_*/sc_*: read_only_call for `call`)
         → BlockchainFacade → RocksDB O(1) indices (S3-P09) / EventBus
+          → ChainEvent::UserOpLifecycle (bounded height-keyed digest, S5-ui-P02)
       → EventLogIndex (injected; implemented by strangecoin-indexer)
         → indexer RocksDB (history below tip) | UnavailableEventIndex (tip-only)
 ```
@@ -38,6 +39,9 @@ built with `--features explorer`.
 | `GET /api/v1/contracts/{address}/call?data=&gas=` | read-only eth_call proxy | shared `read_only_call` VM frame | GET only (POST → 405); calldata ≤ 2048 bytes; gas-bounded; timeout is a wrapper budget (sync wasm frame not preemptible) |
 | `GET /api/v1/events?contract=&topic=&from_block=&to_block=&cursor=&limit=` | log viewer | live `EventLogIndex`, else `tip_receipts()` | `source` is `index`/`tip-only`; `truncated`/`available_from` mark coverage; tip-only never claims history |
 | `GET /api/v1/fees` | EIP-1559 fee history, presets, burn total, reward split | `ChainBackend` + `core::economics::fee_market` | `active=false` and zeroed fees before SCIP-3; `source` is `receipts` (tip) or `reservations` (historical window, no receipts CF, ADR-0024 Am.F) |
+| `GET /api/v1/userops?cursor=&limit=` | pooled UserOps + height-keyed lifecycle | `ChainBackend::user_op_pool_entries` + `ChainEvent::UserOpLifecycle` digest | `source` is `pool+lifecycle` or `pool-only`; `historical_available` is false without a lifecycle digest |
+| `GET /api/v1/userops/{hash}` | one UserOp pool entry, lifecycle, tip receipt and sponsor | pool point lookup + digest + tip receipt | receipt is `null` unless in tip; `sponsor` from `paymaster_and_data` only |
+| `GET /api/v1/paymaster/{address}?agent=` | deposit, quota and policy | on-chain slot `blake3(agent)` + node `[paymaster]` config | `policy_available`/`deposit_available`/`quota_available` distinguish chain state from node-local config |
 | `GET /api/v1/search?q=` | classify txid/hash/height/address | O(1) account lookup + indices | address hit requires an existing account; history still bounded (`scan_truncated=true`); unknown → `hit=null` |
 | `GET /health` | liveness | chain id + tip | no wall-clock field |
 
@@ -126,9 +130,16 @@ the CI job itself is not locally verifiable (no CI run from this host).
    `source: "reservations"`; the tip block uses real `tip_receipts()` and
    `decompose_fee` with `source: "receipts"`. Presets are deterministic
    p25/p50/p75 nearest-rank percentiles (ADR-0036 Amendment F), not predictions.
-7. **Read-only call timeout**: `call_timeout_ms` bounds the async wrapper only;
+8. **Read-only call timeout**: `call_timeout_ms` bounds the async wrapper only;
    a running synchronous wasm frame is not preemptible (same limitation as
    `eth_call`). Gas and the 2048-byte calldata cap bound the actual work.
+9. **AA data sources (S5-ui-P02 / ADR-0024 Amendment G)**: UserOp lifecycle is
+   a bounded in-memory height-keyed digest of `NodeEvent::UserOpLifecycle`,
+   never a historical index; receipts remain tip-only. `TxDetail.sponsor` is
+   derived from `core::aa::decode_bundle` + `paymaster_address` on EntryPoint
+   `0x08` calls (`null` when unsponsored). Paymaster policy/quota is node-local
+   `[paymaster]` config and is flagged `policy_available`/`quota_available`
+   separately from the on-chain `agent_deposit`.
 
 ## 7. Verification evidence
 

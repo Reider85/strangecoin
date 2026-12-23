@@ -104,9 +104,15 @@ typed unavailable marker.
   explicitly re-enter a bearer session token and confirm a warning; the UI
   never auto-submits. Sponsor methods go through the real client: a genuine
   `-32601` surfaces as typed `NotAvailable`, `-32020/-32021/-32022` as typed
-  paymaster errors. The `playground.notImplemented` catalogue key is retained
-  for genuinely unimplemented methods only; the full AA/fee UX closeout is
-  owned by S5-ui-P02, not this prompt.
+   paymaster errors. The `playground.notImplemented` catalogue key is retained
+   for genuinely unimplemented methods only. **S5-ui-P02 closeout (ADR-0036
+   Amendment G):** Activity shows sponsor context (`sponsor_paymaster` /
+   sponsor verdict from `ACP_NEGOTIATE.fee_quote`) and a UserOp-state filter;
+   the Playground additionally exposes the catalog-driven `submit_userop`
+   MCP tool (read-only by default, write only with an explicitly entered
+   session bearer, same fail-closed rule as `WRITE_METHODS`). All UserOp and
+   sponsor labels come from live data; absent lifecycle/sponsor data renders an
+   explicit unavailable state, never a stub badge.
 - Honesty markers passed through verbatim: `receipts_available=false`,
   `pending_available=false`, `fee_market_active` (false before SCIP-3,
   otherwise a real base fee + tip quote from `agent_estimateTaskCost`;

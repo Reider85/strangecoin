@@ -178,6 +178,60 @@ paths:
           description: FeeView (pure function of committed chain state, ADR-0024 Amendment F)
         "429":
           description: Per-IP rate budget exhausted
+  /api/v1/userops:
+    get:
+      operationId: listUserOps
+      summary: Pooled UserOperations plus bounded height-keyed lifecycle rows
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0 }
+          description: Lifecycle row index to start from
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: >
+            UserOpsView with explicit source ("pool+lifecycle" or "pool-only")
+            and historical_available; tip-only receipts (ADR-0024).
+        "429":
+          description: Per-IP rate budget exhausted
+  "/api/v1/userops/{hash}":
+    get:
+      operationId: getUserOp
+      summary: One UserOperation's pool entry, lifecycle and tip receipt
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" }
+      responses:
+        "200":
+          description: UserOpDetail; receipt is null unless in the tip
+        "404":
+          description: No pool entry or lifecycle row for this hash
+  "/api/v1/paymaster/{address}":
+    get:
+      operationId: getPaymaster
+      summary: Paymaster deposit, quota and policy with explicit availability flags
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema: { type: string }
+        - name: agent
+          in: query
+          required: false
+          schema: { type: string }
+          description: Optional agent address for deposit/quota lookup
+      responses:
+        "200":
+          description: PaymasterView (node-local policy flagged, never chain state)
+        "429":
+          description: Per-IP rate budget exhausted
   /api/v1/search:
     get:
       operationId: search
@@ -322,6 +376,74 @@ components:
         source_verified: { type: boolean }
         verification_available: { type: boolean }
         verification: { type: string, enum: [unavailable] }
+    TipReceipt:
+      type: object
+      required: [status, gas_used, log_count]
+      properties:
+        status: { type: string }
+        gas_used: { type: integer, format: uint64 }
+        log_count: { type: integer }
+    SponsorBadge:
+      type: object
+      required: [sponsored, paymaster, op_hash]
+      properties:
+        sponsored: { type: boolean }
+        paymaster: { type: string, nullable: true }
+        op_hash: { type: string, nullable: true }
+    UserOpView:
+      type: object
+      required: [hash, sender, nonce, max_fee_per_gas, max_priority_fee_per_gas, state, height, sponsor, receipt_available]
+      properties:
+        hash: { type: string }
+        sender: { type: string, nullable: true }
+        nonce: { type: integer, format: uint64, nullable: true }
+        max_fee_per_gas: { type: integer, format: uint64 }
+        max_priority_fee_per_gas: { type: integer, format: uint64 }
+        state: { type: string, enum: [submitted, pooled, bundled, included, rejected] }
+        height: { type: integer, format: uint64 }
+        reason: { type: string, nullable: true }
+        sponsor: { type: string, nullable: true }
+        receipt_available: { type: boolean }
+    UserOpsView:
+      type: object
+      required: [items, next_cursor, limit, source, historical_available]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/UserOpView" }
+        next_cursor: { type: integer, format: uint64, nullable: true }
+        limit: { type: integer }
+        source: { type: string, enum: [pool+lifecycle, pool-only] }
+        historical_available: { type: boolean }
+    UserOpDetail:
+      type: object
+      required: [hash, pool, lifecycle, receipt, sponsor, historical_available]
+      properties:
+        hash: { type: string }
+        pool: { $ref: "#/components/schemas/UserOpView", nullable: true }
+        lifecycle:
+          type: array
+          items: { $ref: "#/components/schemas/UserOpView" }
+        receipt: { $ref: "#/components/schemas/TipReceipt", nullable: true }
+        sponsor: { $ref: "#/components/schemas/SponsorBadge", nullable: true }
+        historical_available: { type: boolean }
+    PaymasterView:
+      type: object
+      required: [address, contract, enabled, deposit_floor, quota_window_blocks, per_agent_quota, policy_available, deposit_available, quota_available, source]
+      properties:
+        address: { type: string }
+        contract: { type: string, nullable: true }
+        enabled: { type: boolean }
+        deposit_floor: { type: integer, format: uint64 }
+        quota_window_blocks: { type: integer, format: uint64 }
+        per_agent_quota: { type: integer, format: uint64 }
+        agent: { type: string, nullable: true }
+        agent_deposit: { type: integer, format: uint64, nullable: true }
+        quota_used: { type: integer, format: uint64, nullable: true }
+        policy_available: { type: boolean }
+        deposit_available: { type: boolean }
+        quota_available: { type: boolean }
+        source: { type: string, enum: [chain+config, config-only, unavailable] }
     ApiError:
       type: object
       required: [error]

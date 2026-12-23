@@ -212,6 +212,30 @@ false` with zeroed fee fields rather than estimates. All projections are pure
 functions of committed chain state (invariant #23) and stay implementation
 details (no consensus rule).
 
+**Amendment G (2026-12-23, `[S5-ui-P02]`) — Derived UserOp / paymaster views
+on the explorer REST surface.** No storage schema, CF layout, `SCHEMA_VERSION`
+(2), or index key changes: the derived read model
+(`docs/spec/explorer_api.yaml`) gains
+
+- `GET /api/v1/userops?cursor=&limit=` — deterministic pooled UserOperations
+  plus a bounded height-keyed lifecycle digest from `NodeEvent::UserOpLifecycle`
+  via `ChainEvent::UserOpLifecycle`, with explicit `source` and
+  `historical_available` flags;
+- `GET /api/v1/userops/{hash}` — pool entry, lifecycle rows and tip-only
+  receipt (no fabricated historical receipts);
+- `GET /api/v1/paymaster/{address}?agent=` — on-chain deposit from the
+  paymaster contract slot `blake3(agent)` and node-local `[paymaster]`
+  policy/quota snapshot, with `policy_available` / `deposit_available` /
+  `quota_available` flags so node-local config is never presented as chain
+  state;
+- `TxDetail.sponsor` — derived from `core::aa::decode_bundle` +
+  `paymaster_address` on EntryPoint `0x08` calls, or `null` when no sponsor
+  exists.
+
+All projections are pure functions of committed chain state / explicit
+node config (invariant #23) and stay implementation details (no consensus
+rule).
+
 ## Context
 
 ADR-0008 (Accepted) decided *that* Strangecoin migrates from `rusty-leveldb`
