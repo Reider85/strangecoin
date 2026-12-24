@@ -624,11 +624,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** `docs/stage5/STAGE5_SUMMARY.md`, Changelog 5.0.0, версии, tag `v5.0.0-stage5`
 
 **КГ:**
-- [ ] DoD §4: 100% критериев green или задокументированный FBP
-- [ ] Honesty-гейты green (grep: 0 hardcoded; закрытые stubs live; остатки typed)
-- [ ] Changelog/версии/tag согласованы (Cargo.toml == Changelog == tag)
-- [ ] Release: ассеты полные ИЛИ failure задокументирован с run-id (честный FBP)
-- [ ] Коммит `[S5-VER-P02] release: stage5 dod verification + changelog 5.0.0 + tag v5.0.0-stage5`
+- [x] DoD §4: 100% критериев green или задокументированный FBP
+- [x] Honesty-гейты green (grep: 0 hardcoded; закрытые stubs live; остатки typed)
+- [x] Changelog/версии/tag согласованы (Cargo.toml == Changelog == tag)
+- [x] Release: ассеты полные ИЛИ failure задокументирован с run-id (честный FBP)
+- [x] Коммит `[S5-VER-P02] release: stage5 dod verification + changelog 5.0.0 + tag v5.0.0-stage5`
 
 ---
 

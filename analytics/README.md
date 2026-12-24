@@ -50,16 +50,16 @@
 
 Strangecoin is a **full cryptocurrency written from scratch in Rust** — and **a cryptocurrency for AI agents**. It is not a fork of any existing coin: the address format (`rsc1` bech32), chain IDs, genesis block, consensus parameters, network protocol and improvement process are all native to this project.
 
-The workspace is now **11 crates, ~95,000 lines of Rust, 1,355+ tests** spanning six delivered stages: PoW consensus, a WASM virtual machine, Noise-encrypted P2P networking with Erlay, a RocksDB storage engine with stateless witnesses and snapshot sync — and, as of Stage 4, the complete developer and AI-agent surface: MCP server, ACP transport, `eth_*`/`sc_*`/`agent_*` JSON-RPC, Rust/TypeScript/Python SDK, one-command devnet, block explorer backend, testnet faucet, indexer with GraphQL, Prometheus metrics, and a professional 5-screen desktop UI.
+The workspace is now **11 crates, ~95,000 lines of Rust, 1,453 passing tests (160 suites, S4 baseline)** spanning seven delivered stages: PoW consensus, a WASM virtual machine, Noise-encrypted P2P networking with Erlay, a RocksDB storage engine with stateless witnesses and snapshot sync — the complete developer and AI-agent surface (MCP server, ACP transport, `eth_*`/`sc_*`/`agent_*` JSON-RPC, Rust/TypeScript/Python SDK, one-command devnet, block explorer backend, testnet faucet, indexer with GraphQL, Prometheus metrics, professional 5-screen desktop UI) — and, as of Stage 5, the economy layer: SCIP on-chain signaling, tail emission activation, EIP-1559 fee market, threshold-encrypted mempool, account abstraction + live paymaster, staking types, fee/AA UI and agent-economy tooling.
 
 ## Built for AI agents
 
 Strangecoin is engineered so that autonomous economic agents are first-class participants, not bolted-on consumers of a human wallet:
 
-- **MCP (Model Context Protocol) server** — the node exposes itself as an [MCP](https://modelcontextprotocol.io) server over stdio + Noise-XX-over-HTTP/SSE, serving chain state as **7 tools** (`get_block`, `get_balance`, `get_nonce`, `submit_tx`, `call_contract`, `estimate_fee`, `subscribe_events`) and **4 resources** (`chain://tip`, `chain://block/{h}`, `chain://tx/{txid}`, `chain://contract/{addr}`) with Ed25519-signed JSON-RPC 2.0 responses. Any MCP-capable LLM (Claude, GPT, Gemini, open-weight via `mcp-cli`) reads on-chain state and submits transactions without a custom plugin. Run with `--mcp-stdio`. See [ADR-0029](../docs/ADR/0029-mcp-server.md) and [`docs/spec/mcp_server.md`](../docs/spec/mcp_server.md).
-- **ACP (Agent Communication Protocol)** — a signed wire message family on top of the Noise-authenticated P2P layer: `ACP_NEGOTIATE` (`0x0E`, quote request/response), `ACP_TASK` (`0x0F`, assign a task, references an on-chain escrow txid), `ACP_SETTLE` (`0x10`, release escrow), `ACP_REVOKE` (`0x11`, cancel and refund). Escrow calldata codec + `EscrowVault` WAT example included; production settlement uses `NoopEscrowVault` until AI-P08 lands. See [ADR-0030](../docs/ADR/0030-acp-agent-communication-protocol.md) and [`docs/spec/acp_messages.md`](../docs/spec/acp_messages.md).
+- **MCP (Model Context Protocol) server** — the node exposes itself as an [MCP](https://modelcontextprotocol.io) server over stdio + Noise-XX-over-HTTP/SSE (plus opt-in 2025-03-26 streamable HTTP at `/mcp/stream`), serving chain state as **11 tools** and **7 resources** (including `estimate_fee`, `fee_history`, `get_userop_status`, `paymaster_quote`, `submit_userop`, `chain://fees|userop|paymaster`) with Ed25519-signed JSON-RPC 2.0 responses. Any MCP-capable LLM (Claude, GPT, Gemini, open-weight via `mcp-cli`) reads on-chain state and submits transactions without a custom plugin. Run with `--mcp-stdio`. See [ADR-0029](../docs/ADR/0029-mcp-server.md) and [`docs/spec/mcp_server.md`](../docs/spec/mcp_server.md) v1.4.
+- **ACP (Agent Communication Protocol)** — a signed wire message family on top of the Noise-authenticated P2P layer: `ACP_NEGOTIATE` (`0x0E`, quote request/response), `ACP_TASK` (`0x0F`, assign a task, references an on-chain escrow txid), `ACP_SETTLE` (`0x10`, release escrow), `ACP_REVOKE` (`0x11`, cancel and refund), plus third-peer gossip relay `0x1A` (opt-in `[acp] relay_enabled`). Escrow calldata codec + `EscrowVault` WAT example included; production settlement uses receipt-checked `RealEscrowVault` (AI-P08). See [ADR-0030](../docs/ADR/0030-acp-agent-communication-protocol.md), [ADR-0034](../docs/ADR/0034-relayed-acp.md) and [`docs/spec/acp_messages.md`](../docs/spec/acp_messages.md).
 - **Agent identity = wallet identity** — secp256k1 EOA (same curve as MetaMask/Ledger), HD derivation `m/44'/1234'/…` (SLIP-44 coin type `1234` requested, see [`docs/SLIP44-registration.md`](../docs/SLIP44-registration.md)), BIP-39 mnemonics in English + a vendored Russian wordlist, key isolation (`OperatorKeystore` vs `AgentKeystore`), batched and sponsored txs. Offline signing: `cargo run -- wallet new|import|export-xpub|derive` and `--send --sign`. The Ledger HID path is feature-gated (`--features ledger`) and tested against a mock transport in CI — **not verified on physical hardware** ([ADR-0028 Amendment A](../docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md)).
-- **Agent-native JSON-RPC** — 14 live `agent_*` methods (`agent_getSession`, `agent_signAndSubmitBatch`, `agent_getBatchReceipts`, `agent_estimateTaskCost`, `agent_getActivity`, …) on a loopback `:9002` listener with two-step challenge/signature session auth, TTL bound to chain height. `agent_sponsorTx` remains an honest Stage 5 stub. See [ADR-0028 Amendment C](../docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md) and [`docs/spec/rpc_api.md`](../docs/spec/rpc_api.md).
+- **Agent-native JSON-RPC** — 15 live `agent_*` methods (`agent_getSession`, `agent_signAndSubmitBatch`, `agent_getBatchReceipts`, `agent_estimateTaskCost`, `agent_getActivity`, `agent_sponsorTx`, `agent_acpSend`, …) on a loopback `:9002` listener with two-step challenge/signature session auth, TTL bound to chain height. `agent_sponsorTx` is live since Stage 5 (on-chain paymaster deposits, quota/rate/solvency floor, `postOp` gas-actual settlement, ADR-0032). See [ADR-0028 Amendment C](../docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md) and [`docs/spec/rpc_api.md`](../docs/spec/rpc_api.md).
 - **Agent SDK (Rust + TypeScript + Python)** — `AgentWallet`, `McpClient`, `AcpClient`, `AgentClient` in Rust; a TypeScript package generated with `ts-rs` types (`npm install` without a Rust toolchain, locally unverified — `npm test` runs in CI); a pure-Python package with LangChain / AutoGen / CrewAI lazy wrappers. One-command regtest funding: `cargo strangecoin agent devnet`. Cookbook: [`examples/agent_cookbook/`](../examples/agent_cookbook). E2E proof: `tests/agents_three_party.rs::three_agent_acp_chain_settle` (A→B→C, two escrows settled on-chain).
 - **Professional UI** — the legacy egui demo wallet is fully removed. `crates/strangecoin-ui/` ships a design-token system (7 hues × 10 shades), 14 components, i18n (en/ru/zh, 254 keys), a deterministic WCAG AA gate in light and dark, and 5 screens: **Wallet, Dashboard, Tx Detail, Agent Activity, Settings**. `src/gui/` is a thin `GuiApp`/`StranglerLauncher` (auth gate + backend wiring). See [ADR-0031](../docs/ADR/0031-professional-ui-replacement.md) and [`docs/spec/ui_professional.md`](../docs/spec/ui_professional.md).
 
@@ -78,14 +78,14 @@ Most "learn blockchain" tutorials end at a 200-line `Block` struct. Strangecoin 
 
 ## Stage 4 — what shipped
 
-Stage 4 (dev-experience + AI agents) core and extension tracks are **implemented and closed** (Changelog 4.0.0, unreleased — no `v4.0.0-stage4` tag until all DoD criteria pass). Highlights:
+Stage 4 (dev-experience + AI agents) core and extension tracks are **implemented and closed** (Changelog 4.0.0 Released, annotated tag `v4.0.0-stage4`, DoD 20/20). Highlights:
 
 | Component | Crate / path | Details |
 |---|---|---|
 | JSON-RPC server | `crates/strangecoin-api/` | `eth_*` + `sc_*` on axum, HTTP `:8545` + WS `:8546`, `ChainBackend` over `BlockchainFacade`, EventBus-driven WS subscriptions, opt-in `[rpc]` config |
 | Agent RPC | `crates/strangecoin-api/` | 14 live `agent_*` methods, loopback `:9002`, challenge/signature sessions, `ActivityIndex` (typed error `-32017` without indexer) |
 | MCP server | `crates/strangecoin-mcp/` | 7 tools, 4 resources, Ed25519-signed responses, stdio + HTTP/SSE, `--mcp-stdio` |
-| ACP transport | `crates/strangecoin-net/src/protocol/acp.rs` | Messages `0x0E`–`0x11`, escrow calldata codec, replay protection, `NoopEscrowVault` stub until AI-P08 |
+| ACP transport | `crates/strangecoin-net/src/protocol/acp.rs` | Messages `0x0E`–`0x11` + relay `0x1A`, escrow calldata codec, replay protection, `RealEscrowVault` (AI-P08) |
 | HD wallet | `crates/strangecoin-wallet/` | BIP-39 (en + ru), BIP-44 `m/44'/1234'/…`, xpub watch-only, AES-GCM/PBKDF2 keystore, offline CLI signing, feature-gated Ledger |
 | SDK + CLI | `crates/strangecoin-sdk/`, `crates/strangecoin-cli/` | `cargo strangecoin new\|test\|deploy\|verify\|fuzz`, async `RpcClient`, `Wallet`/`InMemorySigner`, `ContractFactory`, `contract_abi!`, `devnet_core` |
 | Devnet | `sc devnet start\|mine\|fork` | Isolated regtest node (network_id 3), loopback-only RPC, 10 deterministic accounts × 1000 SC, instant mining, commitment-verified fork-from-snapshot |
@@ -96,7 +96,7 @@ Stage 4 (dev-experience + AI agents) core and extension tracks are **implemented
 | Professional UI | `crates/strangecoin-ui/` | 5 screens, design tokens, 14 components, i18n en/ru/zh (254 keys), deterministic WCAG AA gate, headless backend seams |
 | Agent SDK | `crates/strangecoin-sdk/`, `sdk/typescript/`, `sdk/python/` | `AgentWallet` / `McpClient` / `AcpClient` / `AgentClient`; TS via `ts-rs` types; Python with LangChain/AutoGen/CrewAI wrappers; agent cookbook + 3-agent e2e |
 
-**Honest limitations** (recorded, never fabricated): receipts/logs are tip-only; historical calls are typed as unsupported; `agent_sponsorTx` is a Stage 5 stub; ACP production settlement waits for AI-P08; the TS SDK is not verified locally (CI-only); the WAT contract template stands in for an unverified Rust→wasm32 binary path.
+**Honest limitations** (recorded, never fabricated): receipts/logs are tip-only; historical calls are typed as unsupported; `agent_sponsorTx` and ACP production settlement (`RealEscrowVault`) are live; the TS/npm SDK tests and Pages/release dispatch are CI-only; the WAT contract template stands in for an unverified Rust→wasm32 binary path.
 
 ## Quick start
 
@@ -261,9 +261,12 @@ The stage prompts live in [`analytics/`](.). Status below is verified against th
 - [x] Professional UI: 5 screens, design system, WCAG AA, i18n en/ru/zh
 - [x] Residual + verification tracks: `S4-res-P01…P04`, `S4-VER-P01/P02`, `AI-P07…P09`, web UI (`S4-ui-P01…P04`) — DoD 20/20, tag `v4.0.0-stage4`
 
-### Stage 5 — Advanced features
-- [ ] Paymaster full implementation (real `agent_sponsorTx`), EIP-1559-style fee market
-- [ ] Account abstraction (SCIP-0002), threshold-encrypted mempool
+### Stage 5 — Advanced features: DONE (`v5.0.0-stage5`)
+- [x] SCIP on-chain signaling + activation registry (SCIP-0003..0007), tail emission activation (SCIP-0004)
+- [x] EIP-1559 fee market (burn + tip, invariant #20/#31), threshold-encrypted mempool (SCIP-0005, v1 trusted key holder)
+- [x] Account abstraction (SCIP-0006: UserOp v1, EntryPoint `0x08`, isolated pool, opt-in bundler) + real paymaster (`agent_sponsorTx`, ADR-0032)
+- [x] Staking infrastructure skeleton (SCIP-0007, `pos_active: false`), fee/AA UI + agent-economy (MCP 11 tools / 7 resources, ACP relay `0x1A`, multi-node devnet)
+- [x] Verification: 35/35 invariants, threat model v5.0, DoD 11/11 (`docs/stage5/STAGE5_SUMMARY.md`)
 
 ### Stage 6+ — Research and production
 - [ ] TLA+ formal verification, ZK-VM integration
@@ -272,8 +275,8 @@ The stage prompts live in [`analytics/`](.). Status below is verified against th
 ## Documentation map
 
 - Specs: [`docs/spec/`](../docs/spec) — `rpc_api.md`, `mcp_server.md`, `acp_messages.md`, `sdk.md`, `devnet.md`, `explorer_api.md` (+ OpenAPI yaml), `faucet.md`, `indexer.md`, `metrics.md`, `ui_professional.md`, `agent_integration.md`, `consensus.tla`
-- ADRs: [`docs/ADR/`](../docs/ADR) — ADR-0020…0031 cover Stage 2–4 decisions
-- SCIPs: [`docs/SCIP/`](../docs/SCIP) — protocol-level changes (genesis key replacement, state-root enforcement)
+- ADRs: [`docs/ADR/`](../docs/ADR) — ADR-0020…0042 cover Stage 2–5 decisions
+- SCIPs: [`docs/SCIP/`](../docs/SCIP) — protocol-level changes (genesis key replacement, state-root enforcement, Stage 5 activations SCIP-0003…0007)
 - Process analytics: [`analytics/`](.) — stage prompts, retros, bugfix logs, backlog, roadmap
 - Governance context: [`AGENTS.md`](../AGENTS.md), [`ECONOMICS.md`](../ECONOMICS.md), [`Changelog.md`](../Changelog.md)
 

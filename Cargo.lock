@@ -5761,7 +5761,7 @@ checksum = "d7beae5182595e9a8b683fa98c4317f956c9a2dec3b9716990d20023cc60c766"
 
 [[package]]
 name = "strangecoin"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "async-trait",
@@ -5816,7 +5816,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -5842,7 +5842,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "hex",
@@ -5860,7 +5860,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-core"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "base64",
  "bech32",
@@ -5877,7 +5877,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-indexer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-graphql",
  "async-graphql-axum",
@@ -5899,7 +5899,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64",
@@ -5919,7 +5919,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-net"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -5941,7 +5941,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "blake3",
@@ -5983,7 +5983,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "egui",
@@ -6000,7 +6000,7 @@ dependencies = [
 
 [[package]]
 name = "strangecoin-vm-wasm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",

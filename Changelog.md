@@ -30,11 +30,37 @@
 
 ---
 
-## 5.0.0 — Economy (tail emission activation, EIP-1559 fee market) + agent-economy — Unreleased
+## 5.0.0 — Economy (tail emission activation, EIP-1559, threshold mempool, AA + paymaster) + agent-economy (MCP tools, ACP relay, fee/AA UI)
 
-**Status**: Unreleased — opened by `S5-core-P02`/`S5-core-P03` (Stage 5 in
-progress; final section + annotated tag `v5.0.0-stage5` by `S5-VER-P02`).
-All entries below are pre-mainnet breaking changes; mainnet is not launched.
+**Status**: Released — closed by `S5-VER-P02` (DoD 11/11, annotated tag
+`v5.0.0-stage5`, evidence in `docs/stage5/STAGE5_SUMMARY.md`).
+**Date**: 2026-12-24
+All entries below are pre-mainnet breaking changes; mainnet is not launched
+(SCIP-0001 + BUG-S1-013/015 ops-gates remain).
+
+### Breaking summary (pre-mainnet)
+
+- **Header / wire**: `base_fee_per_gas` + `scip_signals`; `FORMAT_VERSION` 8 → 9
+  (fee market) → 10 (sealed/reveal) → 11 (`ValidatorDeposit`); mainnet/testnet
+  genesis hashes and golden vectors regenerated; new tx tags `3` (sealed), `4`
+  (reveal), `5` (validator deposit); new network tags `0x19` (`SEALED_TX`) and
+  `0x1A` (`ACP_RELAY`), capabilities `EncryptedMempool = 0x80` and
+  `AcpRelay = 0x100`.
+- **Fees / transactions**: flat `fee` replaced with `max_fee_per_gas` +
+  `max_priority_fee_per_gas` (SCIP-0003); `FEE_SC_PER_GAS` removed; fee split
+  into burn + miner tip (invariant #20/#31 live); `UserOperation` codec v1 with
+  EntryPoint precompile `0x08` (SCIP-0006); threshold-encrypted sealed carriers
+  with `txid = blake3(ciphertext || salt)` (SCIP-0005); `ValidatorDeposit` tag 5
+  (SCIP-0007).
+- **SCIP activations** (`STAGE5_SCIP_VERSIONS = [(3,2),(4,3),(5,4),(6,5),(7,6)]`):
+  on-chain `scip_signals` in headers, ≥75% cumulative work over 2016-block
+  windows, monotone/final `ActivationRegistry` (#35); tail emission (SCIP-0004),
+  sealed/reveal (SCIP-0005), AA/EntryPoint (SCIP-0006) and validator deposits
+  (SCIP-0007) are gated by their registry heights; `pos_active: false`.
+- **Config / RPC / UI**: `[mempool] encrypted_mode`, `[aa] bundler_enabled`,
+  `[acp] relay_enabled` (all opt-in, config.toml + restart); new `eth_*`,
+  `sc_*`, `agent_*` and MCP fee/UserOp/paymaster surfaces; fee-market and AA UX
+  in egui + all three SPAs.
 
 ### Breaking (fees, S5-core-P03 / ADR-0039 / SCIP-0003)
 
@@ -173,9 +199,31 @@ All entries below are pre-mainnet breaking changes; mainnet is not launched.
    relay discovery/sink seam with honest own-node `agent_acpSend` fallback and
    typed `AcpRelayUnavailable`. FBP: tag `0x1A` (prompt's "next after `0x11`"
    stale — snapshot/witness/sealed ranges occupy `0x12..=0x19`), `Capability`
-   repr `u8`→`u32` (HELLO wire unchanged), no explicit target field (broadcast
-   + bounded hops), SDK discovery injected in v1.
-
+    repr `u8`→`u32` (HELLO wire unchanged), no explicit target field (broadcast
+    + bounded hops), SDK discovery injected in v1.
+- `S5-acp-P02`: fee-aware ACP + multi-node agent devnet (ADR-0028 Amendment H).
+    N real Noise P2P nodes in one process with commitment-verified snapshot
+    bootstrap; `--nodes N` / `--single` in `cargo strangecoin agent devnet`;
+    fee-aware `agent_estimateTaskCost` (read-only `sponsor_quote` +
+    `fee_quote.deadline_height`, parity with MCP `estimate_fee`) and
+    `ACP_NEGOTIATE.fee_quote`; `tests/agents_three_party_multinode.rs`. FBP:
+    letter H (F/G occupied), sponsored settle v1.
+- `S5-ui-P01`: fee-market UX (ADR-0036 Am.F + ADR-0024 Am.F): send presets,
+    `fee_history` view, burn/tip decomposition matching invariant #20/#31 in
+    both egui and web explorer, parity with `eth_feeHistory`, i18n + AA gate.
+- `S5-ui-P02`: AA UX (ADR-0036 Am.G + ADR-0024 Am.G): session-key lifecycle,
+    social recovery, sponsored-tx badge and UserOp lifecycle on live backends,
+    0 stubs; unified AA + axe 0 critical + i18n 100%.
+- `S5-ui-P03`: mobile strategy PWA-first (ADR-0033) + egui a11y maturity
+    (ADR-0031 Am.H): responsive pass (720px/480px breakpoints, safe-area,
+    44px targets) and token-derived Web App Manifests on all three SPAs,
+    `gen_pwa.py --check` + `tests/responsive.test.ts`; no "mobile app soon"
+    promise; native wrapper, offline keystore and push deferred to Stage 6+.
+- `S5-VER-P01`: 35/35 invariants (30 baseline + #31..#35), threat model v5.0
+    (`docs/security/THREAT_MODEL.md` V-61..V-66), amendment-first 14/14 doc→code
+    audit with FBP `a2cc628`, Stage 6+ residuals, determinism checklist.
+- `S5-VER-P02`: DoD 11/11 (`docs/stage5/STAGE5_SUMMARY.md`), honesty audit,
+    version sync root/core `5.0.0`, annotated tag `v5.0.0-stage5`.
 
 ---
 

@@ -23,7 +23,7 @@
 |----|-------|--------|-------|-----|----------|------------|-----|------|
 | (none) | — | — | — | — | — | — | — | — |
 
-Все треки Stage 4 закрыты, включая verification (`S4-VER-P01` `431fb98`, `S4-VER-P02` + тег `v4.0.0-stage4`) — см. §4 и `docs/stage4/STAGE4_SUMMARY.md`. Все 14 proper-промптов Stage 5 + `S5-VER-P01` закрыты (§4); остаётся `S5-VER-P02` (DoD + Changelog 5.0.0 + тег `v5.0.0-stage5`), затем Stage 6.
+Все треки Stage 4 закрыты, включая verification (`S4-VER-P01` `431fb98`, `S4-VER-P02` + тег `v4.0.0-stage4`) — см. §4 и `docs/stage4/STAGE4_SUMMARY.md`. Все треки Stage 5 закрыты, включая `S5-VER-P01`/`S5-VER-P02` (DoD 11/11 + Changelog 5.0.0 + тег `v5.0.0-stage5`) — см. §4 и `docs/stage5/STAGE5_SUMMARY.md`. Следующий этап — Stage 6 (Research / formal verification).
 
 **Зависимости (карта):** см. `prompt-stage3.md` §8.2 и `prompt-stage4.md` §1.
 
@@ -42,7 +42,7 @@
 
 | ID | Title | Blocked on | Notes |
 |----|-------|------------|-------|
-| (none) | — | — | All Stage 4 items closed, including both verification prompts; no blockers remain for Stage 5 |
+| (none) | — | — | All Stage 4 and Stage 5 items closed, including both verification prompts each; no blockers remain for Stage 6 |
 
 ---
 
@@ -50,7 +50,8 @@
 
 | ID | Title | Commit | Close date | Notes |
 |----|-------|--------|------------|-------|
-| S5-VER-P01 | Invariant regression 35/35 + threat model v5.0 + amendment-first audit + Stage 6+ residuals | `[S5-VER-P01]` (this commit) | 2026-12-24 | `docs/stage5/{INVARIANTS_ENFORCED,THREAT_MODEL_STAGE5,RESIDUAL_RISKS_STAGE6_PLUS}.md`, `docs/security/THREAT_MODEL.md` v5.0 (V-61..V-66); 30 baseline + #31..#35; determinism checklist; amendment-first 14/14 doc→code + FBP `a2cc628` (ADR-0040/SCIP-0005 final design in code commit); Stage 4 residual 37-row reconciliation; КГ-трассировка `prompt-stage5.md` `[x]`. Tag `v5.0.0-stage5` — S5-VER-P02. |
+| S5-VER-P02 | Stage 5 DoD verification + Changelog 5.0.0 + tag `v5.0.0-stage5` | `[S5-VER-P02]` (this commit) | 2026-12-24 | `docs/stage5/STAGE5_SUMMARY.md`: DoD 11/11 (evidence + commit per criterion), honesty audit (0 hardcoded fee/квот, `agent_sponsorTx` + `sc_getValidatorSet` live, README приведено к факту, typed stubs), prompt table 14+2, verification runs (S5-VER-P01 authoritative: 35/35 invariants, 41/41 Stage-5 chunked, 473,544 fuzz inputs; fresh `cargo check`/clippy green; full workspace aborted — Windows GNU link budget FBP), FBP list. Versions: root/core `5.0.0`, net/mcp/ui/api/indexer `0.3.0`, vm-wasm `0.4.0`, sdk/cli `0.2.0`, storage `0.2.0`, wallet `0.1.0`; path-dep requirements + `Cargo.lock` synced. Changelog 5.0.0 Released (breaking: header `base_fee_per_gas`, tx fee fields, UserOp/EntryPoint `0x08`, SCIP-3..7, ACP relay `0x1A`). Annotated tag created + pushed. Release assets (6 binaries + SHA256SUMS + cosign + SLSA) — **не верифицировано локально + причина**: нет `gh`/signing identity, hosted dispatch только по тегу; `docs/ops/release.md` preflight/dry-run подготовлены |
+| S5-VER-P01 | Invariant regression 35/35 + threat model v5.0 + amendment-first audit + Stage 6+ residuals | `2050544` | 2026-12-24 | `docs/stage5/{INVARIANTS_ENFORCED,THREAT_MODEL_STAGE5,RESIDUAL_RISKS_STAGE6_PLUS}.md`, `docs/security/THREAT_MODEL.md` v5.0 (V-61..V-66); 30 baseline + #31..#35; determinism checklist; amendment-first 14/14 doc→code + FBP `a2cc628` (ADR-0040/SCIP-0005 final design in code commit); Stage 4 residual 37-row reconciliation; КГ-трассировка `prompt-stage5.md` `[x]`. Tag `v5.0.0-stage5` — S5-VER-P02. |
 | S5-ui-P03 | Mobile strategy (ADR-0033) + egui a11y maturity (ADR-0031 Am.H) + responsive spike | `03fcba5` (docs `319d523`) | 2026-12-24 | PWA-first + responsive/PWA manifests on all three SPAs, `gen_pwa.py --check` + `tests/responsive.test.ts`; no «mobile app soon» promise; native wrapper/offline keystore/push → Stage 6+. |
 | S5-ui-P02 | AA UX: session keys, recovery, sponsored tx, UserOp lifecycle | `8bd7bc7` (docs `75d4e63`) | 2026-12-23 | ADR-0036 Am.G + ADR-0024 Am.G; session-key lifecycle/social recovery/sponsor badge/UserOp lifecycle on live backends, 0 stubs; unified AA + axe 0 critical + i18n 100%. |
 | S5-ui-P01 | Fee market UX: send presets, fee history, burn/tip breakdown | `9c310be` (docs `8e51577`) | 2026-12-23 | ADR-0036 Am.F + ADR-0024 Am.F; pure-formula fee presets parity with `eth_feeHistory`, burn/tip decomposition in egui + web (#20/#31), i18n + AA gate green. |
