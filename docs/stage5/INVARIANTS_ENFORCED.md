@@ -1,67 +1,131 @@
-# Stage 5 invariants — S5-core-P05 delta (Account Abstraction)
+# Stage 5 Invariants Enforced (S5-VER-P01 regression audit)
 
-**Status**: `S5-core-P05` delta only. The full Stage 5 audit (30 baseline +
-candidates #31..#35) lands in `S5-VER-P01`; this file records the invariants
-added by the AA prompt with concrete evidence so the audit has a stable base.
-Baseline: `docs/stage4/INVARIANTS_ENFORCED.md` (30/30).
+**Document**: `docs/stage5/INVARIANTS_ENFORCED.md`
+**Status**: Complete — S5-VER-P01 full Stage 5 audit
+**Date**: 2026-12-24 (S5-VER-P01)
+**Prompt**: S5-VER-P01 — регрессия 30 инвариантов + threat model v5.0 + amendment-first аудит + Stage 6+ residuals (`analytics/prompt-stage5.md:582-605`)
+**Baseline**: `docs/stage4/INVARIANTS_ENFORCED.md` (30/30 enforced, `v4.0.0-stage4`)
+**Supersedes (for Stage 5 status)**: incremental deltas in this file from `S5-core-P05`, `S5-core-P07`, `S5-core-P06`, `S5-acp-P01`, `S5-ui-P03`.
 
-## Extended invariants
+**Нумерация**: #1..#30 — ARCHITECT3 §5 baseline (22) + Stage 3 (#23..#26) + Stage 4 (#27..#30); **#31..#35** — кандидаты Stage 5 (`analytics/prompt-stage5.md:590`). Полные колонки Stage 0..4 для #1..#30 — в `docs/stage4/INVARIANTS_ENFORCED.md:80-113`; ниже — статус после Stage 5 и Stage 5-расширения.
 
-| # | Invariant | Evidence (P05) |
-|---|-----------|----------------|
-| #20 | fee split is enforced in consensus (EIP-1559 mode) | The EntryPoint bundle is an ordinary `Transaction::Call`, so it goes through `validate_block_fees` / `decompose_fee` unchanged; no AA-specific fee path exists (`src/bundler/mod.rs`, `block_executor.rs`). |
+## Status Summary
 
-## Candidate invariants added here
+| Status | Count | Invariants |
+|--------|-------|------------|
+| ✅ Enforced | 30 | #1..#30 (baseline, 0 regressions) |
+| ✅ Enforced (Stage 5 candidates) | 5 | #31..#35 |
+| ⏸ Residual (enforced with known gaps) | 0 | — (gaps вынесены в `docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md`) |
 
-| # | Invariant | Evidence |
-|---|-----------|----------|
-| **#32** | **UserOperation mempool isolation** — UserOps live in a separate pool and execute only through EntryPoint `0x08`; no UserOp ever enters the plain tx pool and no plain tx enters `sc_getUserOpPool`. | `strangecoin_core::mempool::MempoolTrait` (three impls: `src/mempool/traits.rs`), `src/mempool/userop.rs`, `BlockchainFacade::{submit_user_op,user_op_pool_entries}`; `tests/account_abstraction.rs::userop_pool_is_isolated_from_the_transaction_pool`. |
-| **#33** | **Paymaster solvency before inclusion** — a sponsored UserOp is rejected unless the recorded paymaster deposit covers its declared gas limit. | `aa::validate_user_op_admission` (`crates/strangecoin-core/src/aa.rs`), `UserOpAdmissionError::Invalid`, `tests/account_abstraction.rs::paymaster_solvency_is_checked_before_inclusion`. S5-core-P06 extends this to the live `agent_sponsorTx` path with a deposit/gas floor plus per-agent quota and per-session rate limit; typed `-32020/-32021/-32022` rejects produce no `sponsor_tx` row (`docs/spec/agent_integration.md` §5.3, SDK mock round-trips in `sdk/python/tests/test_sdk.py`). |
+**S5-VER-P01: 35/35 enforced — ни один инвариант Stage 0–4 не ослаблен.**
 
-## Regression status
+## Baseline 30/30 — regression + Stage 5 extensions
 
-- Baseline 30/30 unchanged; no consensus rule was weakened.
-- `agent_signAndSubmitBatch` / `core::batch` untouched: selector stability is
-  still pinned in core, and the full `tests/agent_rpc.rs` batch flow remains
-  the regression gate.
-- Bounded validation gas (`VALIDATE_USER_OP_GAS_LIMIT`) is enforced in the
-  pool, the pure EntryPoint router and the VM staticcall seam; evidence in
-  `tests/account_abstraction.rs::validation_gas_is_bounded_and_bundle_reaches_a_block_receipt`
-  and `crates/strangecoin-vm-wasm/src/precompiles/entry_point.rs`.
-- SCIP-6 activation gating (version 5) is regtest-tested with the P01 registry
-  override; mainnet/testnet use on-chain signaling only.
+| # | Invariant | Stage 5 status / extension | Primary evidence |
+|---|-----------|----------------------------|------------------|
+| 1 | Вся валидность — из цепочки; `balances` — кэш | ✅ regression; `stake/<validator>` — синтетические счета внутри `State.balances`, не отдельный root; derived RPC/MCP/indexer сохраняют idempotent bootstrap | `tests/state_cache.rs`, `tests/staking.rs`, `crates/strangecoin-core/tests/staking.rs::deposit_is_committed_by_the_state_root_and_conserves_supply`, `tests/indexer.rs` |
+| 2 | Каждая tx подписана, `sender == pubkey` | ✅ regression; sealed-обёртка не обходит подпись: inner signature проверяется на reveal, invalid → `SealedInvalid` | core `tests/consensus_proptest.rs`, `tests/encrypted_mempool.rs::invalid_reveal_yields_sealed_invalid_receipt_and_executes_nothing`, `tests/rpc_send_raw.rs` |
+| 3 | `hash <= target` при difficulty | ✅ regression; PoW не изменён | `tests/pow.rs`, `tests/block_executor.rs`, `tests/sync_headers.rs` |
+| 4 | `apply_block`/`unapply_block` — обратные чистые функции | ✅ regression; fee-burn и `ValidatorDeposit` проходят через тот же state-слой, откат симметричен | core `tests/state_roundtrip.rs`, `tests/reorg.rs`, `tests/staking.rs` |
+| 5 | Хэш/подпись — на канонических байтах | ✅ extension: `TX_TAG_SEALED=3`/`TX_TAG_REVEAL=4`, `FORMAT_VERSION` 8→9→10→11 (SCIP-3/5/7), golden-векторы перегенерированы; UserOp codec v1 — отдельный versioned формат | `tests/serialize_golden.rs`, `crates/strangecoin-core/tests/user_op_golden.rs`, `crates/strangecoin-core/tests/encrypted_envelope.rs`, `tests/staking.rs` |
+| 6 | Блок не содержит непроверимых tx/наград сверх эмиссии | ✅ extension: tail emission активируется только через SCIP-4 (`block_reward_at_height`), `validate_block_fees` проверяет fee-поля | `tests/emission.rs`, `tests/tail_emission.rs`, `crates/strangecoin-core/tests/emission_activation.rs`, `tests/eip1559.rs` |
+| 7 | Размеры сообщений/блоков ограничены до аллокации | ✅ extension: `MAX_SEALED_PAYLOAD = 128 KiB - 256 B` (carrier + reveal в `MAX_TX_SIZE`), `MAX_PENDING_USEROPS`, `BUNDLE_MAX_OPS`, `MAX_SEALED_OPEN_BYTES`, relay frame caps | `crates/strangecoin-core/src/mempool/encrypted.rs`, `crates/strangecoin-core/tests/encrypted_envelope.rs::caps_and_fee_floor_are_fail_closed`, `tests/acp_relay.rs`, `tests/account_abstraction.rs` |
+| 8 | Генезис детерминирован | ✅ regression: genesis-хеши mainnet/testnet перегенерированы под `base_fee_per_gas_initial` + `ValidatorDeposit` tag 5; regtest-only devnet override | `tests/genesis_key.rs`, `tests/devnet_e2e.rs`, `tests/scip_signaling.rs::devnet_override_is_regtest_only_and_persists_across_restart` |
+| 9 | Секреты не пишутся на диск и не логируются | ✅ extension: v1 trusted key holder выводится из node identity (`NodeKeypair::agent_subkey_seed()`), не из config; DKG — Stage 6+ residual | `tests/genesis_key.rs::consensus_source_has_no_genesis_seed`, `crates/strangecoin-core/tests/encrypted_envelope.rs::key_holder_derivation_is_domain_separated_and_deterministic`, `src/config.rs` |
+| 10 | **Replay protection:** `chain_id` в каждой tx | ✅ extension: sealed open-fields связывают `chain_id` до decrypt; `check_admission` отвергает чужую сеть до расшифровки; UserOp/relay сохраняют привязку | `crates/strangecoin-core/src/mempool/encrypted.rs::check_admission`, `tests/network_id.rs`, `tests/encrypted_mempool.rs`, `tests/acp_relay.rs` |
+| 11 | **Nonce:** строго инкрементируется | ✅ regression; sealed-канал использует `nonce_commitment` до reveal, reveal сверяет фактический nonce | `crates/strangecoin-core/src/mempool/encrypted.rs::{nonce_commitment,verify_reveal}`, `tests/two_clients.rs`, `tests/encrypted_mempool.rs` |
+| 12 | **Transaction hash = commitment** | ✅ extension: `txid(Sealed) = blake3(ciphertext \|\| salt)` — commitment на зашифрованный payload; replay/dedup по ciphertext-txid до decrypt; O(1) индекс `txid→(height,index)` сохранён | `crates/strangecoin-core/src/serialize.rs::txid`, `crates/strangecoin-core/src/mempool/encrypted.rs::txid_of_sealed`, `tests/encrypted_mempool.rs::duplicate_and_replay_are_rejected_by_ciphertext_commitment`, `tests/indices.rs` |
+| 13 | **Mempool basic rules** | ✅ extension: три независимых пула (`MempoolTrait` — plain / sealed / UserOp), изоляция проверена; RBF по effective tip, не по сериализованной длине | `src/mempool/traits.rs`, `src/mempool/{mod,encrypted,userop}.rs`, `tests/account_abstraction.rs::userop_pool_is_isolated_from_the_transaction_pool`, `tests/eip1559.rs::rbf_replaces_by_tip_not_by_serialized_length` |
+| 14 | **Graceful shutdown** | ✅ regression; opt-in `[aa] bundler_enabled`, `[mempool] encrypted_mode`, `[acp] relay_enabled` не создают неуправляемых потоков | `tests/two_clients.rs`, `crates/strangecoin-storage/tests/crash_recovery.rs` |
+| 15 | **Block gas limit** | ✅ regression + extension: `BUNDLE_MAX_OPS` / `VALIDATE_USER_OP_GAS_LIMIT` / `BLOCK_GAS_LIMIT` в pure EntryPoint `0x08` и VM staticcall | `tests/vm_gas_exhaustion.rs`, `tests/account_abstraction.rs::validation_gas_is_bounded_and_bundle_reaches_a_block_receipt`, `crates/strangecoin-vm-wasm/src/precompiles/entry_point.rs` |
+| 16 | **P2P framing** | ✅ regression + extension: `0x1A` ACP relay frame с cap до аллокации, `MAX_MESSAGE_SIZE` и Noise transport не ослаблены | `crates/strangecoin-net/src/protocol.rs`, `crates/strangecoin-net/src/protocol/acp_relay.rs`, `tests/acp_relay.rs` |
+| 17 | **Rate limiting** | ✅ extension: `acp_relay` bucket, sealed/UserOp admission caps, paymaster per-session token bucket + per-agent quota (`-32020/-32021/-32022`) | `crates/strangecoin-net/src/rate_limiter.rs`, `tests/paymaster_quota.rs`, `tests/acp_relay.rs`, `tests/rpc_rate_limit.rs` |
+| 18 | **Event log / Receipt** | ✅ extension: `TxStatus::SealedPending`, `SealedInvalid` (честный receipt без исполнения), tip-only UserOp receipt честно помечен | `crates/strangecoin-core/tests/encrypted_envelope.rs::{deferred_execution_lifecycle_and_honest_receipts,invalid_reveal_yields_sealed_invalid_receipt_not_success_and_miner_gets_nothing}`, `docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md` §5 |
+| 19 | **State root match** | ✅ extension: `ValidatorDeposit` меняет `stake/<validator>` внутри `State.balances` → SMT root коммитит депозит без нового root-поля или witness v3 | `crates/strangecoin-core/tests/staking.rs::deposit_is_committed_by_the_state_root_and_conserves_supply`, `tests/staking.rs::validator_deposit_is_gated_and_committed_to_the_state_root`, `tests/stateless_vm_differential.rs` |
+| 20 | **Fee invariant** (`fee_burned + fee_to_miner = total_fees`) | ✅ **live post-SCIP-3** (был degenerate fee=0): `decompose_fee` точный по построению, `validate_block_fees` fail-closed на поддельный `base_fee_per_gas` и битые fee-поля; burn = списание без кредита (supply падает), tip = coinbase-кредит; #31 дублирует как Stage 5 кандидат | `crates/strangecoin-core/src/economics/fee_market.rs::{decompose_fee,validate_block_fees}`, `crates/strangecoin-core/src/state/inner.rs:397-403`, `tests/eip1559.rs`, `tests/ui_fee_market.rs::burn_tip_decomposition_matches_invariant_20` |
+| 21 | **Consensus versioning** | ✅ extension: on-chain signaling (`BlockHeader.scip_signals`), ≥75% cumulative work, 2016-block окна, `STAGE5_SCIP_VERSIONS=[(3,2),(4,3),(5,4),(6,5),(7,6)]`, замораживание закрытых окон | `crates/strangecoin-core/src/governance/scip.rs`, `src/governance/mod.rs`, `tests/consensus_version.rs`, `tests/scip_signaling.rs`, `tests/tail_emission.rs`, `tests/staking.rs` |
+| 22 | **Reproducible builds** | ✅ regression; v5.0.0-stage5 release / tag — `S5-VER-P02` (не ставится в этом коммите, FBP10) | `docs/security/REPRODUCIBLE_BUILDS.md`, `docs/stage4/STAGE4_SUMMARY.md` §3 |
+| 23 | **Schema version guard** | ✅ regression; `META_SCIP_REGISTRY` — детерминированный BE-кодек в meta CF, corrupt → fail-closed | `crates/strangecoin-storage/tests/rocks_engine.rs`, `src/storage/scip_registry.rs::malformed_registry_is_rejected`, `crates/strangecoin-indexer/src/graphql.rs` |
+| 24 | **Crash atomicity** | ✅ regression; paymaster quota/quote и SCIP registry пишутся тем же атомарным batch'ом | `crates/strangecoin-storage/tests/crash_recovery.rs`, `tests/paymaster_quota.rs::counters_are_big_endian_and_keys_are_window_scoped` |
+| 25 | **Snapshot commitment** | ✅ regression; snapshot bootstrap в multi-node agent devnet (`S5-acp-P02`) использует тот же commitment-verify | `tests/snapshot_sync.rs`, `tests/snapshot_wire.rs`, `tests/agents_three_party_multinode.rs` |
+| 26 | **Pruning boundary** | ✅ regression | `tests/pruning.rs`, `crates/strangecoin-storage/src/pruning.rs` |
+| 27 | **RPC write fail-closed** | ✅ regression + extension: `agent_sponsorTx` теперь **live** (ADR-0032) с fail-closed политикой/квотой/депозитом; `eth_sendTransaction` по-прежнему `-32040`, Stage 6/7 stubs — typed | `crates/strangecoin-api/src/methods.rs::{sponsor_tx,sponsor_tx_from_request}`, `tests/paymaster.rs`, `tests/rpc_send_raw.rs`, `tests/agent_rpc.rs` |
+| 28 | **MCP determinism** | ✅ extension: 11 tools / 7 resources (`S5-mcp-P01`), opt-in streamable HTTP (`S5-mcp-P02`), fee/UserOp/escrow подписки, fuzz-корпус 17→20 arms, Ed25519 canonical JSON и session-auth сохранены | `tests/mcp_server.rs::{mcp_determinism_3_nodes,mcp_economy_parity_with_eth_and_agent_fee_quote,mcp_economy_tools_round_trip}`, `fuzz/fuzz_targets/mcp_determinism.rs` |
+| 29 | **ACP replay/escrow linkage** | ✅ extension: third-peer relay (`0x1A`) сохраняет inner source-sig, nonce/escrow/settlement — только final hop; height-based fee quote deadline; multi-node devnet e2e | `crates/strangecoin-net/src/protocol/acp_relay.rs`, `tests/acp_relay.rs`, `tests/acp_messages.rs`, `tests/acp_settlement.rs`, `tests/agents_three_party_multinode.rs` |
+| 30 | **Indexer reorg-consistency** | ✅ regression + extension: `ValidatorDeposit` покрыт в explorer/OpenAPI, ACP fee/relay проекции остаются derived | `tests/indexer.rs`, `tests/explorer_openapi_sync.rs`, `crates/strangecoin-indexer/src/service.rs` |
 
-## Honest gaps (deferred, not silently omitted)
+## Stage 5 Candidate Invariants (#31..#35)
 
-- Paymaster deposits are a v1 node-side ledger; ADR-0032 (`S5-core-P06`) puts
-  the sponsor path on an on-chain contract with an admission floor, but full
-  postOp accounting remains a node-side implementation detail owned by
-  `src/**` / `crates/strangecoin-api/**` (not locally verified from this doc).
-- V-64 (paymaster quota bypass) is mitigated by the live quota/rate/floor
-  checks, not eliminated; cross-agent quota sharing is Stage 6+ research.
-- The console/SDK closeout here does **not** claim the full AA/fee UX
-  (`S5-ui-P02` still owns that); TypeScript `npm test` and browser evidence are
-  CI-only on this Windows host (no Node.js).
-- Bundler reputation is local/height-based; global slashing is Stage 6+.
-- Stage 5 full invariant table + threat model v5.0: `S5-VER-P01`.
+| # | Invariant | Evidence (test / fuzz / CI) | Status |
+|---|-----------|----------------------------|--------|
+| **#31** | **Fee invariant live** — `fee_burned + fee_to_miner = total_fees`_structurally enforced в консенсусе EIP-1559-режима; `#20`-строка обновлена выше | `crates/strangecoin-core/src/economics/fee_market.rs::{decompose_fee:93,validate_block_fees:108,validate_tx_fee_fields:71,next_base_fee:47,effective_gas_price:65}` + unit `decompose_fee_preserves_invariant_20`; `crates/strangecoin-core/src/state/inner.rs:397-403` (`fee_paid` → burn/tip); `src/blockchain/block_executor.rs:293`; `tests/eip1559.rs::{activation_switches_the_base_fee_and_burns_the_base_leg,tampered_base_fee_is_rejected_by_consensus,base_fee_is_bounded_by_one_eighth_and_floored,fee_history_and_gas_price_are_byte_identical}`; `tests/ui_fee_market.rs::burn_tip_decomposition_matches_invariant_20` | ✅ |
+| **#32** | **UserOperation mempool isolation** — UserOps живут в отдельном пуле и исполняются только через EntryPoint `0x08`; plain tx не попадают в UserOp-пул и наоборот | `crates/strangecoin-core/src/aa.rs` (`USER_OP_FORMAT_VERSION=1`, `entry_point_selector()`, `VALIDATE_USER_OP_GAS_LIMIT`), `crates/strangecoin-core/src/mempool/userop.rs`, `src/mempool/traits.rs` (3 impl `MempoolTrait`), `src/mempool/userop.rs`, `src/bundler/mod.rs`, `crates/strangecoin-vm-wasm/src/precompiles/entry_point.rs`; `tests/account_abstraction.rs::{userop_pool_is_isolated_from_the_transaction_pool,entry_point_userops_are_gated_by_scip6_activation,validation_gas_is_bounded_and_bundle_reaches_a_block_receipt}`, `crates/strangecoin-core/tests/user_op_golden.rs` | ✅ |
+| **#33** | **Paymaster solvency before inclusion** — sponsored UserOp отклоняется, если депозит не покрывает заявленный gas limit; live `agent_sponsorTx` добавляет квоту, rate-limit и deposit floor | `crates/strangecoin-core/src/aa.rs::validate_user_op_admission:605` (`UserOpError::PaymasterInsolvent`), unit `solvency_and_validation_gas_are_enforced`; `crates/strangecoin-api/src/methods.rs::sponsor_tx:1092` + `-32020/-32021/-32022`; `src/blockchain/node_paymaster.rs`, `src/storage/paymaster_quota.rs`; `tests/account_abstraction.rs::paymaster_solvency_is_checked_before_inclusion`, `tests/paymaster.rs` (4), `tests/paymaster_quota.rs` (5), `tests/faucet_paymaster.rs` (4), `tests/mcp_server.rs::mcp_paymaster_quote_is_read_only_and_honest` | ✅ |
+| **#34** | **Ciphertext commitment** — `txid = commitment` на sealed-пути (`blake3(ciphertext \|\| salt)`); replay/dedup/caps/fee-floor/chain_id проверяются ДО расшифровки; reveal привязан к commitment и `H + SEALED_REVEAL_DELAY` | `crates/strangecoin-core/src/mempool/encrypted.rs::{txid_of_sealed:134,nonce_commitment:142,check_admission:238,validate_sealed_envelope:222,verify_reveal:379}`, `crates/strangecoin-core/src/serialize.rs::txid:184`, `src/mempool/encrypted.rs`; `crates/strangecoin-core/tests/encrypted_envelope.rs` (10 + proptest), `tests/encrypted_mempool.rs` (6), fuzz `fuzz/fuzz_targets/encrypted_envelope_decode.rs` (nightly matrix #16, CI-only) | ✅ |
+| **#35** | **SCIP activation monotonicity** — активации не отменяются (`RevocationForbidden`), `ScipStatus::Finalized`, порог ≥75% cumulative work по закрытым окнам, `activation_height = close + delay` | `crates/strangecoin-core/src/governance/scip.rs::{ActivationRegistry::{register:232,revoke:260,freeze_window:267,consensus_rules:286},registry_from_headers:303,passes_threshold:203,activation_height_for:213}`, `src/governance/mod.rs`, `src/storage/scip_registry.rs`, `src/blockchain/consensus_manager.rs`, `src/cli/scip.rs`; `tests/scip_signaling.rs` (7), `tests/tail_emission.rs` (3), `tests/staking.rs::validator_deposit_is_gated_and_committed_to_the_state_root`, `crates/strangecoin-core/tests/emission_activation.rs` | ✅ |
 
-## S5-core-P07 delta (staking infrastructure)
+`fee_burned + fee_to_miner = total_fees` в таблице #31 означает точный распад up-front собранного `total_fees` (не «равенство без учёта списания»): `decompose_fee` возвращает пару, сумма которой тождественно равна входу; сеть проверяет, что `burned` списан из баланса отправителя без кредита, а `to_miner` зачислен coinbase-получателю.
 
-- **#19 state root match (regression + extension)**: `ValidatorDeposit` moves an
-  amount into the domain-separated `stake/<validator>` account **inside**
-  `State.balances`, so the existing SMT root commits to the ledger without a new
-  root field or witness version. Evidence:
-  `crates/strangecoin-core/tests/staking.rs::deposit_is_committed_by_the_state_root_and_conserves_supply`
-  (`root_after` = `compute_state_root`), `tests/staking.rs::validator_deposit_is_gated_and_committed_to_the_state_root`
-  (node-committed root = pure-core recompute).
-- **Conservation (no rewards/slashing)**: deposit/withdrawal are exact inverses;
-  `total_supply` is unchanged and transferred balances are conserved. Evidence:
-  core `economics::staking` unit tests, conservation proptest pattern in
-  `tests/state_roundtrip.rs`, `tests/staking.rs::pure_core_withdrawal_is_free_and_exact`.
-- **#21 / SCIP monotonicity (#35)**: `(7, 6)` is appended to
-  `STAGE5_SCIP_VERSIONS`; `ValidatorDeposit` is rejected before activation at
-  admission (`state_cache.rs`) and block validation (`block_executor.rs`) plus
-  core apply. Evidence: `tests/staking.rs`, `tests/scip_signaling.rs`.
-- Honest PoS surface: `sc_getValidatorSet` returns real deposits with
-  `pos_active: false`; no validator rotation, rewards, slashing or lock-up is
-  active (Stage 7 residual).
+## Amendment-first audit (гейт §3 #2, BACKLOG §5)
+
+Проверка: `git merge-base --is-ancestor <doc_commit> <first_code_commit>` + `git log --follow --format="%h %ad %s" --date=short -- <ADR/SCIP>` для всех 14 промптов (база `v4.0.0-stage4` = `52a121a`).
+
+| Промпт | Документ(ы) — отдельный коммит ДО кода | Первый кодовый коммит | Вердикт |
+|--------|-----------------------------------------|------------------------|---------|
+| S5-core-P01 | `f1a1625` (ADR-0037 + SCIP-0003..0006 drafts) | `1f33ed8` | ✅ PASS |
+| S5-core-P02 | `09b25a7` (ADR-0038 + SCIP-0004) | `93401d0` | ✅ PASS |
+| S5-core-P03 | `3fde5c0` (ADR-0039 + SCIP-0003) | `257f597` | ✅ PASS |
+| S5-core-P04 | `c855b97` (ADR-0040 + SCIP-0005), `dad6d5c` (finalization + THREAT_MODEL) | `a2cc628` | ⚠️ **FBP-1** (doc ДО кода, но `a2cc628` правит финальный дизайн in-code) |
+| S5-core-P05 | `b7f1021` (ADR-0041 + SCIP-0006) | `983db15` | ✅ PASS |
+| S5-core-P06 | `62e8596` (ADR-0032 + синхронные правки ADR-0041/SCIP-0006) | `bc3b397` | ✅ PASS |
+| S5-core-P07 | `c664406` (ADR-0042 + SCIP-0007 + синхронные правки ADR-0041/SCIP-0006) | `4f4de62` | ✅ PASS |
+| S5-mcp-P01 | `9d41887` (ADR-0029 Am.15) | `bdce7cc` | ✅ PASS (1-строчная правка формулировки в `bdce7cc`) |
+| S5-mcp-P02 | `8f7d430` (ADR-0029 Am.16) | `dcf1095` | ✅ PASS |
+| S5-acp-P01 | `d95281a` (ADR-0034 + ADR-0030 + `docs/spec/acp_messages.md` + `docs/stage5/THREAT_MODEL_STAGE5.md`) | `8b382b9` | ✅ PASS |
+| S5-acp-P02 | `e45a38c` (ADR-0028 Amendment H) | `f2d1c96` | ✅ PASS (FBP: буква H вместо «Am.F» — F/G заняты BF-S4-P05/P07) |
+| S5-ui-P01 | `8e51577` (ADR-0036 Am.F + ADR-0024 Am.F + explorer spec/YAML) | `9c310be` | ✅ PASS (1-строчная правка `BlockSummary.gas_source` в `9c310be`) |
+| S5-ui-P02 | `75d4e63` (ADR-0036 Am.G + ADR-0024 Am.G + 4 spec) | `8bd7bc7` | ✅ PASS |
+| S5-ui-P03 | `319d523` (ADR-0033 + ADR-0031 Am.H + 4 spec) | `03fcba5` | ✅ PASS |
+
+**Итог аудита:** 14/14 дизайн-коммитов строго предшествуют первому кодовому коммиту своего промпта; **100% «чистого» соблюдения нет** — зафиксирован один явный FBP (retro §5: «same-commit → FBP с указанием коммита, но не «соблюдено»»):
+
+- **FBP-1 (`a2cc628`, S5-core-P04)**: кодовый коммит одновременно внёс в `docs/ADR/0040-threshold-encryption-mempool.md` (23 строки) и `docs/SCIP/scip-0005-threshold-mempool.md` (19 строк) финальные дизайн-решения — `MAX_SEALED_PAYLOAD` `256 KiB → 128 KiB - 256 B` (чтобы reveal с дублированным ciphertext укладывался в `MAX_TX_SIZE`), ключ holder'а `blake3(NodeKeypair::agent_subkey_seed() || "encrypted_mempool_v1")`, `[mempool] encrypted_mode` fail-closed только на mainnet (testnet/regtest — opt-in). Предшествующие документы `c855b97`/`dad6d5c` существовали, но финальная редакция легла в тот же коммит, что и код. Исправление до тега — явная фиксация FBP, а не переписывание истории Stage 5 (перебазирование сдвинуло бы все хэши, уже процитированные в ADR/BACKLOG/AGENTS).
+- **FBP-2 (нумерация аменд, S5-acp-P02)**: промпт требует «ADR-0028 Amendment F», но F занят `BF-S4-P05`, G — `BF-S4-P07`; дизайн закоммичен как **Amendment H** (`e45a38c`, зафиксировано в ADR), тогда как сообщение кода `f2d1c96` всё ещё говорит «Am.F».
+- **FBP-3 ( stale hash, S5-ui-P01)**: сообщение `9c310be` ссылается на `1ada79f` (dangling pre-rebase, тот же patch-id, что закоммиченный `8e51577`).
+- **Прочие**: `225e29f`/`21e042f`/`57030a1` (альтернативная ветка ADR-0040 Amendment A/B) не вошли в `master`; на `master` действует `dad6d5c → a2cc628`. Minor doc-sync правки в кодовых коммитах (`bdce7cc`, `9c310be`) дизайн-решений не меняют.
+
+## Determinism checklist Stage 5
+
+1. **Fee predictions (`eth_gasPrice`, `eth_feeHistory`, `eth_maxPriorityFeePerGas`, `agent_estimateTaskCost`, MCP `estimate_fee`/`fee_history`, `paymaster_quote`, UI presets)** — чистые функции от цепочки: `nearest_rank_percentile` + фиксированный `FEE_HISTORY_BLOCKS=16` (`core::economics::fee_market.rs:37-39,137`), `src/api/mod.rs::chain_fee_quote:490`, `crates/strangecoin-mcp/src/tools/estimate_fee.rs::fee_quote:60`, `crates/strangecoin-ui/src/fee.rs`; `FEE_SC_PER_GAS` удалён. Evidence: `tests/eip1559.rs::fee_history_and_gas_price_are_byte_identical`, `tests/mcp_server.rs::{mcp_economy_parity_with_eth_and_agent_fee_quote,agent_estimate_task_cost_parity_with_mcp_estimate_fee}`, `tests/ui_fee_market.rs::fee_presets_match_eth_fee_history_and_gas_price`, `fuzz/fuzz_targets/mcp_determinism.rs` (20 arms, economy arms 11..16).
+2. **SCIP signaling / activation registry** — `evaluate_window`/`registry_from_headers` — чистые функции от hash-committed `BlockHeader.scip_signals`; порог ≥75% cumulative work; `activation_delay_for_chain` выводится только из `chain_id`; `src/storage/scip_registry.rs` — BE-кодек. Нет `SystemTime`/RNG. Evidence: `tests/scip_signaling.rs::scip_status_is_byte_identical_and_honest`, `src/storage/scip_registry.rs::registry_roundtrip_is_byte_deterministic`.
+3. **ACP `fee_quotes`** — `AcpFeeQuote.deadline_height` — абсолютная высота (`FEE_QUOTE_TTL_BLOCKS=64`, injected `height_now`), не timestamp; `sponsor_quote` read-only, не тратит квоту; ACP подписи RFC 6979 детерминированы. Evidence: `crates/strangecoin-net/src/protocol/acp.rs:160,169`, `crates/strangecoin-api/src/methods.rs:866-925`, `tests/agents_three_party_multinode.rs`.
+4. **UserOp / session-key TTL / paymaster quota** — только block height: `aa::session_key_in_scope` (`valid_until`), `aa::quota_window`, `quota_window` / BE-счётчики в meta CF, `src/bundler/mod.rs::plan_bundle` (effective tip → `user_op_hash` tie-break), без wall clock/RNG в encoding-путях. Evidence: `crates/strangecoin-core/src/aa.rs` units `session_key_ttl_is_height_based`, `policy_and_quota_are_pure_height_based`, `post_op_settlement_is_deterministic_and_fail_closed`; `tests/paymaster_quota.rs::counters_are_deterministic_without_wall_clock`, `tests/agent_rpc.rs::session_ttl_is_height_based_and_persisted`, `tests/ui_aa.rs`.
+5. **Faucet (ops-изоляция wall-clock)** — единственный `SystemTime::now()` в faucet — `src/faucet/mod.rs::system_clock:37-44`, подключается только на ops-старте; `FaucetLimiter::try_consume_at` принимает инжектируемый `clock`, UTC-день детерминирован; `"clock_scope": "ops-service-only"` в `/status`. Consensus/encoding-пути не затронуты. Evidence: `src/faucet/rate_limit.rs` units `utc_day_and_retry_are_deterministic`, `utc_day_rollover_resets_the_quota`, `tests/faucet.rs`, `tests/faucet_paymaster.rs::deposit_calldata_golden_is_deterministic`.
+6. **Sealed mempool / relay** — `seal`/`open` детерминированы при инжектируемом AEAD-nonce и node-derived key; `derive_key_holder` domain-separated; `validate_relay_frame` — pure function; нет `OsRng`/`SystemTime` в codec/admission. Evidence: `crates/strangecoin-core/tests/encrypted_envelope.rs::{deterministic_seal_is_byte_identical,key_holder_derivation_is_domain_separated_and_deterministic}`, `tests/acp_relay.rs`.
+
+## Regression Audit Results (S5-VER-P01, 2026-12-24)
+
+| Run | Command | Result |
+|-----|---------|--------|
+| Compilation | `cargo check --workspace` (Windows preamble, detached `target/s5ver01_check.log`) | **green** — exit 0, `Finished dev in 36m 43s` (cold `librocksdb-sys` C++ cycle для `check`-режима) |
+| Lint | `cargo clippy --all-targets -- -D warnings` (`target/s5ver01_clippy.log`) | **green** — exit 0, 0 warnings, `Finished dev in 7.44s` |
+| Full workspace suite | `cargo test --workspace -j 2` (detached `target/s5ver01_workspace.log`) | ⚠️ **ABORTED_LINK_BUDGET (FBP)** — Windows GNU линковка ~169 test-целей по 2 за ~4 мин/пару; за 48 мин linked 70/169, дальше >3 ч. Процесс остановлен, маркер `target/s5ver01.exit = ABORTED_LINK_BUDGET`. CI (`cargo nextest run --workspace`, `.github/workflows/ci.yml:244`) — authoritative; baseline S4-VER-P01 — **160 suites / 1453 passed / 0 failed** (`docs/stage4/STAGE4_SUMMARY.md` §3.1) |
+| Direct-linked local suites | 67 current-generation test harness'ов, собранных в том же workspace-прогоне, запущены напрямую (`--test-threads=1`, `target/s5ver01_direct_all.log`) | **271 passed / 1 failed / 1 ignored** (67 harness'ов; 3 bin-цели без test-results). Единственный failure — `cli_subcommands::verify_rejects_substituted_code_with_exit_two` (exit 1 вместо 2 на direct-exe запуске; воспроизводится детерминированно на этом хосте, причина — локальный RPC/mock-сервер в тесте; `cargo test -p strangecoin-cli --test cli_subcommands` не завершён из-за отдельного cold C++ цикла — честный FBP, CI authoritative) |
+| Stage 5 suites (chunked) | `cargo test --workspace -j 2 --test eip1559 --test paymaster --test paymaster_quota --test encrypted_mempool --test staking --test ui_fee_market --test faucet_paymaster --test agents_three_party_multinode --test agent_rpc -- --test-threads=1` (`target/s5ver01_stage5_suites.log`, `EXIT=0`) | **green** — **41 passed / 0 failed / 0 ignored** в 10 harness'ах: `agent_rpc` 4, `agents_three_party_multinode` 1, `eip1559` 6, `encrypted_mempool` 7, `faucet_paymaster` 5, `paymaster` 4, `paymaster_quota` 5, `staking` (core 6 + root 3), `ui_fee_market` 0 (feature-gated). Покрывает #31..#35, V-61..V-66, multi-node devnet и fee/AA UX |
+| Fuzz fallback | `cargo run --example canonical_decode_soak` (`target/s5ver01_fuzz_smoke.log`) | **green** — **473,544 inputs / 0 panics за 10 s** (S4 baseline 397,553). Coverage-guided **16 nightly targets** (`.github/workflows/nightly.yml:137-153`, включая `encrypted_envelope_decode`) — CI-only (нет libFuzzer/ASan на windows-gnu, нет `gh` CLI), честный FBP |
+| Web (vitest/axe) | 3 SPA (`tools/{explorer/web,agent-console,faucet/web}`) | ⚠️ **CI-only (FBP)** — `node` не на PATH, portable Node 22.23.5 локально не найден; S4-VER-P01 baseline 21/27/16 + axe 0 critical, CI jobs `web-ui`/`agent-console-web`/`faucet-web` авторитетны |
+
+**Итог регрессии:** 35/35 инвариантов подтверждены кодом и целевыми тестами (включая 41/41 green в Stage 5 chunked-сьютах); полный локальный workspace-прогон не уложился в link-бюджет Windows GNU (FBP, как S4-VER-P02), CI-authoritative; 1 локальный failure (`cli_subcommands::verify_rejects_substituted_code_with_exit_two`) при прямом запуске current-generation test-exe зафиксирован честно, без сокрытия. Ни один прогон не фабрикует «green» без лога.
+
+## Honest gaps (не замалчиваются)
+
+- **#34 / V-61**: v1 threshold encryption использует trusted node-derived key holder, а не DKG; plaintext signature/nonce/balance проверяются только на reveal (`SealedInvalid`, честный receipt, miner не получает комиссию); stateless witness replay covers только plain tx (ADR-0040). DKG — Stage 6+ (`docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md`).
+- **#33 / V-64**: sponsor-signature verification и per-agent quota enforcement живут на admission-слое узла (`src/**`, `crates/strangecoin-api/**`), не полностью on-chain; postOp accounting — node-side v1 ledger; cross-agent quota/репутация — Stage 6+.
+- **#32 / V-62**: UserOp receipts — tip-only (нет receipts CF); bundler opt-in с локальной height-based репутацией, без глобального anti-censorship.
+- **#35**: `docs/SCIP/scip-0003..0007` front matter сохраняет `status: Draft` / `activation_height: TBD` даже там, где `ActivationRegistry` финализировал высоту в коде — документ-статус не переведён в Final до mainnet freeze (честное расхождение, не опровержение инварианта); `force_scip_activation` — regtest/devnet-only.
+- **SPEC/CODE**: `docs/ADR/0041-account-abstraction.md:168` упоминает `valid_until` на пути UserOp, но `UserOperation` в `core::aa` не имеет этого поля — height-based TTL живёт в `session_key_in_scope`, `quota_window` и `FEE_QUOTE_TTL_BLOCKS=64`.
+- **Amendment-first**: FBP-1 (`a2cc628`) — см. таблицу выше; 100% «чистого» соблюдения не утверждается.
+
+## Related
+
+`docs/stage4/INVARIANTS_ENFORCED.md` (30/30 baseline) · `docs/stage5/THREAT_MODEL_STAGE5.md` (V-61..V-66) · `docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md` · `docs/security/THREAT_MODEL.md` v5.0 · `analytics/prompt-stage5.md` S5-VER-P01 · `analytics/retro-stage4.md` §5

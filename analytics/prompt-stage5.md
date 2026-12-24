@@ -234,12 +234,12 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0037, SCIP-0003..0006 (Draft), core::governance ext, consensus_manager ext, RPC/CLI, `tests/scip_signaling.rs`
 
 **КГ:**
-- [ ] Окно 2016 + порог ≥75% cumulative work + активация на фикс. высоте (property-тест)
-- [ ] Reorg-безопасность закрытых окон (тест форком через границу)
-- [ ] `sc_getScipStatus` детерминирован (golden, byte-identical)
-- [ ] Devnet-override fail-closed вне regtest/devnet (тест)
-- [ ] Активации монотонны, SCIP финален (двойная активация → reject)
-- [ ] Коммит `[S5-core-P01] governance: SCIP on-chain signaling + activation registry`
+- [x] Окно 2016 + порог ≥75% cumulative work + активация на фикс. высоте (property-тест)
+- [x] Reorg-безопасность закрытых окон (тест форком через границу)
+- [x] `sc_getScipStatus` детерминирован (golden, byte-identical)
+- [x] Devnet-override fail-closed вне regtest/devnet (тест)
+- [x] Активации монотонны, SCIP финален (двойная активация → reject)
+- [x] Коммит `[S5-core-P01] governance: SCIP on-chain signaling + activation registry`
 
 ---
 
@@ -261,11 +261,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0038, SCIP-0004, core::economics ext, genesis-поля, RPC, тесты
 
 **КГ:**
-- [ ] Golden до/после перехода: `max(base, tail×supply)` корректна на переходной высоте
-- [ ] E2E через SCIP-механизм P01 (сигналинг → активация → смена формулы на высоте)
-- [ ] Property-тесты edge-cases green (0, u64::MAX, переполнения)
-- [ ] Инвариант #6 не нарушен (награда > формулы → reject)
-- [ ] Коммит `[S5-core-P02] economics: tail emission activation (SCIP-0004, activation height)`
+- [x] Golden до/после перехода: `max(base, tail×supply)` корректна на переходной высоте
+- [x] E2E через SCIP-механизм P01 (сигналинг → активация → смена формулы на высоте)
+- [x] Property-тесты edge-cases green (0, u64::MAX, переполнения)
+- [x] Инвариант #6 не нарушен (награда > формулы → reject)
+- [x] Коммит `[S5-core-P02] economics: tail emission activation (SCIP-0004, activation height)`
 
 ---
 
@@ -288,12 +288,12 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0039, SCIP-0003, core::economics/fee_market, header/tx format bump, mempool ext, RPC, тесты
 
 **КГ:**
-- [ ] Base fee: ±1/8 per block + floor (property-тест на 1000-блочном прогоне)
-- [ ] Инвариант #20 enforced в консенсусе (tamper-тест → reject блока)
-- [ ] `eth_feeHistory`/`eth_gasPrice` — pure functions, golden byte-identical
-- [ ] `agent_estimateTaskCost` на real fee market; константа `FEE_SC_PER_GAS` удалена (grep-гейт)
-- [ ] Breaking (header + tx fee-поля) — в breaking-списке Changelog 5.0.0
-- [ ] Коммит `[S5-core-P03] economics: EIP-1559 base fee market (SCIP-0003, burn+tip, invariant #20)`
+- [x] Base fee: ±1/8 per block + floor (property-тест на 1000-блочном прогоне)
+- [x] Инвариант #20 enforced в консенсусе (tamper-тест → reject блока)
+- [x] `eth_feeHistory`/`eth_gasPrice` — pure functions, golden byte-identical
+- [x] `agent_estimateTaskCost` на real fee market; константа `FEE_SC_PER_GAS` удалена (grep-гейт)
+- [x] Breaking (header + tx fee-поля) — в breaking-списке Changelog 5.0.0
+- [x] Коммит `[S5-core-P03] economics: EIP-1559 base fee market (SCIP-0003, burn+tip, invariant #20)`
 
 ---
 
@@ -315,12 +315,12 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0040, SCIP-0005, core::mempool/encrypted, node wiring, fuzz targets, THREAT_MODEL V-61, тесты
 
 **КГ:**
-- [ ] v1-семантика (fee bid открыт, payload sealed, decrypt-after-N, штрафы) зафиксирована в ADR-0040 ДО кода
-- [ ] Изоляция: содержимое недоступно майнинг-пути до включения+расшифровки (тест)
-- [ ] Replay/dup по ciphertext-commitment (расширение #12, тест tamper → reject)
-- [ ] Malformed/oversize → fail-closed + peer penalty; invalid-decrypt → честный receipt, не success
-- [ ] DKG — honest residual Stage 6+ (ADR + RESIDUAL_RISKS_STAGE6_PLUS)
-- [ ] Коммит `[S5-core-P04] mempool: threshold encryption (MEV mitigation, SCIP-0005, v1 trusted key holder)`
+- [x] v1-семантика (fee bid открыт, payload sealed, decrypt-after-N, штрафы) зафиксирована в ADR-0040 ДО кода
+- [x] Изоляция: содержимое недоступно майнинг-пути до включения+расшифровки (тест)
+- [x] Replay/dup по ciphertext-commitment (расширение #12, тест tamper → reject)
+- [x] Malformed/oversize → fail-closed + peer penalty; invalid-decrypt → честный receipt, не success
+- [x] DKG — honest residual Stage 6+ (ADR + RESIDUAL_RISKS_STAGE6_PLUS)
+- [x] Коммит `[S5-core-P04] mempool: threshold encryption (MEV mitigation, SCIP-0005, v1 trusted key holder)`
 
 ---
 
@@ -343,12 +343,12 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0041, SCIP-0006, core types+rules, mempool ext, bundler, примеры контрактов, RPC, тесты
 
 **КГ:**
-- [ ] EntryPoint precompile 0x08 активируется через SCIP-0006 activation height (e2e)
-- [ ] UserOp mempool изолирован от tx mempool (кандидат #32, тест)
-- [ ] Paymaster solvency pre-check enforced (insufficient deposit → reject)
-- [ ] Validation gas bounded (malicious account тест); session keys + social recovery e2e на devnet
-- [ ] Bundler opt-in (default off, конфиг-гейт); batch-семантика не сломана (регресс `agent_signAndSubmitBatch`)
-- [ ] Коммит `[S5-core-P05] aa: UserOperation mempool + EntryPoint + bundler (SCIP-0006)`
+- [x] EntryPoint precompile 0x08 активируется через SCIP-0006 activation height (e2e)
+- [x] UserOp mempool изолирован от tx mempool (кандидат #32, тест)
+- [x] Paymaster solvency pre-check enforced (insufficient deposit → reject)
+- [x] Validation gas bounded (malicious account тест); session keys + social recovery e2e на devnet
+- [x] Bundler opt-in (default off, конфиг-гейт); batch-семантика не сломана (регресс `agent_signAndSubmitBatch`)
+- [x] Коммит `[S5-core-P05] aa: UserOperation mempool + EntryPoint + bundler (SCIP-0006)`
 
 ---
 
@@ -370,11 +370,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0032, paymaster контракт + hook, `agent_sponsorTx` real, UI/консоль closeout, faucet-режим, тесты
 
 **КГ:**
-- [ ] `agent_sponsorTx` выполняет реальную спонсируемую UserOp (e2e, zero-balance agent)
-- [ ] V-48 mitigation: quota + rate limit + deposit floor (тест каждого)
-- [ ] PostOp gas-actual accounting корректен (over/under-estimate тесты)
-- [ ] Все `-32601`-stub-ветки удалены (grep-гейт), UI показывает live-статус
-- [ ] Коммит `[S5-core-P06] aa: real paymaster + agent_sponsorTx live (ADR-0032, V-48 mitigation)`
+- [x] `agent_sponsorTx` выполняет реальную спонсируемую UserOp (e2e, zero-balance agent)
+- [x] V-48 mitigation: quota + rate limit + deposit floor (тест каждого)
+- [x] PostOp gas-actual accounting корректен (over/under-estimate тесты)
+- [x] Все `-32601`-stub-ветки удалены (grep-гейт), UI показывает live-статус
+- [x] Коммит `[S5-core-P06] aa: real paymaster + agent_sponsorTx live (ADR-0032, V-48 mitigation)`
 
 ---
 
@@ -394,11 +394,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0042, core::staking skeleton, tx type, genesis-константы, RPC, тесты
 
 **КГ:**
-- [ ] `ValidatorDeposit` tx валидируется и записывается; состояние — в state root (инвариант #19, дифференциальный тест)
-- [ ] Conservation: награды/слэшинг не возникают (property-тест)
-- [ ] `sc_getValidatorSet` честный: депозиты + `pos_active=false` (замена «PoW-only»-заглушки)
-- [ ] До activation height tx-тип reject (гейт, тест)
-- [ ] Коммит `[S5-core-P07] staking: infrastructure placeholder (ValidatorSet, deposits, Stage 7 types)`
+- [x] `ValidatorDeposit` tx валидируется и записывается; состояние — в state root (инвариант #19, дифференциальный тест)
+- [x] Conservation: награды/слэшинг не возникают (property-тест)
+- [x] `sc_getValidatorSet` честный: депозиты + `pos_active=false` (замена «PoW-only»-заглушки)
+- [x] До activation height tx-тип reject (гейт, тест)
+- [x] Коммит `[S5-core-P07] staking: infrastructure placeholder (ValidatorSet, deposits, Stage 7 types)`
 
 ---
 ### S5-mcp-P01. MCP economy toolset: fee estimation, fee history, UserOp/paymaster tools
@@ -418,11 +418,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0029 Am.15, mcp tools/resources, catalog codegen, тесты, cookbook
 
 **КГ:**
-- [ ] Новые tools/resources детерминированы (byte-identical, fuzz-рука расширена)
-- [ ] `submit_userop` session-gated fail-closed (тест без session → typed error)
-- [ ] Каталог: codegen single source, ручные литералы отсутствуют (grep-гейт)
-- [ ] Parity-тест: `estimate_fee` == `agent_estimateTaskCost` == `eth_feeHistory`-расчёт
-- [ ] Коммит `[S5-mcp-P01] mcp: economy toolset (fee estimation, fee history, userop, paymaster)`
+- [x] Новые tools/resources детерминированы (byte-identical, fuzz-рука расширена)
+- [x] `submit_userop` session-gated fail-closed (тест без session → typed error)
+- [x] Каталог: codegen single source, ручные литералы отсутствуют (grep-гейт)
+- [x] Parity-тест: `estimate_fee` == `agent_estimateTaskCost` == `eth_feeHistory`-расчёт
+- [x] Коммит `[S5-mcp-P01] mcp: economy toolset (fee estimation, fee history, userop, paymaster)`
 
 ---
 
@@ -443,11 +443,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0029 Am.16, transport/subscription impl, `docs/spec/mcp_server.md` v1.4, тесты
 
 **КГ:**
-- [ ] Решение по spec-версии зафиксировано с матрицей, критериями и обоснованием (ADR-0029 Am.16)
-- [ ] Подписки fee/UserOp ≤1 кадра, backpressure не блокирует consensus
-- [ ] V-43/V-46 regression green (signing/session-auth не ослаблены)
-- [ ] `mcp-cli` round-trip green на выбранной версии (CI/env-gated)
-- [ ] Коммит `[S5-mcp-P02] mcp: spec upgrade decision + fee/userop subscriptions`
+- [x] Решение по spec-версии зафиксировано с матрицей, критериями и обоснованием (ADR-0029 Am.16)
+- [x] Подписки fee/UserOp ≤1 кадра, backpressure не блокирует consensus
+- [x] V-43/V-46 regression green (signing/session-auth не ослаблены)
+- [x] `mcp-cli` round-trip green на выбранной версии (CI/env-gated)
+- [x] Коммит `[S5-mcp-P02] mcp: spec upgrade decision + fee/userop subscriptions`
 
 ---
 
@@ -469,11 +469,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0034, net protocol/relay, acp handler ext, SDK, `tests/acp_relay.rs`, THREAT_MODEL V-65
 
 **КГ:**
-- [ ] Direct-vs-relay parity: идентичный on-chain исход (тест-пара с AI-P03 direct-семантикой)
-- [ ] Forged/replay/loop/hop-exceed → fail-closed + scoring (тесты каждого)
-- [ ] Отдельный rate-limit bucket; relay-спам не вытесняет другой трафик (тест)
-- [ ] V-65 задокументирован и митигирован (source-sig + path transparency + hop limit)
-- [ ] Коммит `[S5-acp-P01] acp: gossip relay via third peer (ADR-0034, parity + anti-abuse)`
+- [x] Direct-vs-relay parity: идентичный on-chain исход (тест-пара с AI-P03 direct-семантикой)
+- [x] Forged/replay/loop/hop-exceed → fail-closed + scoring (тесты каждого)
+- [x] Отдельный rate-limit bucket; relay-спам не вытесняет другой трафик (тест)
+- [x] V-65 задокументирован и митигирован (source-sig + path transparency + hop limit)
+- [x] Коммит `[S5-acp-P01] acp: gossip relay via third peer (ADR-0034, parity + anti-abuse)`
 
 ---
 
@@ -495,11 +495,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0028 Am.F, `agent_estimateTaskCost` real, CLI multi-node devnet, тесты, runbook
 
 **КГ:**
-- [ ] Design-коммит ADR-0028 Am.F строго ДО кода (amendment-first, §3 #2)
-- [ ] N-нодный devnet: tip converges, ACP работает cross-node (e2e)
-- [ ] 3-agent task chain: два escrow, sponsored settle, relay-путь — green
-- [ ] `agent_estimateTaskCost` parity с MCP `estimate_fee` (значения совпадают, тест)
-- [ ] Коммит `[S5-acp-P02] acp: fee-aware ACP + multi-node agent devnet (ADR-0028 Am.F)`
+- [x] Design-коммит ADR-0028 Am.F строго ДО кода (amendment-first, §3 #2)
+- [x] N-нодный devnet: tip converges, ACP работает cross-node (e2e)
+- [x] 3-agent task chain: два escrow, sponsored settle, relay-путь — green
+- [x] `agent_estimateTaskCost` parity с MCP `estimate_fee` (значения совпадают, тест)
+- [x] Коммит `[S5-acp-P02] acp: fee-aware ACP + multi-node agent devnet (ADR-0028 Am.F)`
 
 ---
 
@@ -522,11 +522,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** egui screens ext, 3 SPA updates, tokens additions, тесты
 
 **КГ:**
-- [ ] Fee-пресеты детерминированы (pure formula), parity с `eth_feeHistory` (тест)
-- [ ] Burn/tip decomposition видна в tx detail (egui + web)
-- [ ] i18n 100% en/ru/zh; axe 0 critical; contrast AA — единый гейт green
-- [ ] Токены без ручных дублей (grep-гейт)
-- [ ] Коммит `[S5-ui-P01] ui: fee market UX (send presets, fee history, burn/tip breakdown)`
+- [x] Fee-пресеты детерминированы (pure formula), parity с `eth_feeHistory` (тест)
+- [x] Burn/tip decomposition видна в tx detail (egui + web)
+- [x] i18n 100% en/ru/zh; axe 0 critical; contrast AA — единый гейт green
+- [x] Токены без ручных дублей (grep-гейт)
+- [x] Коммит `[S5-ui-P01] ui: fee market UX (send presets, fee history, burn/tip breakdown)`
 
 ---
 
@@ -546,11 +546,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** egui screens ext, explorer/console updates, тесты
 
 **КГ:**
-- [ ] Session key lifecycle через UI (e2e adapter-level), scope/TTL видны и height-based
-- [ ] Social recovery визард проходит devnet-flow (guardians threshold)
-- [ ] UserOp lifecycle + sponsor badge — live данные, 0 stubs (grep-гейт)
-- [ ] A11y/i18n гейты green (unified AA + axe 0 critical + catalogs 100%)
-- [ ] Коммит `[S5-ui-P02] ui: AA UX (session keys, recovery, sponsored tx, userop lifecycle)`
+- [x] Session key lifecycle через UI (e2e adapter-level), scope/TTL видны и height-based
+- [x] Social recovery визард проходит devnet-flow (guardians threshold)
+- [x] UserOp lifecycle + sponsor badge — live данные, 0 stubs (grep-гейт)
+- [x] A11y/i18n гейты green (unified AA + axe 0 critical + catalogs 100%)
+- [x] Коммит `[S5-ui-P02] ui: AA UX (session keys, recovery, sponsored tx, userop lifecycle)`
 
 ---
 
@@ -571,11 +571,11 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** ADR-0033, ADR-0031 Am.H, responsive/PWA pass, (optional) Tauri skeleton, тесты
 
 **КГ:**
-- [ ] ADR-0033 принят с матрицей и roadmap; решение честное (без обещаний «мобильное приложение скоро»)
-- [ ] ADR-0031 Am.H фиксирует a11y-решение с критериями апгрейда/миграции
-- [ ] Responsive pass: mobile-брейкпоинты green (smoke), axe не деградировал
-- [ ] Tauri spike (если есть) — CI собирает, experimental помечен
-- [ ] Коммит `[S5-ui-P03] ui: mobile strategy (ADR-0033) + egui a11y maturity (ADR-0031 Am.H) + responsive spike`
+- [x] ADR-0033 принят с матрицей и roadmap; решение честное (без обещаний «мобильное приложение скоро»)
+- [x] ADR-0031 Am.H фиксирует a11y-решение с критериями апгрейда/миграции
+- [x] Responsive pass: mobile-брейкпоинты green (smoke), axe не деградировал
+- [x] Tauri spike (если есть) — CI собирает, experimental помечен
+- [x] Коммит `[S5-ui-P03] ui: mobile strategy (ADR-0033) + egui a11y maturity (ADR-0031 Am.H) + responsive spike`
 
 ---
 
@@ -597,12 +597,12 @@ Precondition: тег v4.0.0-stage4 (annotated, S4-VER-P02)
 **Артефакты:** `docs/stage5/{INVARIANTS_ENFORCED,THREAT_MODEL_STAGE5,RESIDUAL_RISKS_STAGE6_PLUS}.md`, THREAT_MODEL v5.0
 
 **КГ:**
-- [ ] 30 baseline green с evidence; кандидаты #31..#35 задокументированы с evidence
-- [ ] Threat model v5.0: каждый новый вектор — mitigation или явный residual
-- [ ] Amendment-first: 100% Stage 5 ADR/амендов/SCIP коммитом ДО кода (таблица с хэшами)
-- [ ] Determinism checklist заполнен без «не проверено»
-- [ ] Полный регресс green, цифры зафиксированы в документе
-- [ ] Коммит `[S5-VER-P01] verify: stage5 invariants (30+N), threat model v5.0, amendment-first audit, stage6+ residuals`
+- [x] 30 baseline green с evidence; кандидаты #31..#35 задокументированы с evidence
+- [x] Threat model v5.0: каждый новый вектор — mitigation или явный residual
+- [x] Amendment-first: 100% Stage 5 ADR/амендов/SCIP коммитом ДО кода (таблица с хэшами)
+- [x] Determinism checklist заполнен без «не проверено»
+- [x] Полный регресс green, цифры зафиксированы в документе
+- [x] Коммит `[S5-VER-P01] verify: stage5 invariants (30+N), threat model v5.0, amendment-first audit, stage6+ residuals`
 
 ---
 

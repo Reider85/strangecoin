@@ -1,10 +1,10 @@
 # THREAT_MODEL.md — Strangecoin Threat Model (STRIDE)
 
-**Версия:** 4.1 (S5-core-P04)
-**Дата:** 2026-12-17
-**Статус:** Stage 4 complete + Stage 5 in progress — threshold-encryption ключевой-держатель вектор `V-61` добавлен в S5-core-P04 (ADR-0040); wire snapshot-векторы `V-48..V-50` добавлены в S4-res-P01; witness-v2 `V-51/V-52` — в S4-res-P03; dev-experience surface `V-53..V-60` — в S4-VER-P01 (MCP — AI-P07; Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
-**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c) + `analytics/prompt-stage4.md` S4-res-P01 (V-48..V-50 — wire snapshot eclipse/flood/freshness) + `analytics/prompt-stage4.md` S4-res-P03 (V-51/V-52 — witness-v2 proof forgery / verify-path gas exhaustion) + `analytics/prompt-stage4.md` S4-VER-P01 (V-53..V-60 — JSON-RPC/WS, MCP session abuse, ACP relay, faucet, indexer, web XSS/CORS, npm supply-chain) + `analytics/prompt-stage5.md` S5-core-P04 (V-61 — threshold encryption key-holder abuse / premature decryption, ADR-0040)
-**Связанные документы:** `INCIDENT_RESPONSE.md`, `ARCHITECT3.md`, `ROADMAP3.md`, `docs/stage1/INVARIANTS_ENFORCED.md`, `docs/stage1.5/INVARIANTS_ENFORCED.md`, `docs/stage1.5/THREAT_MODEL_STAGE1_5.md`, `docs/stage2/INVARIANTS_ENFORCED.md`, `docs/stage2/THREAT_MODEL_STAGE2.md`, `docs/stage2/RESIDUAL_RISKS_STAGE3_PLUS.md`, `docs/stage3/INVARIANTS_ENFORCED.md`, `docs/stage3/THREAT_MODEL_STAGE3.md`, `docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md`, `docs/stage4/INVARIANTS_ENFORCED.md`, `docs/stage4/THREAT_MODEL_STAGE4.md`, `docs/stage4/RESIDUAL_RISKS_STAGE5_PLUS.md`, `fuzz/README.md`
+**Версия:** 5.0 (S5-VER-P01)
+**Дата:** 2026-12-24
+**Статус:** Stage 5 complete (V-61..V-66: threshold key holder, bundler censorship, base-fee manipulation, paymaster quota abuse, poisoned ACP relay, SCIP signaling spam; 35/35 инвариантов, `docs/stage5/INVARIANTS_ENFORCED.md`); Stage 4 complete — wire snapshot-векторы `V-48..V-50` добавлены в S4-res-P01; witness-v2 `V-51/V-52` — в S4-res-P03; dev-experience surface `V-53..V-60` — в S4-VER-P01 (MCP — AI-P07; Stage 3 — S3-P14; Stage 2 — S2-P23; Stage 1.5 — S1.5-P18; Stage 1 — S1-P21; Stage 0 — D02)
+**Источник:** `analytics/ARCHITECT3.md` §6 (25 векторов атак) + `analytics/retro-stage0.md` (§4.3, §4.4, §8.2) + `analytics/prompt-stage1.md` S1-P21 (векторы Stage 1) + `analytics/prompt-stage1.5.md` S1.5-P18 (V-18..V-21 митигации Stage 1.5) + `analytics/prompt-stage2.md` S2-P23 (V-1/V-2/V-14/V-15/V-16/V-17/V-24 митигации Stage 2) + `analytics/prompt-stage3.md` S3-P14 (V-43..V-47 — storage/snapshot/witness/pruning векторы Stage 3) + `analytics/prompt-stage4.md` AI-P07 (V-MCP-01/02 — MCP poisoning и rate limit; namespace см. §5c) + `analytics/prompt-stage4.md` S4-res-P01 (V-48..V-50 — wire snapshot eclipse/flood/freshness) + `analytics/prompt-stage4.md` S4-res-P03 (V-51/V-52 — witness-v2 proof forgery / verify-path gas exhaustion) + `analytics/prompt-stage4.md` S4-VER-P01 (V-53..V-60 — JSON-RPC/WS, MCP session abuse, ACP relay, faucet, indexer, web XSS/CORS, npm supply-chain) + `analytics/prompt-stage5.md` S5-core-P04 (V-61 — threshold encryption key-holder abuse / premature decryption, ADR-0040) + `analytics/prompt-stage5.md` S5-VER-P01 (V-62..V-66 — bundler censorship, base-fee manipulation, paymaster quota abuse, poisoned ACP relay, SCIP signaling spam; 35/35 инвариантов; amendment-first аудит)
+**Связанные документы:** `INCIDENT_RESPONSE.md`, `ARCHITECT3.md`, `ROADMAP3.md`, `docs/stage1/INVARIANTS_ENFORCED.md`, `docs/stage1.5/INVARIANTS_ENFORCED.md`, `docs/stage1.5/THREAT_MODEL_STAGE1_5.md`, `docs/stage2/INVARIANTS_ENFORCED.md`, `docs/stage2/THREAT_MODEL_STAGE2.md`, `docs/stage2/RESIDUAL_RISKS_STAGE3_PLUS.md`, `docs/stage3/INVARIANTS_ENFORCED.md`, `docs/stage3/THREAT_MODEL_STAGE3.md`, `docs/stage3/RESIDUAL_RISKS_STAGE4_PLUS.md`, `docs/stage4/INVARIANTS_ENFORCED.md`, `docs/stage4/THREAT_MODEL_STAGE4.md`, `docs/stage4/RESIDUAL_RISKS_STAGE5_PLUS.md`, `docs/stage5/INVARIANTS_ENFORCED.md`, `docs/stage5/THREAT_MODEL_STAGE5.md`, `docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md`, `fuzz/README.md`
 
 ---
 
@@ -82,6 +82,12 @@
 - **Web UI:** 3 SPA (explorer/agent console/faucet) + docs-site + единый design system (tokens/i18n), axe/vitest gates (S4-ui-P01..P04; ADR-0031/0036)
 - **Metrics/ops:** opt-in Prometheus `/metrics` + OTel bridge, wallet crate, LevelDB window закрыт, Docker/systemd packaging (S4-core-P08, S4-res-P04)
 - **Wire extension:** `GET_SNAPSHOT`/`SNAPSHOT_*`, `GET_WITNESS`/`WITNESS` v1/v2, capability `Snapshot`/`Witness`/`WitnessV2` (S4-res-P01..P03; V-48..V-52)
+
+**Stage 5 (добавлено в S5-VER-P01):**
+- **Governance / SCIP:** on-chain signaling (`BlockHeader.scip_signals`), ≥75% cumulative work, 2016-block окна, монотонный `ActivationRegistry`, SCIP-0003..0007 (S5-core-P01/P02/P03/P04/P05/P07; V-66, #35)
+- **Экономика:** tail emission activation (SCIP-0004), EIP-1559 `base_fee_per_gas` + burn/tip (SCIP-0003, #20/#31), sealed/reveal encrypted mempool `TX_TAG_SEALED=3`/`TX_TAG_REVEAL=4` (SCIP-0005, V-61, #34), `ValidatorDeposit` staking skeleton (SCIP-0007, #19)
+- **Account Abstraction:** UserOp codec v1 + isolated pool + EntryPoint precompile `0x08` + opt-in bundler (SCIP-0006, V-62, #32), live paymaster / `agent_sponsorTx` (ADR-0032, V-64, #33)
+- **Agent-economy:** 11 MCP tools / 7 resources + opt-in 2025-03-26 streamable HTTP, fee/UserOp/escrow subscriptions (S5-mcp-P01/P02), third-peer ACP wire relay `0x1A` (ADR-0034, V-65), fee-aware ACP quotes + multi-node P2P agent devnet (S5-acp-P01/P02), fee/AA UX + mobile PWA strategy (S5-ui-P01..P03; ADR-0033/0031 Am.H)
 
 ### 1.2 Assumptions
 
@@ -1205,7 +1211,7 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | **Код** | `tools/*/package-lock.json`, `.github/workflows/{ci.yml,pages.yml}`, `docs/ADR/0036-web-ui-stack.md` |
 | **Тест** | CI jobs `web-ui`/`agent-console-web`/`faucet-web`: `npm ci`, `npm test`, `npm run i18n:check`, `npm run axe`, `npm audit --audit-level=high`; CI-only |
 
-### 5e. Stage 5 threshold-encryption mempool (добавлено S5-core-P04)
+### 5e. Stage 5 economy/threshold vectors (S5-core-P01..P07, S5-VER-P01)
 
 #### V-61: Threshold Key Holder Abuse / Premature Decryption
 
@@ -1215,12 +1221,87 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | **Название** | Злоупотребление доверенным key holder / преждевременная расшифровка sealed-мемпула |
 | **STRIDE** | Information Disclosure / Elevation of Privilege |
 | **Описание** | v1 encrypted mempool использует одного доверенного key holder (subkey из node keystore): компрометация ключа/seed или сговор с майнером позволяют расшифровать payload до inclusion+N и вернуть frontrunning (V-8) / sandwich (V-10). Также: forged/malformed sealed-конверт, replay по ciphertext-txid, преждевременный reveal (< H+N), повторный reveal, oversize payload, подмена открытого fee bid. |
-| **Stage 5 Mitigation (S5-core-P04, ADR-0040)** | **Mitigated (v1, bounded).** Envelope AEAD ChaCha20-Poly1305 (ключ из node keystore subkey, не из config; tampered tag/AAD → reject); `txid = blake3(ciphertext || salt)` (инвариант #12, dedup/replay pre-decrypt); fee floor SCIP-0003 до расшифровки; signature/nonce/balance — только после расшифровки; height-based reveal boundary (`SEALED_REVEAL_DELAY = 2`) + node-level carrier existence/uniqueness проверка; isolated `Decryptor` seam (mining path не видит plaintext до H+N, тест через mock); nonce-commitment + fee-bid binding; malformed/oversize → fail-closed + peer score; invalid-decrypt → `SealedInvalid` receipt (не success, майнер не получает fee); mode opt-in default off, mainnet/testnet fail-closed. **Residual (honest):** DKG/threshold key ceremony — Stage 6+; v1 доверяет key holder (ранняя расшифровка/сговор возможны при компрометации ключа); PoW без slashing — только потеря fee; stateless witness пути не покрывают sealed/reveal. |
+| **Stage 5 Mitigation (S5-core-P04, ADR-0040)** | **Mitigated (v1, bounded).** Envelope AEAD ChaCha20-Poly1305 (ключ `blake3(NodeKeypair::agent_subkey_seed() || "encrypted_mempool_v1")`, не из config; tampered tag/AAD → reject); `txid = blake3(ciphertext || salt)` (инвариант #12/#34, dedup/replay pre-decrypt); fee floor SCIP-0003 до расшифровки; signature/nonce/balance — только после расшифровки; height-based reveal boundary (`SEALED_REVEAL_DELAY = 2`) + node-level carrier existence/uniqueness проверка; isolated `Decryptor` seam (mining path не видит plaintext до H+N, тест через mock); nonce-commitment + fee-bid binding; `MAX_SEALED_PAYLOAD = 128 KiB - 256 B`; malformed/oversize → fail-closed + peer score; invalid-decrypt → `SealedInvalid` receipt (не success, майнер не получает fee); mode opt-in default off, **mainnet fail-closed** (testnet/regtest opt-in при SCIP-5 registry gate — уточнение ADR-0040 финализации `a2cc628`). **Residual (honest):** DKG/threshold key ceremony — Stage 6+; v1 доверяет key holder (ранняя расшифровка/сговор возможны при компрометации ключа); PoW без slashing — только потеря fee; stateless witness пути не покрывают sealed/reveal. |
 | **Stage** | S5-core-P04 (Stage 5) |
 | **Residual Risk** | Средний (v1 trusted holder) → Stage 6+ DKG. Компрометация node seed = компрометация key holder; mainnet до DKG — только opt-in. |
 | **Monitoring** | Reveal-invalid rate, `SealedPending` age > N (stuck carrier), malformed envelope rejects, peer scoring события, encrypted_mode аудит конфигурации. |
 | **Код** | `docs/ADR/0040-threshold-encryption-mempool.md`, `docs/SCIP/scip-0005-threshold-mempool.md`, `crates/strangecoin-core/src/mempool/encrypted.rs`, `src/mempool/encrypted.rs`, `crates/strangecoin-net/src/protocol/encrypted.rs` |
 | **Тест** | `crates/strangecoin-core/tests/encrypted_envelope.rs`, `tests/encrypted_mempool.rs` (isolation/invalid-decrypt/replay/malformed), `fuzz/encrypted_envelope_decode` (CI-only) |
+
+#### V-62: Bundler Censorship / Centralization
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-62 |
+| **Название** | Цензура / централизация opt-in bundler (S5-core-P05, ADR-0041) |
+| **STRIDE** | Tampering / Denial of Service / Elevation of Privilege |
+| **Описание** | Opt-in bundler (`[aa] bundler_enabled`) решает, какие UserOps попадают в блок; единственный bundler может цензурировать или переупорядочивать спонсируемые операции. |
+| **Stage 5 Mitigation (S5-core-P05, ADR-0041)** | **Mitigated (v1, bounded).** Bundler default off (config.toml + restart); детерминированный отбор по effective tip → `user_op_hash`; `MAX_PENDING_USEROPS` + `BUNDLE_MAX_OPS`; `VALIDATE_USER_OP_GAS_LIMIT`; без фабрикации gas/fees; честные tip-only receipts; `plan_bundle` — чистая функция от пула; UserOp изолирован (#32), EntryPoint `0x08` — единственный путь исполнения. |
+| **Stage** | S5-core-P05 (Stage 5) |
+| **Residual Risk** | Средний → Stage 6+: несколько конкурирующих bundler'ов, inclusion lists (Stage 7+), crates, глобальная репутация и slashing. |
+| **Monitoring** | Bundle size / drop rate, UserOp pool age, reject-by-validation, отбор по tip |
+| **Код** | `src/bundler/mod.rs`, `src/mempool/userop.rs`, `crates/strangecoin-core/src/aa.rs`, `crates/strangecoin-vm-wasm/src/precompiles/entry_point.rs` |
+| **Тест** | `tests/account_abstraction.rs::{userop_pool_is_isolated_from_the_transaction_pool,validation_gas_is_bounded_and_bundle_reaches_a_block_receipt}` |
+
+#### V-63: Base Fee Manipulation via Gas Spam
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-63 |
+| **Название** | Манипуляция `base_fee_per_gas` через gas-spam / fee-spiral (S5-core-P03, ADR-0039) |
+| **STRIDE** | Tampering / Denial of Service |
+| **Описание** | Заполнение блоков выше 50% gas target для резкого роста `base_fee` (+1/8 за блок) и вытеснения легитимных tx; подделка `base_fee_per_gas` в заголовке или fee-полях tx для несуществующего возврата; скачки fee разрушают предсказуемость прогнозов. |
+| **Stage 5 Mitigation (S5-core-P03, ADR-0039)** | **Mitigated (fail-closed, bounded).** `next_base_fee` — ограниченный ±1/8 шаг вокруг 50% target с `base_fee_floor`; `validate_block_fees` отвергает поддельный `base_fee_per_gas` и битые fee-поля; `validate_tx_fee_fields` требует `priority <= cap` и `cap >= base`; burn — списание без кредита (supply падает), tip — отдельный coinbase-кредит (#20/#31); `TRANSFER_GAS_COST=21_000` + `BLOCK_GAS_LIMIT`; fee-прогнозы — pure functions (`nearest_rank_percentile`, `FEE_HISTORY_BLOCKS=16`). |
+| **Stage** | S5-core-P03 (Stage 5) |
+| **Residual Risk** | Низкий/средний (экономический): кратковременный fee-spiral при устойчивом spam; настройка target/elasticity — ops/SCIP; multidimensional fees (EIP-7706) — Stage 6+ research. |
+| **Monitoring** | `base_fee_per_gas` vs floor, gas utilization ratio, reject count `validate_block_fees`, RBF rate |
+| **Код** | `crates/strangecoin-core/src/economics/fee_market.rs`, `crates/strangecoin-core/src/state/inner.rs`, `src/blockchain/block_executor.rs`, `src/api/mod.rs`, `crates/strangecoin-mcp/src/tools/estimate_fee.rs` |
+| **Тест** | `tests/eip1559.rs` (tamper→reject, bounded ±1/8, property 1000 блоков, byte-identical fee history), `tests/ui_fee_market.rs`, `tests/mcp_server.rs::mcp_economy_parity_with_eth_and_agent_fee_quote` |
+
+#### V-64: Paymaster Quota / Sponsor Abuse (extension of V-48)
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-64 (= расширение V-48 на agent sponsor-путь) |
+| **Название** | Истощение депозита paymaster / обход квоты `agent_sponsorTx` (S5-core-P06, ADR-0032) |
+| **STRIDE** | Denial of Service / Elevation of Privilege |
+| **Описание** | Агент или скомпрометированная сессия затапливает `agent_sponsorTx`, чтобы слить депозит paymaster или обойти per-agent квоту; фабрикованная строка `sponsor_tx` скрывает злоупотребление; неверный `postOp` расчёт позволяет недоплатить gas. |
+| **Stage 5 Mitigation (S5-core-P06, ADR-0032)** | **Mitigated (fail-closed, bounded).** Per-session token bucket + per-agent quota (BE-счётчики в meta CF, окно по высоте) + paymaster solvency floor до admission; typed `-32020 QuotaExceeded`, `-32021 PaymasterInsolvent`, `-32022 PolicyDenied`; реальная индексированная строка `sponsor_tx` (не фабрикация); `postOp` — целочисленный gas-actual settlement в том же блоке; `sponsor_quote` — read-only, квоту не расходует; решения — чистые функции от session/height/pool state, без wall clock/RNG. |
+| **Stage** | S5-core-P06 (Stage 5) |
+| **Residual Risk** | Средний → Stage 6+/7: sponsor-signature verification и quota на admission-слое узла (не полностью on-chain); cross-agent quota sharing / глобальная репутация paymaster и slashing требуют PoS. |
+| **Monitoring** | Quota reject rate, paymaster deposit floor, `postOp` over/under-estimate, `sponsor_tx` row count |
+| **Код** | `crates/strangecoin-api/src/{methods.rs,paymaster.rs}`, `src/blockchain/node_paymaster.rs`, `src/storage/paymaster_quota.rs`, `src/faucet/paymaster.rs`, `docs/ADR/0032-stage5-paymaster-design.md` |
+| **Тест** | `tests/paymaster.rs` (4), `tests/paymaster_quota.rs` (5), `tests/faucet_paymaster.rs` (4), `tests/account_abstraction.rs::paymaster_solvency_is_checked_before_inclusion`, `tests/mcp_server.rs::mcp_paymaster_quote_is_read_only_and_honest` |
+
+#### V-65: Poisoned Relay / Relay-Subnet Eclipse
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-65 |
+| **Название** | Отравленный third-peer ACP relay / relay-subnet eclipse (S5-acp-P01, ADR-0034) |
+| **STRIDE** | Spoofing / Tampering / Denial of Service / Information Disclosure |
+| **Описание** | Агент за NAT зависит от сторонних relay-пиров: злонамеренный relay (или eclipse всех relay-capable пиров) может подделать источник, воспроизвести конверт, создать циклы/hop-усиление, флудить relay-путь или молча удерживать доставку. |
+| **Stage 5 Mitigation (S5-acp-P01, ADR-0034)** | **Mitigated (v1, bounded).** Inner `AcpEnvelope` проверяется source secp256k1 подписью на каждом hop и не переподписывается; relay только `validate_relay_frame` (без nonce/escrow/settlement); outer frame — прозрачный `relay_path[]` + `hop_limit`, детекция дублей `NodeId`, bounded dedup и hard cap до аллокации; origin `NodeId` из Noise-сессии score-ится (ADR-0022); отдельный `acp_relay` rate bucket; capability/forwarding opt-in (`[acp] relay_enabled`, default off); replay отвергается path-independent nonce (#25/#29). |
+| **Stage** | S5-acp-P01 (Stage 5) |
+| **Residual Risk** | Средний → Stage 6+: best-effort доставка без ack, relay-большинство способно удерживать сообщения (eclipse); multi-path diversity, relay reputation, target route — Stage 6+. Inner подпись не связывает path/hop. |
+| **Monitoring** | `AcpRelayViolation` scoring, relay-path depth, dedup hit rate, `acp_relay` bucket pressure, timeout rate |
+| **Код** | `docs/ADR/0034-relayed-acp.md`, `crates/strangecoin-net/src/protocol/acp_relay.rs`, `crates/strangecoin-net/src/rate_limiter.rs` |
+| **Тест** | `tests/acp_relay.rs` (parity + forged/replay/loop/hop/bucket), `cargo test -p strangecoin-net --features acp` |
+
+#### V-66: SCIP Signaling Spam / Fake Activation Pressure
+
+| Поле | Значение |
+|------|----------|
+| **ID** | V-66 |
+| **Название** | Флуд signal-битами / попытка досрочной или откатной активации SCIP (S5-core-P01, ADR-0037) |
+| **STRIDE** | Tampering / Elevation of Privilege / Denial of Service |
+| **Описание** | Майнер/пул выставляет произвольные биты в `BlockHeader.scip_signals`, симулируя ≥75% поддержку несуществующего SCIP, блокируя другой SCIP, откатывая закрытое окно через reorg или подменяя activation registry на диске; `force_scip_activation` может быть ошибочно применён на mainnet/testnet. |
+| **Stage 5 Mitigation (S5-core-P01, ADR-0037)** | **Mitigated (fail-closed, monotone).** `scip_signals` hash-committed в header (FORMAT_VERSION 8); `ActivationRegistry::{register,freeze_window}` fail-closed (`NonMonotonicActivation`/`DuplicateActivation`/`ClosedWindowConflict`), `revoke` → `RevocationForbidden`; порог ≥75% **cumulative work**; `activation_height = (window+1)*2016 + delay`; `STAGE5_SCIP_VERSIONS` проверяет порядок версий; `src/storage/scip_registry.rs` — детерминированный BE-кодек, corrupt → fail-closed; `force_scip_activation` — regtest/devnet-only, persist across restart. |
+| **Stage** | S5-core-P01 (Stage 5) |
+| **Residual Risk** | Низкий: при ≥75% cumulative work доминирующий пул легитимно задаёт повестку активации (по дизайну ARCHITECT §8); ops-контроль `force_scip_activation` на production; `docs/SCIP/scip-0003..0007` front matter остаётся Draft/TBD до mainnet freeze. |
+| **Monitoring** | `scip_getScipStatus`, signal density по окну, закрытые окна, refusal-счётчики registry, аудит `force_scip_activation` |
+| **Код** | `crates/strangecoin-core/src/governance/scip.rs`, `src/governance/mod.rs`, `src/storage/scip_registry.rs`, `src/blockchain/consensus_manager.rs`, `src/cli/scip.rs`, `docs/ADR/0037-scip-signaling-and-activation-registry.md` |
+| **Тест** | `tests/scip_signaling.rs` (7), `tests/tail_emission.rs`, `tests/staking.rs::validator_deposit_is_gated_and_committed_to_the_state_root` |
 
 ---
 
@@ -1338,11 +1419,22 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | **S4-res-P04** | V-23/V-27/V-46 adjacent (wallet crate, LevelDB window closed, ops-packaging) |
 | **S4-VER-P01** | V-53..V-60 (документирование Surface + regression 30 инвариантов — `docs/stage4/INVARIANTS_ENFORCED.md`) |
 
-### 6.2f Prompt → Vector Mapping (Stage 5, добавлено S5-core-P04)
+### 6.2f Prompt → Vector Mapping (Stage 5, S5-VER-P01)
 
 | Prompt | Векторы, которые он mitigates |
 |--------|------------------------------|
-| **S5-core-P04** | V-61 (threshold key holder / premature decryption; sealed envelope tamper/replay/oversize; isolation + honest `SealedInvalid`) |
+| **S5-core-P01** | V-66 (SCIP signaling spam / forged activation / revocation / reorg of closed window; #35) |
+| **S5-core-P02** | V-66 adjacent (SCIP-4 tail emission activation gate) |
+| **S5-core-P03** | V-63 (base-fee manipulation via gas-spam; #20/#31 fee invariant live) |
+| **S5-core-P04** | V-61 (threshold key holder / premature decryption; sealed envelope tamper/replay/oversize; #34 ciphertext commitment) |
+| **S5-core-P05** | V-62 (bundler censorship / centralization; #32 UserOp isolation, #33 solvency pre-check) |
+| **S5-core-P06** | V-64 (paymaster quota / sponsor abuse; расширение V-48; live `agent_sponsorTx`) |
+| **S5-core-P07** | Staking deposit abuse surface (min/max, `stake/` namespace, SCIP-7; PoS vectors → Stage 7) |
+| **S5-mcp-P01/P02** | V-55/V-MCP-01/02 extension (11 tools / 7 resources, fee/userop subscription, opt-in streamable HTTP) |
+| **S5-acp-P01** | V-65 (poisoned relay / relay-subnet eclipse; ADR-0034) |
+| **S5-acp-P02** | V-65/V-56 adjacent (multi-node P2P agent devnet, fee-aware ACP quotes) |
+| **S5-ui-P01..P03** | V-59 adjacent (fee/AA UX, mobile PWA strategy, egui a11y roadmap) |
+| **S5-VER-P01** | V-61..V-66 консолидация, 35/35 инвариантов, amendment-first аудит, determinism checklist |
 
 ### 6.3 Coverage Matrix
 
@@ -1351,9 +1443,9 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | **Spoofing** | P05 (chain_id), P13 (peer limits) | S1-P14 (network_id HELLO), S1-P15 (bech32 HRP) | — | V-24 (Noise XX + Ed25519 node_id auth), V-01 (multi-source bootstrap + scoring), V-16 (DNSSEC), V-17 (per-IP cap + scoring) | V-43 (snapshot forging), V-45/v2 witness proofs, V-48 (wire snapshot eclipse), V-53 (RPC write), V-55/V-56 (MCP session / ACP relay auth), V-59 (CORS) | V-06 (long-range → Stage 7) |
 | **Tampering** | P06 (serialization), P07 (txid), P08-P09 (difficulty/time) | S1-P06 (state_root), S1-P08 (tx_root), S1-P05 (consensus_version), S1-P16 (headers) | V-18 (reentrancy guard), V-19 (checked arith + modexp + MAX_CODE_SIZE), V-21 (wasmi sandbox + host whitelist + gas) | V-24 (AEAD transport — сообщения не модифицируемы без детекта) | V-43/V-46/V-47 (snapshot/crash/pruning), V-51 (witness v2 proofs), V-56 (escrow #24), V-58 (indexer reorg), V-59/V-60 (XSS/npm pins) | V-07 (nothing-at-stake → Stage 7) |
 | **Repudiation** | P07 (txid commitment) | — | Receipts (#18): audit trail каждого VM-call | — | V-25 (snapshot commitment), V-29 (ACP nonce #25), V-55 (signed MCP envelope) | — |
-| **Information Disclosure** | P04 (keystore), P15 (config) | S1-P07 (witness minimality) | — | V-24 (P2P трафик зашифрован; MEV sniffing на relay-слойе закрыт) | V-44 (withholding → replay fallback), V-53 (typed errors без секретов), V-58 derived-only projections, V-59 (SPA escaping) | V-08, V-10 (MEV on-chain → Stage 5) |
-| **Denial of Service** | P12 (size limits), P13 (rate limiting), P14 (mempool) | S1-P17 (RBF limits), S1-P18 (inbox bounded) | V-20 (storage cap 1MB + block gas limit 1M), V-21 (memory/stack/depth caps) | V-14 (token bucket + scoring), V-15 (scoring ban ladder), V-17 (conn cap + scoring), V-41 (gossip dedup) | V-47/V-49/V-52 (prune/chunk/witness caps), V-54 (RPC/WS), V-55 (MCP caps/-32029), V-57 (faucet quotas) | V-09 (censoring → Stage 7); global state growth без rent → Stage 5+ |
-| **Elevation of Privilege** | P05 (nonce), P10 (genesis) | S1-P01 (grant flag), S1-P05 (version enforce) | V-21 (sandbox: no host I/O вне whitelist) | — | V-53 (signing off by default), V-55/V-56 (session/escrow fail-closed), V-60 (npm audit) | V-05 (51% → monitoring), V-23 (key compromise → Stage 5 AA) |
+| **Information Disclosure** | P04 (keystore), P15 (config) | S1-P07 (witness minimality) | — | V-24 (P2P трафик зашифрован; MEV sniffing на relay-слойе закрыт) | V-44 (withholding → replay fallback), V-53 (typed errors без секретов), V-58 derived-only projections, V-59 (SPA escaping) | V-08, V-10 (MEV: v1 sealed mempool с trusted holder — V-61; полное устранение → DKG Stage 6+) |
+| **Denial of Service** | P12 (size limits), P13 (rate limiting), P14 (mempool) | S1-P17 (RBF limits), S1-P18 (inbox bounded) | V-20 (storage cap 1MB + block gas limit 1M), V-21 (memory/stack/depth caps) | V-14 (token bucket + scoring), V-15 (scoring ban ladder), V-17 (conn cap + scoring), V-41 (gossip dedup) | V-47/V-49/V-52 (prune/chunk/witness caps), V-54 (RPC/WS), V-55 (MCP caps/-32029), V-57 (faucet quotas), **V-62/V-63/V-64/V-65** (bundler caps, base-fee bound, paymaster quota, relay bucket) | V-09 (censoring → Stage 7); global state growth без rent → Stage 5+ |
+| **Elevation of Privilege** | P05 (nonce), P10 (genesis) | S1-P01 (grant flag), S1-P05 (version enforce) | V-21 (sandbox: no host I/O вне whitelist) | — | V-53 (signing off by default), V-55/V-56 (session/escrow fail-closed), V-60 (npm audit), **V-61/V-66** (key holder / monotone SCIP registry) | V-05 (51% → monitoring), V-23 (key compromise → Stage 5 AA/session keys; key rotation Stage 6+) |
 
 ### 6.4 Mitigations → Test Coverage Map
 
@@ -1421,6 +1513,11 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | V-59 (web XSS/CORS) | SPA escaping + `allowed_origins` + design-token gate | CI `web-ui`/`agent-console-web`/`faucet-web` (vitest 21/27/16, axe 0 critical), `tests/{faucet_explorer_e2e,agent_console_e2e}.rs` | green — **S4-ui-P01..P04**; CI-only на хосте |
 | V-60 (npm supply-chain) | exact pins + lockfiles + `npm ci`/`npm audit` | CI jobs выше (`npm audit --audit-level=high`, lockfile drift) | green — **S4-ui-P01..P03**; CI-only на хосте |
 | V-61 (threshold key holder / premature decrypt) | `core::mempool::encrypted` + node `EncryptedMempool` + `Decryptor` seam + net tag `0x19`/cap `0x80` | `crates/strangecoin-core/tests/encrypted_envelope.rs`, `tests/encrypted_mempool.rs`, fuzz `encrypted_envelope_decode` (CI-only) | green — **S5-core-P04**; DKG residual Stage 6+ |
+| V-62 (bundler censorship) | `src/bundler/mod.rs`, `src/mempool/userop.rs`, precompile `0x08` | `tests/account_abstraction.rs::{userop_pool_is_isolated_from_the_transaction_pool,validation_gas_is_bounded_and_bundle_reaches_a_block_receipt}` | green — **S5-core-P05**; включение в списки Stage 6+/7 |
+| V-63 (base fee manipulation) | `core::economics::fee_market`, `validate_block_fees`, `decompose_fee` | `tests/eip1559.rs`, `tests/ui_fee_market.rs`, `tests/mcp_server.rs::mcp_economy_parity_with_eth_and_agent_fee_quote` | green — **S5-core-P03**, инвариант #31 |
+| V-64 (paymaster quota / sponsor abuse) | `crates/strangecoin-api/src/{methods.rs,paymaster.rs}`, `src/storage/paymaster_quota.rs` | `tests/paymaster.rs` (4), `tests/paymaster_quota.rs` (5), `tests/faucet_paymaster.rs` (4) | green — **S5-core-P06**, инвариант #33; расширение V-48 |
+| V-65 (poisoned ACP relay / eclipse) | `crates/strangecoin-net/src/protocol/acp_relay.rs`, `acp_relay` bucket | `tests/acp_relay.rs`, `tests/agents_three_party_multinode.rs` | green — **S5-acp-P01**; relay-majority withholding residual Stage 6+ |
+| V-66 (SCIP signaling spam) | `core::governance::scip::ActivationRegistry`, `src/storage/scip_registry.rs` | `tests/scip_signaling.rs` (7), `tests/tail_emission.rs`, `tests/staking.rs` | green — **S5-core-P01**, инвариант #35 |
 
 **Итого gaps:** 2 вектора без полных тестов (V-03, V-28). Из них:
 - V-03, V-28 — требуют интеграционных/unit-тестов (не закрыты Stage 1/1.5/2)
@@ -1435,6 +1532,7 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 - Новые V-34..V-42 — все с тестами, gaps нет
 - Новые V-43..V-47 (Stage 3, S3-P14) — все с тестами, gaps нет; V-44 availability-residual зафиксирован (wire transport — Stage 4+)
 - Новые V-48..V-52 (S4-res-P01/P02/P03) и V-53..V-60 (S4-VER-P01) — все с тестами/кросс-ссылками, gaps нет; fuzz/web-прогоны — CI-only (неверифицируемо с хоста)
+- Новые V-61..V-66 (S5-core-P01..P07, S5-acp-P01, S5-VER-P01) — все с тестами/кросс-ссылками, gaps нет; fuzz `encrypted_envelope_decode` / `mcp_determinism` — CI-only
 
 ---
 
@@ -1508,11 +1606,11 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | Risk | Deferred To | Mitigation Status (Stage 4) | Impact |
 |------|-------------|-----------------------------|--------|
 | Paymaster / AA / social recovery (V-23) | Stage 5 | Historical Stage 4 snapshot: `agent_sponsorTx` и stubs → typed `-32601`; no bundler/paymaster. S5-core-P05/P06 закрыли AA + live paymaster (ADR-0041/0032); актуальный статус — `docs/stage5/THREAT_MODEL_STAGE5.md` | Medium |
-| EIP-1559 dynamic base fee / fee split (#20) | Stage 5 (SCIP) | fee=0, degenerate; `FEE_SC_PER_GAS = 0` | Medium |
-| Threshold encryption mempool (V-08/V-10) | Stage 5 | Нет скрытия tx до включения | Medium |
-| Mobile UI / Go/Java/C++ SDK | Stage 5+ | Только web SPA + Rust/TS/Python SDK | Low |
-| ACP-over-gossip relay / ZK-ACP | Stage 5+/6 | Direct + agent/JSON-RPC relay через единый `AcpHandler`; кворум/ZK — нет | Medium |
-| MCP spec upgrade / WIT Component Model | Stage 5+ | Spec зафиксирован на `2024-11-05`; ABI — JSON + head/tail codec | Low |
+| EIP-1559 dynamic base fee / fee split (#20) | Stage 5 (SCIP) | **Closed S5-core-P03**: `FEE_SC_PER_GAS` удалён, `decompose_fee`/`validate_block_fees` live (V-63, #31); fee-spiral tuning — ops/SCIP | Low |
+| Threshold encryption mempool (V-08/V-10) | Stage 5 / 6+ | **v1 closed S5-core-P04** (V-61, #34): sealed/reveal + ciphertext-commitment; DKG — Stage 6+ residual | Medium |
+| Mobile UI / Go/Java/C++ SDK | Stage 5+ / 6+ | **Mobile strategy closed S5-ui-P03** (ADR-0033 PWA-first); полный native impl + Go/Java/C++ SDK — Stage 6+ | Low |
+| ACP-over-gossip relay / ZK-ACP | Stage 5+/6 | **Relay closed S5-acp-P01** (V-65, ADR-0034); relay-eclipse/ZK-ACP (ADR-0035) — Stage 6+ | Medium |
+| MCP spec upgrade / WIT Component Model | Stage 5+ | **Decision closed S5-mcp-P02** (opt-in 2025-03-26 streamable HTTP); OAuth 2.1 / WIT — Stage 6+ | Low |
 | ACP lifecycle indexer projections на reorg | Stage 5+ | Derived UI, не ревертируются (ADR-0024 Amendment C; FBP в `docs/spec/indexer.md`) | Low |
 | Indexer v1 БД | Stage 5+ | `INDEXER_FORMAT_VERSION=2` fail-closed → regenerate, не миграция | Low |
 | JSON-RPC публичный порт / WS flood | Stage 5+ ops | Opt-in + loopback + typed errors + buckets; auth/TLS — reverse-proxy | Low–Medium |
@@ -1522,6 +1620,21 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | Block-STM / TLA+ network / external audit / K-framework | Stage 6+ | Serial execution; `consensus.tla` — только консенсус | Medium |
 | Peer scoring weights / seed rotation / TOFU | Stage 4+/6 | Config/ops, не consensus (V-16/V-17 carry-over) | Low |
 | SCIP-0001 + ops-gates BUG-S1-013/015 | mainnet freeze | Human ops; regtest/devnet scope | High (pre-mainnet) |
+
+### 7.1f Stage 5 Residual Risks (после всех треков, S5-VER-P01)
+
+Полный консолидированный перечень — `docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md`; ключевые строки:
+
+| Risk | Deferred To | Mitigation Status (Stage 5) | Impact |
+|------|-------------|-----------------------------|--------|
+| DKG для threshold keys (V-61) | Stage 6+ | v1 trusted node-derived key holder; при компрометации seed возможна ранняя расшифровка | Medium |
+| Bundler decentralization / inclusion lists (V-62) | Stage 6+/7 | opt-in bundler с детерминированным отбором; глобальный anti-censorship — нет | Medium |
+| Global paymaster/bundler reputation, slashing (V-64) | Stage 6+/7 | локальная квота/rate/floor на admission; on-chain postOp не завершён (node-side v1) | Medium |
+| Relay-majority withholding / relay reputation (V-65) | Stage 6+ | best-effort доставка без ack, source-sig на каждом hop, `acp_relay` bucket | Medium |
+| Batch auctions / PBS / multidimensional fees | Stage 6+ research | ROADMAP: research, не реализация | Low |
+| ZK-ACP (ADR-0035), Go/Java/C++ SDK, полная mobile (ADR-0033) | Stage 6+ | PWA-first strategy + responsive spike; native wrapper/offline keystore/push — нет | Low |
+| TLA+ network/ACP spec, PoS Stage 7, внешний аудит | Stage 6 / 7 | `consensus.tla` — только консенсус; `ValidatorDeposit` — skeleton, `pos_active:false` | Medium |
+| SCIP-0001 ceremony, BUG-S1-013/015 | mainnet freeze | Human ops; НЕ блокируют Stage 5 | High (pre-mainnet) |
 
 ### 7.2 Risks Accepted (Stage 0 + Stage 1)
 
@@ -1594,6 +1707,11 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | Web axe-critical / CORS rejects / i18n parity | Any critical | Warning | XSS/CORS/regression in SPA (V-59) |
 | npm audit findings / lockfile drift | Any high | Critical | Web supply-chain compromise (V-60) |
 | Snapshot/witness wire violations | Spike per peer | Warning | V-48..V-52 regression (S4-res-P01..P03) |
+| Reveal-invalid rate / `SealedPending` age | Any sustained / > N blocks | Warning | V-61 premature decrypt / invalid-decrypt / stuck carrier |
+| `base_fee_per_gas` vs floor, `validate_block_fees` rejects | Spike | Warning | V-63 base-fee manipulation / gas-spam |
+| Paymaster `-32020/-32021/-32022`, deposit floor, `postOp` delta | Spike / below floor | Warning | V-64 sponsor abuse / quota bypass |
+| `AcpRelayViolation`, relay-path depth, `acp_relay` bucket | Any sustained | Critical | V-65 poisoned relay / eclipse |
+| `scip_getScipStatus`, signal density, closed-window conflicts | Any conflict | Critical | V-66 signaling spam / activation tampering |
 
 ### 8.2 Monitoring Tools
 
@@ -1656,6 +1774,10 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 - [x] **S4-VER-P01:** Residual risks Stage 5+ (§7.1e + `docs/stage4/RESIDUAL_RISKS_STAGE5_PLUS.md`) и monitoring thresholds (§8.1) зафиксированы
 - [x] **S4-VER-P01:** Regression 30 инвариантов (22 baseline + #23..#26 + #27..#30) — `docs/stage4/INVARIANTS_ENFORCED.md`; Stage 4 determinism checklist — `docs/stage4/THREAT_MODEL_STAGE4.md` §3
 - [x] **S4-VER-P01:** Stage 3 residual §1 сверён со статусом всех Stage 4 треков — `docs/stage4/THREAT_MODEL_STAGE4.md` §1b
+- [x] **S5-VER-P01:** V-61..V-66 (threshold key holder, bundler censorship, base-fee manipulation, paymaster quota abuse, poisoned ACP relay, SCIP signaling spam) задокументированы в §5e + `docs/stage5/THREAT_MODEL_STAGE5.md`
+- [x] **S5-VER-P01:** §6.2f, §6.3, §6.4, §7.1f, §8.1 обновлены; gaps остаются V-03/V-28
+- [x] **S5-VER-P01:** 35/35 инвариантов (30 baseline + #31..#35) — `docs/stage5/INVARIANTS_ENFORCED.md`, determinism checklist Stage 5
+- [x] **S5-VER-P01:** Amendment-first аудит (14/14 doc→code + FBP `a2cc628`) и Stage 6+ residuals — `docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md`
 
 ### 9.2 Stage 0遗留 Review Checklist (D02)
 
@@ -1685,6 +1807,7 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | `analytics/prompt-stage2.md` S2-P23 | Stage 2 threat model update (V-01/V-02/V-14/V-15/V-16/V-17/V-24) |
 | `analytics/prompt-stage3.md` S3-P14 | Stage 3 threat model update (V-43..V-47 — snapshot/witness/RocksDB/pruning) |
 | `analytics/prompt-stage4.md` S4-VER-P01 | Stage 4 threat model update v4.0 (V-53..V-60 — RPC/WS/MCP/ACP relay/faucet/indexer/web/npm; regression 30 инвариантов) |
+| `analytics/prompt-stage5.md` S5-VER-P01 | Stage 5 threat model update v5.0 (V-61..V-66 — threshold key holder, bundler censorship, base-fee manipulation, paymaster abuse, poisoned ACP relay, SCIP signaling spam; 35/35 инвариантов, amendment-first аудит) |
 | `analytics/retro-stage0.md` §4.3, §4.4, §8.2 | Genesis key, Changelog lie, remediation |
 | `docs/security/INCIDENT_RESPONSE.md` | Incident response plan (v3.0, Stage 1 alert sources) |
 | `docs/stage1/INVARIANTS_ENFORCED.md` | 22 invariants re-audit (S1-P20; historical Stage 1) |
@@ -1699,6 +1822,9 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | `docs/stage4/INVARIANTS_ENFORCED.md` | 30 invariants Stage 4 (S4-VER-P01: 22 baseline + #23..#26 + #27..#30, extensions) |
 | `docs/stage4/THREAT_MODEL_STAGE4.md` | Stage 4 dev-experience threat-модель: V-53..V-60 + кросс-ссылки V-MCP/V-ACP/V-48..V-52, determinism checklist |
 | `docs/stage4/RESIDUAL_RISKS_STAGE5_PLUS.md` | Stage 5+ residual risks (AA/EIP-1559, mobile UI, SDK, ACP-over-gossip/ZK, MCP/WIT, indexer FBP, TLA+ network, ops-gates) |
+| `docs/stage5/INVARIANTS_ENFORCED.md` | 35/35 инвариантов Stage 5 (30 baseline + #31..#35), amendment-first аудит, determinism checklist, regression counts |
+| `docs/stage5/THREAT_MODEL_STAGE5.md` | Stage 5 threat model v5.0: V-61..V-66 + determinism/honesty |
+| `docs/stage5/RESIDUAL_RISKS_STAGE6_PLUS.md` | Stage 6+ residuals (DKG, PBS/multidimensional fees, ZK-ACP, SDK, mobile full impl, TLA+ network/ACP, PoS Stage 7, SCIP-0001/ops-gates) |
 | `docs/spec/README.md` | TLC model checker результат (D02) |
 | `fuzz/README.md` | Fuzz target + soak run log (S1-P19; S1.5-P16 vm-таргеты; S2-P21 network-таргеты) |
 | `docs/ADR/0001-secp256k1-vs-ed25519.md` | Cryptographic decisions |
@@ -1722,6 +1848,8 @@ ADR-0029 amendment 12 фиксирует коллизию). Чтобы не пе
 | `docs/ADR/0029-mcp-server.md` | MCP server: signed responses, session auth, caps (V-55/V-MCP-01/02) |
 | `docs/ADR/0030-acp-agent-communication-protocol.md` | ACP wire + real escrow settlement (V-56/V-ACP-01) |
 | `docs/ADR/0036-web-ui-stack.md` | Web UI pins + a11y/i18n gates (V-59/V-60) |
+| `docs/ADR/0032-stage5-paymaster-design.md`, `0033-mobile-ui-strategy.md`, `0034-relayed-acp.md`, `0037..0042` | Stage 5 design decisions (V-61..V-66, #31..#35) |
+| `docs/SCIP/scip-0003..0007` | Stage 5 activation proposals (EIP-1559, tail emission, threshold mempool, AA, staking) |
 
 ---
 
