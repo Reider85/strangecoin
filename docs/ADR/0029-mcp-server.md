@@ -358,10 +358,14 @@ Deviations from the original (2026-11-04) text, recorded per FBP:
       **every** transport, stdio included.
     - **FBP (explicit deviations).** (a) Parity compares **unit prices**
       (`base_fee_per_gas`/`suggested_tip_per_gas`) across `estimate_fee`,
-      `agent_estimateTaskCost` and `eth_feeHistory`/`eth_gasPrice`: the gas
-      models differ (MCP transfer = `TRANSFER_GAS_COST` 21 000, agent transfer
-      = 0; `active` is the consensus-version gate vs `unit_price > 0`), so
-      total `fee_sc` equality is not asserted. (b) There is no core
+      `agent_estimateTaskCost` and `eth_feeHistory`/`eth_gasPrice`; `active` is
+      the consensus-version gate vs `unit_price > 0`. Originally the gas models
+      differed (MCP transfer = `TRANSFER_GAS_COST` 21 000, agent transfer = 0),
+      so total `fee_sc` equality was not asserted. **BF-S5-001 (post-tag fix):**
+      `agent_estimateTaskCost` transfer now uses `TRANSFER_GAS_COST` = 21 000 as
+      well, and `tests/mcp_server.rs` asserts `fee_sc == 21_000 × unit_price`
+      for transfer; call/ACP-task gas still comes from a VM dry-run, so total
+      `fee_sc` parity is asserted per task type, not universally. (b) There is no core
       `UserOpStatus` enum yet: `get_userop_status` derives a neutral
       `{pooled|included|rejected|not_found}` view from the pool/receipt reads;
       `bundled` is not distinguishable in P01 and is deferred to the lifecycle

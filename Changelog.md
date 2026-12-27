@@ -1,5 +1,21 @@
 # Changelog
 
+## 5.0.1 — `agent_estimateTaskCost` transfer gas fix (BF-S5-001)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-27
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-001
+
+- **`agent_estimateTaskCost`**: `type: "transfer"` теперь оценивается в
+  консенсусные `TRANSFER_GAS_COST = 21_000` газа (ADR-0039) вместо `0`, поэтому
+  `gas_units`, `fee_sc`, `total_sc`, `fee_quote.gas_units` и `declared_gas`
+  для `sponsor_quote` соответствуют реальной стоимости перевода и MCP
+  `estimate_fee`. Parity-тест проверяет `fee_sc == 21_000 × unit_price` на
+  активном fee market; честные пометки обновлены в `docs/ADR/0029-mcp-server.md`
+  (Amendment 15 FBP (a)) и `docs/spec/agent_integration.md` §5.4.
+
+---
+
 ## 4.0.1 — agent devnet scope honesty + batched cookbook example (BF-S4-P05)
 
 **Status**: Unreleased / post-`v4.0.0-stage4` bugfix, stage tag stays immutable

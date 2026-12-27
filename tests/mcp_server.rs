@@ -1595,6 +1595,7 @@ async fn agent_estimate_task_cost_parity_with_mcp_estimate_fee() {
         AgentSession, InMemorySessionStore, SessionMetadata, SessionPermission,
     };
     use strangecoin_api::{AgentSessionManager, ApiContext, HeightNow, ServerConfig};
+    use strangecoin_core::economics::fee_market::TRANSFER_GAS_COST;
     use strangecoin_core::types::AgentId;
 
     let (_dir, facade, address) = fee_market_facade("agent_cost_parity");
@@ -1653,6 +1654,30 @@ async fn agent_estimate_task_cost_parity_with_mcp_estimate_fee() {
     assert_eq!(cost["fee_quote"]["height"], height);
     assert_eq!(cost["fee_quote"]["deadline_height"], height + 64);
     assert_eq!(cost["sponsor_quote"]["verdict"], "unavailable");
+
+    // BF-S5-001: transfer consumes the consensus gas, so fee_sc is the real
+    // cost (not zero) and matches MCP `estimate_fee` on both gas and price.
+    let unit_price = quote["max_fee"].as_u64().expect("unit price");
+    assert!(unit_price > 0, "fee market must be active in this fixture");
+    assert_eq!(cost["gas_units"], TRANSFER_GAS_COST);
+    assert_eq!(cost["gas_estimate"], TRANSFER_GAS_COST);
+    assert_eq!(cost["fee_quote"]["gas_units"], TRANSFER_GAS_COST);
+    assert_eq!(
+        cost["fee_sc"],
+        TRANSFER_GAS_COST.saturating_mul(unit_price).to_string(),
+        "transfer fee_sc == TRANSFER_GAS_COST * unit_price"
+    );
+    let escrow = cost["escrow_cost"]
+        .as_str()
+        .unwrap()
+        .parse::<u128>()
+        .unwrap();
+    let fee = cost["fee_sc"].as_str().unwrap().parse::<u128>().unwrap();
+    assert_eq!(
+        cost["total_sc"],
+        (5u128 + fee + escrow).to_string(),
+        "total_sc == amount + fee_sc + escrow_cost"
+    );
 }
 
 // ---- S5-mcp-P02 (ADR-0029 amendment 16) ----

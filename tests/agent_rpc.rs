@@ -20,6 +20,7 @@ use strangecoin_api::{
     ApiContext, BatchStore, ChallengeSink, ChallengeStore, HeightNow, ServerConfig, SignerMode,
     UnavailableIndex,
 };
+use strangecoin_core::economics::fee_market::TRANSFER_GAS_COST;
 use strangecoin_core::types::AgentId;
 
 fn engine_facade(dir: &TestDir) -> strangecoin::BlockchainFacade {
@@ -269,8 +270,9 @@ async fn keyless_node_fails_closed_and_stubs_stay_typed() {
             Some(json!({ "task_spec": { "type": "transfer", "amount": 5 } })),
         )
         .await
-        .expect("transfer estimate is a real zero-gas dry run");
-    assert_eq!(cost["gas_units"], 0);
+        .expect("transfer estimate uses consensus gas");
+    assert_eq!(cost["gas_units"], TRANSFER_GAS_COST);
+    assert_eq!(cost["fee_quote"]["gas_units"], TRANSFER_GAS_COST);
     assert_eq!(cost["base_fee_per_gas"], 0);
     assert_eq!(cost["fee_market_active"], false);
 }

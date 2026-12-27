@@ -392,8 +392,10 @@ fabricated on a reject.
 ```
 
 - `gas_units` / `gas_estimate` — estimated gas for the task's on-chain
-  component (transfer or batched call + EscrowVault deposit), from a discarded
-  VM dry-run; the short name is an alias (S5-acp-P02, back-compatible).
+  component: the fixed consensus `TRANSFER_GAS_COST` (21 000) for `type:
+  "transfer"` (BF-S5-001, matching MCP `estimate_fee` and ADR-0039), or a
+  discarded VM dry-run for `call` / `acp_task`; the short name is an alias
+  (S5-acp-P02, back-compatible).
 - `fee_sc` — gas × real EIP-1559 unit price (`base_fee_per_gas` + median
   `suggested_tip_per_gas` from the committed tip; S5-core-P03). `0` before
   SCIP-3 activates; the fixed Stage 4 price constant is removed.
@@ -406,7 +408,8 @@ fabricated on a reject.
   `[paymaster]` is not enabled. Parity with MCP `paymaster_quote` facts.
 - `fee_quote` — absolute `deadline_height = height + 64` (height-based, no wall
   clock), attached to `ACP_NEGOTIATE.quote.fee_quote` when an agent makes an
-  offer. Parity with MCP `estimate_fee` on the shared unit price.
+  offer. Parity with MCP `estimate_fee` on the shared unit price and, for
+  transfer tasks, on `gas_units` / `fee_sc` (BF-S5-001).
 
 ### 5.5. `agent_getActivity`
 

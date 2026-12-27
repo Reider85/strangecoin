@@ -18,6 +18,7 @@ use strangecoin_core::aa::{
     PaymasterError, PaymasterSponsor, UserGasLimits, UserOperation, VALIDATE_USER_OP_GAS_LIMIT,
 };
 use strangecoin_core::batch::{derive_batch_txid, encode_execute, BatchEntry, MAX_BATCH_ENTRIES};
+use strangecoin_core::economics::fee_market::TRANSFER_GAS_COST;
 use strangecoin_core::serialize::serialize_transaction;
 use strangecoin_core::types::{AgentId, CallTx, Transaction};
 
@@ -769,10 +770,11 @@ impl AgentMethodImpl {
         }))
     }
 
-    /// Deterministic fee/sponsor quote (S5-acp-P02). Gas comes from a real
-    /// read-only VM dry-run, the price from the committed EIP-1559 tip, and
-    /// the sponsor verdict from the live paymaster policy snapshot — no
-    /// constant price, no quota consumption, no wall clock.
+    /// Deterministic fee/sponsor quote (S5-acp-P02). Gas comes from the
+    /// consensus `TRANSFER_GAS_COST` for transfers or a real read-only VM
+    /// dry-run for calls, the price from the committed EIP-1559 tip, and the
+    /// sponsor verdict from the live paymaster policy snapshot — no constant
+    /// price, no quota consumption, no wall clock.
     async fn estimate_task_cost(
         &self,
         session: &AgentSession,
@@ -798,7 +800,10 @@ impl AgentMethodImpl {
         };
         let gas_limit = ctx.config.batch_gas_limit.max(1);
         let gas_units = match kind {
-            "transfer" => 0u64,
+            // BF-S5-001: transfers consume the consensus 21_000 gas
+            // (`core::economics::fee_market::TRANSFER_GAS_COST`, ADR-0039),
+            // matching MCP `estimate_fee` and block fee validation.
+            "transfer" => TRANSFER_GAS_COST,
             "call" => {
                 let to = spec
                     .get("to")
