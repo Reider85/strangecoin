@@ -38,7 +38,10 @@ pub fn schema() -> Value {
 
 /// Same derivation as `eth::fee_history` (crates/strangecoin-api/src/eth.rs):
 /// gas reservations stand in for non-persisted historical receipts (FBP in
-/// ADR-0039). No clock, no RNG, no node config in the output.
+/// ADR-0039). Arrays always hold exactly one row per height in
+/// `[oldestBlock..=newest]`: an absent height is zero-padded (`0`, `"0.0000"`,
+/// zero rewards) so positional indexing cannot shift (BF-S5-003). No clock, no
+/// RNG, no node config in the output.
 pub fn call(backend: &dyn McpBackend, args: &Value) -> Result<Value, McpError> {
     let tip = backend
         .tip_header()
@@ -86,32 +89,39 @@ pub fn call(backend: &dyn McpBackend, args: &Value) -> Result<Value, McpError> {
     let mut ratios = Vec::new();
     let mut rewards = Vec::new();
     for height in first..=newest {
-        let block = match backend.block_by_height(height) {
-            Some(block) => block,
-            None => continue,
-        };
-        let base_fee = block.base_fee_per_gas;
-        base_fees.push(base_fee);
-        let gas: u64 = block
-            .transactions
-            .iter()
-            .filter(|tx| !tx.is_coinbase())
-            .map(tx_gas_limit)
-            .sum();
-        ratios.push(gas_used_ratio_str(gas, BLOCK_GAS_LIMIT));
-        let mut tips: Vec<u64> = block
-            .transactions
-            .iter()
-            .filter(|tx| !tx.is_coinbase())
-            .map(|tx| effective_gas_price(tx, base_fee).saturating_sub(base_fee))
-            .collect();
-        tips.sort_unstable();
-        rewards.push(
-            percentiles
-                .iter()
-                .map(|pct| nearest_rank_percentile(&tips, *pct))
-                .collect::<Vec<_>>(),
-        );
+        match backend.block_by_height(height) {
+            Some(block) => {
+                let base_fee = block.base_fee_per_gas;
+                base_fees.push(base_fee);
+                let gas: u64 = block
+                    .transactions
+                    .iter()
+                    .filter(|tx| !tx.is_coinbase())
+                    .map(tx_gas_limit)
+                    .sum();
+                ratios.push(gas_used_ratio_str(gas, BLOCK_GAS_LIMIT));
+                let mut tips: Vec<u64> = block
+                    .transactions
+                    .iter()
+                    .filter(|tx| !tx.is_coinbase())
+                    .map(|tx| effective_gas_price(tx, base_fee).saturating_sub(base_fee))
+                    .collect();
+                tips.sort_unstable();
+                rewards.push(
+                    percentiles
+                        .iter()
+                        .map(|pct| nearest_rank_percentile(&tips, *pct))
+                        .collect::<Vec<_>>(),
+                );
+            }
+            // BF-S5-003: keep arrays parallel to `[oldestBlock..=newest]`;
+            // skipping the height would shift every later row's index.
+            None => {
+                base_fees.push(0);
+                ratios.push(gas_used_ratio_str(0, BLOCK_GAS_LIMIT));
+                rewards.push(vec![0; percentiles.len()]);
+            }
+        }
     }
     let next_cursor = if first > 0 {
         Some((first - 1).to_string())

@@ -1,5 +1,25 @@
 # Changelog
 
+## 5.0.2 — `fee_history` full-block ratio + missing-height padding (BF-S5-002 / BF-S5-003)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-28
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-002, BF-S5-003
+
+- **`gasUsedRatio` полного блока**: общий pure-хелпер `gas_used_ratio_str`
+  выдаёт `"1.0000"` вместо `"0.10000"` (= 0.1) при
+  `gas_used == BLOCK_GAS_LIMIT` в MCP `fee_history` и `eth_feeHistory`
+  (BF-S5-002; золотые векторы в `crates/strangecoin-mcp/tests/determinism.rs`
+  и `crates/strangecoin-api/src/eth.rs`).
+- **Пропуски высот**: оба зеркала теперь держат ровно одну строку на каждую
+  высоту `[oldestBlock..=newest]`; отсутствующий блок заполняется нулевой
+  строкой (`0` / `"0.0000"` / нулевые rewards, в RPC — `"0x0"`) вместо
+  `continue`, что убирает смещение позиционных индексов у клиентов
+  (BF-S5-003). Контракт зафиксирован в `docs/spec/{mcp_server,rpc_api,explorer_api}.md`;
+  детерминизм подтверждён N=3 подписанными ответами MCP.
+
+---
+
 ## 5.0.1 — `agent_estimateTaskCost` transfer gas fix (BF-S5-001)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable

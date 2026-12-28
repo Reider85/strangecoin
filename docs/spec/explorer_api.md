@@ -130,6 +130,8 @@ the CI job itself is not locally verifiable (no CI run from this host).
    `source: "reservations"`; the tip block uses real `tip_receipts()` and
    `decompose_fee` with `source: "receipts"`. Presets are deterministic
    p25/p50/p75 nearest-rank percentiles (ADR-0036 Amendment F), not predictions.
+   The history window inherits `eth_feeHistory`'s one-row-per-height padding
+   for absent heights (BF-S5-003).
 8. **Read-only call timeout**: `call_timeout_ms` bounds the async wrapper only;
    a running synchronous wasm frame is not preemptible (same limitation as
    `eth_call`). Gas and the 2048-byte calldata cap bound the actual work.

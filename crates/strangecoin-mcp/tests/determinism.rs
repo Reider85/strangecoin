@@ -59,6 +59,8 @@ fn mock_block(index: u64) -> Block {
 struct MockBackend {
     blocks: Vec<Block>,
     balances: BTreeMap<String, u64>,
+    /// BF-S5-003: heights that `block_by_height` reports as absent.
+    missing_height: Option<u64>,
 }
 
 /// One block reserving exactly `BLOCK_GAS_LIMIT` gas (BF-S5-002 golden vector).
@@ -90,6 +92,7 @@ impl MockBackend {
         Self {
             blocks: (0..3).map(mock_block).collect(),
             balances,
+            missing_height: None,
         }
     }
 
@@ -97,6 +100,21 @@ impl MockBackend {
         Self {
             blocks: vec![full_mock_block(0)],
             balances: BTreeMap::new(),
+            missing_height: None,
+        }
+    }
+
+    /// Four blocks (tip height 3) with height 1 absent (BF-S5-003).
+    fn gapped() -> Self {
+        Self {
+            blocks: (0..4)
+                .map(|index| Block {
+                    base_fee_per_gas: 512 + index,
+                    ..mock_block(index)
+                })
+                .collect(),
+            balances: BTreeMap::new(),
+            missing_height: Some(1),
         }
     }
 }
@@ -106,6 +124,9 @@ impl McpBackend for MockBackend {
         self.blocks.last().map(|b| b.header())
     }
     fn block_by_height(&self, height: u64) -> Option<Block> {
+        if self.missing_height == Some(height) {
+            return None;
+        }
         usize::try_from(height)
             .ok()
             .and_then(|i| self.blocks.get(i))
@@ -376,6 +397,45 @@ fn fee_history_full_block_golden_vector_is_byte_identical_across_three_nodes() {
             json!(["1.0000"]),
             "full block must be 1.0000 (BF-S5-002)"
         );
+        encoded.push(serde_json::to_vec(&response).expect("encodes"));
+    }
+    assert_eq!(encoded[0], encoded[1]);
+    assert_eq!(encoded[1], encoded[2]);
+}
+
+/// BF-S5-003: missing heights are zero-padded so all arrays stay parallel to
+/// `[oldestBlock..=newest]`; N=3 signed servers must agree byte-for-byte.
+#[test]
+fn fee_history_missing_height_is_zero_padded_and_byte_identical_across_three_nodes() {
+    let identity = NodeKeypair::from_seed([11u8; 32]);
+    let request = json!({"jsonrpc":"2.0","id":100,"method":"tools/call",
+                         "params":{"name":"fee_history","arguments":{"blocks":4,"percentiles":[50,75]}}});
+    let mut encoded: Vec<Vec<u8>> = Vec::new();
+    for _ in 0..3 {
+        let backend: Arc<dyn McpBackend> = Arc::new(MockBackend::gapped());
+        let server = McpServer::new(backend, identity.clone());
+        let ctx = RequestCtx::new(TransportKind::Stdio);
+        let response = server.handle(request.clone(), &ctx).expect("response");
+        strangecoin_mcp::signing::verify_envelope(&response).expect("signed envelope verifies");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("canonical tool text");
+        let output: serde_json::Value = serde_json::from_str(text).expect("tool JSON");
+        assert_eq!(output["oldestBlock"], 0);
+        assert_eq!(output["nextCursor"], serde_json::Value::Null);
+        let bases = output["baseFeePerGas"].as_array().expect("base fees");
+        let ratios = output["gasUsedRatio"].as_array().expect("ratios");
+        let rewards = output["reward"].as_array().expect("rewards");
+        assert_eq!(bases.len(), 4, "one row per height (BF-S5-003)");
+        assert_eq!(ratios.len(), 4, "one row per height (BF-S5-003)");
+        assert_eq!(rewards.len(), 4, "one row per height (BF-S5-003)");
+        assert_eq!(bases[1], json!(0), "absent height base fee is zero");
+        assert_eq!(ratios[1], json!("0.0000"), "absent height ratio is 0.0000");
+        assert_eq!(rewards[1], json!([0, 0]), "absent height rewards are zero");
+        assert_eq!(bases[0], json!(512), "height 0 row is intact");
+        assert_eq!(bases[2], json!(514), "height 2 after the gap is intact");
+        assert_eq!(bases[3], json!(515), "tip row is intact");
+        assert_eq!(rewards[0].as_array().unwrap().len(), 2);
         encoded.push(serde_json::to_vec(&response).expect("encodes"));
     }
     assert_eq!(encoded[0], encoded[1]);

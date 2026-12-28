@@ -1585,6 +1585,42 @@ fn mcp_economy_parity_with_eth_and_agent_fee_quote() {
         mcp_bases, eth_bases,
         "MCP fee history == eth_feeHistory base fees"
     );
+    assert_eq!(
+        mcp_history["gasUsedRatio"], eth_history["gasUsedRatio"],
+        "MCP fee history == eth_feeHistory gasUsedRatio"
+    );
+    let eth_rewards: Vec<Vec<u64>> = eth_history["reward"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row.as_array().unwrap().iter().map(parse_quantity).collect())
+        .collect();
+    let mcp_rewards: Vec<Vec<u64>> = mcp_history["reward"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            row.as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        mcp_rewards, eth_rewards,
+        "MCP fee history == eth_feeHistory rewards"
+    );
+    assert_eq!(
+        mcp_history["baseFeePerGas"].as_array().unwrap().len(),
+        mcp_history["gasUsedRatio"].as_array().unwrap().len(),
+        "fee history arrays stay parallel (BF-S5-003)"
+    );
+    assert_eq!(
+        mcp_history["baseFeePerGas"].as_array().unwrap().len(),
+        mcp_history["reward"].as_array().unwrap().len(),
+        "fee history arrays stay parallel (BF-S5-003)"
+    );
 }
 
 #[tokio::test]

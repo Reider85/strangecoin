@@ -331,7 +331,11 @@ Mirrors `eth_feeHistory` exactly (same nearest-rank percentiles and gas
 reservation-derived `gasUsedRatio`; historical receipts are not persisted —
 FBP in ADR-0039). `gasUsedRatio` strings are integer-formatted with four
 decimal digits: `"0.0000".."0.9999"` below the gas limit and exactly
-`"1.0000"` on a full block (BF-S5-002). Pagination is deterministic; no clock or RNG.
+`"1.0000"` on a full block (BF-S5-002). `baseFeePerGas`, `gasUsedRatio` and
+`reward` always hold exactly one row per height in `[oldestBlock..=newest]`;
+an absent height is zero-padded (`0`, `"0.0000"`, zero rewards) so positional
+indexing cannot shift (BF-S5-003; same padding in `eth_feeHistory`).
+Pagination is deterministic; no clock or RNG.
 
 ### 2.9. `get_userop_status` (S5-mcp-P01)
 

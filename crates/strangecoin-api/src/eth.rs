@@ -130,7 +130,10 @@ pub fn gas_price(backend: &dyn ChainBackend) -> u64 {
 /// FBP (ADR-0039): historical receipts are not persisted (ADR-0024 tip-only),
 /// so `gasUsedRatio` is derived from the deterministic per-transaction gas
 /// reservations in each block body. The base-fee adjustment itself still uses
-/// actual receipt gas during validation. All outputs are integer-derived and
+/// actual receipt gas during validation. Arrays hold exactly one row per height
+/// in `[oldestBlock..=newest]`: an absent height is zero-padded (`"0x0"`,
+/// `"0.0000"`, `"0x0"` rewards) so positional indexing cannot shift (BF-S5-003,
+/// mirrored by MCP `fee_history`). All outputs are integer-derived and
 /// byte-identical across runs.
 pub fn fee_history(backend: &dyn ChainBackend, count: u64, percentiles: &[u64]) -> Value {
     let newest = backend.tip_height().unwrap_or(0);
@@ -142,32 +145,44 @@ pub fn fee_history(backend: &dyn ChainBackend, count: u64, percentiles: &[u64]) 
     let mut ratios = Vec::new();
     let mut rewards: Vec<Vec<Value>> = Vec::new();
     for height in first..=newest {
-        let block = match backend.block_by_height(height) {
-            Some(block) => block,
-            None => continue,
-        };
-        let base_fee = block.base_fee_per_gas;
-        base_fees.push(Value::String(quantity(base_fee)));
-        let gas: u64 = block
-            .transactions
-            .iter()
-            .filter(|tx| !tx.is_coinbase())
-            .map(tx_gas_limit)
-            .sum();
-        ratios.push(Value::String(gas_used_ratio_str(gas, BLOCK_GAS_LIMIT)));
-        let mut tips: Vec<u64> = block
-            .transactions
-            .iter()
-            .filter(|tx| !tx.is_coinbase())
-            .map(|tx| effective_gas_price(tx, base_fee).saturating_sub(base_fee))
-            .collect();
-        tips.sort_unstable();
-        rewards.push(
-            percentiles
-                .iter()
-                .map(|pct| Value::String(quantity(nearest_rank_percentile(&tips, *pct))))
-                .collect(),
-        );
+        match backend.block_by_height(height) {
+            Some(block) => {
+                let base_fee = block.base_fee_per_gas;
+                base_fees.push(Value::String(quantity(base_fee)));
+                let gas: u64 = block
+                    .transactions
+                    .iter()
+                    .filter(|tx| !tx.is_coinbase())
+                    .map(tx_gas_limit)
+                    .sum();
+                ratios.push(Value::String(gas_used_ratio_str(gas, BLOCK_GAS_LIMIT)));
+                let mut tips: Vec<u64> = block
+                    .transactions
+                    .iter()
+                    .filter(|tx| !tx.is_coinbase())
+                    .map(|tx| effective_gas_price(tx, base_fee).saturating_sub(base_fee))
+                    .collect();
+                tips.sort_unstable();
+                rewards.push(
+                    percentiles
+                        .iter()
+                        .map(|pct| Value::String(quantity(nearest_rank_percentile(&tips, *pct))))
+                        .collect(),
+                );
+            }
+            // BF-S5-003: keep arrays parallel to `[oldestBlock..=newest]`;
+            // skipping the height would shift every later row's index.
+            None => {
+                base_fees.push(Value::String(quantity(0)));
+                ratios.push(Value::String(gas_used_ratio_str(0, BLOCK_GAS_LIMIT)));
+                rewards.push(
+                    percentiles
+                        .iter()
+                        .map(|_| Value::String(quantity(0)))
+                        .collect(),
+                );
+            }
+        }
     }
     let oldest = first.min(newest);
     json!({
@@ -729,6 +744,59 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&history).unwrap(),
             serde_json::to_string(&fee_history(&backend, 2, &[50])).unwrap(),
+            "fee history must be deterministic"
+        );
+    }
+
+    /// BF-S5-003: an absent height produces a zero row instead of `continue`,
+    /// keeping `baseFeePerGas` / `gasUsedRatio` / `reward` parallel to
+    /// `[oldestBlock..=newest]`.
+    #[test]
+    fn fee_history_missing_height_is_zero_padded() {
+        use crate::backend::MockChainBackend;
+
+        let base = Block {
+            scip_signals: 0,
+            base_fee_per_gas: 512,
+            index: 0,
+            timestamp: 1,
+            transactions: vec![Transaction::transfer("a", "b", 1, 0, 3)],
+            previous_hash: "0".repeat(64),
+            hash: format!("{:064x}", 0),
+            nonce: 0,
+            target: "ff".repeat(32),
+            consensus_version: 1,
+            state_root: [0u8; 32],
+            tx_root: [0u8; 32],
+            receipts_root: [0u8; 32],
+        };
+        let with_index = |index: u64| Block {
+            index,
+            timestamp: 1 + index,
+            previous_hash: format!("{:064x}", index - 1),
+            hash: format!("{:064x}", index),
+            nonce: index,
+            ..base.clone()
+        };
+        let mut backend = MockChainBackend::default();
+        // Height 1 is deliberately absent.
+        backend.chain = vec![base.clone(), with_index(2), with_index(3)];
+        let history = fee_history(&backend, 4, &[50, 75]);
+        assert_eq!(history["oldestBlock"], json!("0x0"));
+        let bases = history["baseFeePerGas"].as_array().expect("base fees");
+        let ratios = history["gasUsedRatio"].as_array().expect("ratios");
+        let rewards = history["reward"].as_array().expect("rewards");
+        assert_eq!(bases.len(), 4, "one row per height (BF-S5-003)");
+        assert_eq!(ratios.len(), 4, "one row per height (BF-S5-003)");
+        assert_eq!(rewards.len(), 4, "one row per height (BF-S5-003)");
+        assert_eq!(bases[1], json!("0x0"), "absent height base fee is zero");
+        assert_eq!(ratios[1], json!("0.0000"), "absent height ratio is 0.0000");
+        assert_eq!(rewards[1], json!(["0x0", "0x0"]), "absent rewards are zero");
+        assert_eq!(bases[0], json!("0x200"), "height 0 row is intact");
+        assert_eq!(bases[2], json!("0x200"), "height 2 after the gap is intact");
+        assert_eq!(
+            serde_json::to_string(&history).unwrap(),
+            serde_json::to_string(&fee_history(&backend, 4, &[50, 75])).unwrap(),
             "fee history must be deterministic"
         );
     }
