@@ -38,6 +38,21 @@ pub const REGTEST_INITIAL_BASE_FEE_PER_GAS: u64 = 512;
 /// `eth_feeHistory` (ADR-0039 §5). Fixed so the estimate is deterministic.
 pub const FEE_HISTORY_BLOCKS: usize = 16;
 
+/// Canonical EIP-1559 `gasUsedRatio` string shared by `eth_feeHistory` and MCP
+/// `fee_history` (BF-S5-002). Four decimal digits, integer-only (no floats):
+/// `0.0000`..`0.9999` below the limit and exactly `"1.0000"` on a full block
+/// (`format!("0.{bps:04}")` would emit `"0.10000"` = 0.1 for `bps == 10_000`).
+pub fn gas_used_ratio_str(gas: u64, gas_limit: u64) -> String {
+    let limit = gas_limit.max(1) as u128;
+    let used = (gas as u128).min(limit);
+    let bps = (used * 10_000 / limit) as u64;
+    if bps >= 10_000 {
+        "1.0000".to_string()
+    } else {
+        format!("0.{bps:04}")
+    }
+}
+
 /// Compute the next block's base fee from the parent's base fee and gas use.
 ///
 /// `target = gas_limit / 2`; a block at the target leaves the fee unchanged,
@@ -176,6 +191,17 @@ mod tests {
     use crate::types::Transaction;
 
     const LIMIT: u64 = 1_000_000;
+
+    #[test]
+    fn gas_used_ratio_str_formats_full_block_as_one() {
+        assert_eq!(gas_used_ratio_str(0, LIMIT), "0.0000");
+        assert_eq!(gas_used_ratio_str(LIMIT / 2, LIMIT), "0.5000");
+        assert_eq!(gas_used_ratio_str(999_990, LIMIT), "0.9999");
+        assert_eq!(gas_used_ratio_str(LIMIT, LIMIT), "1.0000");
+        assert_eq!(gas_used_ratio_str(LIMIT + 1, LIMIT), "1.0000");
+        assert_eq!(gas_used_ratio_str(u64::MAX, LIMIT), "1.0000");
+        assert_eq!(gas_used_ratio_str(LIMIT, 0), "1.0000");
+    }
 
     #[test]
     fn next_base_fee_never_moves_more_than_one_eighth() {

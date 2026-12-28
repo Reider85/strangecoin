@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::json;
-use strangecoin_core::types::{Block, BlockHeader, Transaction, TransferTx};
+use strangecoin_core::economics::fee_market::TRANSFER_GAS_COST;
+use strangecoin_core::types::{Block, BlockHeader, CallTx, Transaction, TransferTx};
+use strangecoin_core::vm::BLOCK_GAS_LIMIT;
 use strangecoin_mcp::{
     CallOutcome, ContractInfo, McpBackend, McpError, McpEvent, McpServer, PaymasterInfoView,
     PaymasterQuoteView, RequestCtx, TransportKind, TxRecord, UserOpStatusView,
@@ -59,6 +61,28 @@ struct MockBackend {
     balances: BTreeMap<String, u64>,
 }
 
+/// One block reserving exactly `BLOCK_GAS_LIMIT` gas (BF-S5-002 golden vector).
+fn full_mock_block(index: u64) -> Block {
+    let mut block = mock_block(index);
+    let mut transactions: Vec<Transaction> = (0..47)
+        .map(|i| Transaction::transfer(&format!("sc1-from-{index}-{i}"), "sc1-to", 1, i, 3))
+        .collect();
+    transactions.push(Transaction::Call(CallTx {
+        from: format!("sc1-from-{index}-47"),
+        to: "sc1-to".to_string(),
+        data: Vec::new(),
+        value: 0,
+        gas_limit: BLOCK_GAS_LIMIT - 47 * TRANSFER_GAS_COST, // 13_000
+        max_fee_per_gas: 1,
+        max_priority_fee_per_gas: 0,
+        nonce: 47,
+        chain_id: 3,
+        signature: Vec::new(),
+    }));
+    block.transactions = transactions;
+    block
+}
+
 impl MockBackend {
     fn seeded() -> Self {
         let mut balances = BTreeMap::new();
@@ -66,6 +90,13 @@ impl MockBackend {
         Self {
             blocks: (0..3).map(mock_block).collect(),
             balances,
+        }
+    }
+
+    fn full_block() -> Self {
+        Self {
+            blocks: vec![full_mock_block(0)],
+            balances: BTreeMap::new(),
         }
     }
 }
@@ -320,4 +351,33 @@ fn signatures_are_stable_across_server_instances() {
         first["signer"].as_str(),
         Some(hex::encode(NodeKeypair::from_seed([11u8; 32]).public_key()).as_str())
     );
+}
+
+/// BF-S5-002 golden vector: full-block `gasUsedRatio` is `"1.0000"`,
+/// byte-identical across N=3 signed servers.
+#[test]
+fn fee_history_full_block_golden_vector_is_byte_identical_across_three_nodes() {
+    let identity = NodeKeypair::from_seed([11u8; 32]);
+    let request = json!({"jsonrpc":"2.0","id":99,"method":"tools/call",
+                         "params":{"name":"fee_history","arguments":{"blocks":1}}});
+    let mut encoded: Vec<Vec<u8>> = Vec::new();
+    for _ in 0..3 {
+        let backend: Arc<dyn McpBackend> = Arc::new(MockBackend::full_block());
+        let server = McpServer::new(backend, identity.clone());
+        let ctx = RequestCtx::new(TransportKind::Stdio);
+        let response = server.handle(request.clone(), &ctx).expect("response");
+        strangecoin_mcp::signing::verify_envelope(&response).expect("signed envelope verifies");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("canonical tool text");
+        let output: serde_json::Value = serde_json::from_str(text).expect("tool JSON");
+        assert_eq!(
+            output["gasUsedRatio"],
+            json!(["1.0000"]),
+            "full block must be 1.0000 (BF-S5-002)"
+        );
+        encoded.push(serde_json::to_vec(&response).expect("encodes"));
+    }
+    assert_eq!(encoded[0], encoded[1]);
+    assert_eq!(encoded[1], encoded[2]);
 }

@@ -12,8 +12,8 @@ use crate::backend::{ChainBackend, ConfirmedTx};
 use crate::error::{RpcError, RpcResult};
 
 use strangecoin_core::economics::fee_market::{
-    effective_gas_price, nearest_rank_percentile, tx_gas_limit, FEE_HISTORY_BLOCKS,
-    FEE_MARKET_CONSENSUS_VERSION,
+    effective_gas_price, gas_used_ratio_str, nearest_rank_percentile, tx_gas_limit,
+    FEE_HISTORY_BLOCKS, FEE_MARKET_CONSENSUS_VERSION,
 };
 use strangecoin_core::serialize::{deserialize_transaction_signed, txid};
 use strangecoin_core::types::{Block, Transaction};
@@ -154,8 +154,7 @@ pub fn fee_history(backend: &dyn ChainBackend, count: u64, percentiles: &[u64]) 
             .filter(|tx| !tx.is_coinbase())
             .map(tx_gas_limit)
             .sum();
-        let bps = (gas.saturating_mul(10_000) / BLOCK_GAS_LIMIT.max(1)).min(10_000);
-        ratios.push(Value::String(format!("0.{bps:04}")));
+        ratios.push(Value::String(gas_used_ratio_str(gas, BLOCK_GAS_LIMIT)));
         let mut tips: Vec<u64> = block
             .transactions
             .iter()
@@ -670,5 +669,67 @@ mod tests {
         assert_eq!(decode_quantity("n", "0x000f").unwrap(), 15);
         assert!(decode_quantity("n", "0x").is_err());
         assert!(hash32("h", "0x00").is_err());
+    }
+
+    /// BF-S5-002 golden vector: a full block is `"1.0000"` (not `"0.10000"`).
+    #[test]
+    fn fee_history_gas_used_ratio_golden_on_full_block() {
+        use crate::backend::MockChainBackend;
+        use strangecoin_core::economics::fee_market::TRANSFER_GAS_COST;
+        use strangecoin_core::types::CallTx;
+
+        let mut txs: Vec<Transaction> = (0..47)
+            .map(|i| Transaction::transfer("a", "b", 1, i, 3))
+            .collect();
+        let remainder = BLOCK_GAS_LIMIT - 47 * TRANSFER_GAS_COST; // 13_000
+        txs.push(Transaction::Call(CallTx {
+            from: "a".into(),
+            to: "b".into(),
+            data: Vec::new(),
+            value: 0,
+            gas_limit: remainder,
+            max_fee_per_gas: 10,
+            max_priority_fee_per_gas: 1,
+            nonce: 47,
+            chain_id: 3,
+            signature: Vec::new(),
+        }));
+        let full = Block {
+            scip_signals: 0,
+            base_fee_per_gas: 10,
+            index: 0,
+            timestamp: 1,
+            transactions: txs,
+            previous_hash: "0".repeat(64),
+            hash: format!("{:064x}", 0),
+            nonce: 0,
+            target: "ff".repeat(32),
+            consensus_version: 1,
+            state_root: [0u8; 32],
+            tx_root: [0u8; 32],
+            receipts_root: [0u8; 32],
+        };
+        let partial = Block {
+            index: 1,
+            timestamp: 2,
+            transactions: vec![Transaction::transfer("a", "b", 1, 0, 3)],
+            previous_hash: full.hash.clone(),
+            hash: format!("{:064x}", 1),
+            nonce: 1,
+            ..full.clone()
+        };
+        let mut backend = MockChainBackend::default();
+        backend.chain = vec![full, partial];
+        let history = fee_history(&backend, 2, &[50]);
+        assert_eq!(
+            history["gasUsedRatio"],
+            json!(["1.0000", "0.0210"]),
+            "full block must be 1.0000 (BF-S5-002)"
+        );
+        assert_eq!(
+            serde_json::to_string(&history).unwrap(),
+            serde_json::to_string(&fee_history(&backend, 2, &[50])).unwrap(),
+            "fee history must be deterministic"
+        );
     }
 }

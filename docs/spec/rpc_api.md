@@ -69,7 +69,7 @@ carry exactly one of `result` or `error`.
 | `eth_blockNumber` | — | `0x`-quantity of `chain_info().tip_height` (never `chain_len()`) |
 | `eth_gasPrice` | — | S5-core-P03: base fee from the tip header + median priority tip of that block (`0x0` until SCIP-3 activates) |
 | `eth_maxPriorityFeePerGas` | — | median priority tip of the tip block (same fixed nearest-rank percentile as `eth_gasPrice`) |
-| `eth_feeHistory` | `[blockCount, newestBlock, rewardPercentiles]` | deterministic `{oldestBlock, baseFeePerGas, gasUsedRatio, reward}` over ≤16 recent blocks; `gasUsedRatio` uses per-tx gas reservations (ADR-0039 FBP: historical receipts are not persisted) |
+| `eth_feeHistory` | `[blockCount, newestBlock, rewardPercentiles]` | deterministic `{oldestBlock, baseFeePerGas, gasUsedRatio, reward}` over ≤16 recent blocks; `gasUsedRatio` uses per-tx gas reservations (ADR-0039 FBP: historical receipts are not persisted), integer-formatted `"0.0000".."1.0000"` with `"1.0000"` on a full block (BF-S5-002) |
 | `eth_getBalance` | `[address, tag]` | tip balance; historical tags → `-32044` (no archive) |
 | `eth_getTransactionCount` | `[address, tag]` | confirmed nonce; mempool pending offsets are not included |
 | `eth_getBlockByNumber` | `[tag, fullTx]` | block object; `null` if absent |

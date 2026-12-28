@@ -2,7 +2,8 @@
 
 use serde_json::{json, Value};
 use strangecoin_core::economics::fee_market::{
-    effective_gas_price, nearest_rank_percentile, tx_gas_limit, FEE_HISTORY_BLOCKS,
+    effective_gas_price, gas_used_ratio_str, nearest_rank_percentile, tx_gas_limit,
+    FEE_HISTORY_BLOCKS,
 };
 use strangecoin_core::vm::gas::BLOCK_GAS_LIMIT;
 
@@ -97,8 +98,7 @@ pub fn call(backend: &dyn McpBackend, args: &Value) -> Result<Value, McpError> {
             .filter(|tx| !tx.is_coinbase())
             .map(tx_gas_limit)
             .sum();
-        let bps = (gas.saturating_mul(10_000) / BLOCK_GAS_LIMIT.max(1)).min(10_000);
-        ratios.push(format!("0.{bps:04}"));
+        ratios.push(gas_used_ratio_str(gas, BLOCK_GAS_LIMIT));
         let mut tips: Vec<u64> = block
             .transactions
             .iter()
