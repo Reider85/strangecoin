@@ -151,6 +151,7 @@ fee-standard = Standard
 fee-high = High
 fee-inactive = Fee market is not active yet (SCIP-3)
 fee-source-reservations = Historical gas data is reservation-derived (no historical receipts)
+fee-oldest-block = Oldest block
 block-gas-used = Gas used
 block-gas-target = Gas target
 block-gas-source = Gas data source

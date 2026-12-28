@@ -91,6 +91,14 @@ describe('ten-page HTTP smoke against recorded REST responses', () => {
         { timeout: 5000 },
       );
       await new Promise((resolve) => setTimeout(resolve, 20));
+      if (page.name === 'fees') {
+        // BF-S5-004: oldest_block is a fee-window height, not the miner tip.
+        const labels = Array.from(document.querySelectorAll('dt')).map((node) => node.textContent);
+        expect(labels).toContain('Oldest block');
+        expect(labels).toContain('Miner tip');
+        expect(labels).not.toContain('Tip');
+        expect(document.querySelector('dd[data-testid="field-Oldest block"]')?.textContent).toBe('48');
+      }
       expect(document.querySelector('main')?.innerHTML).toMatchSnapshot();
     });
   }

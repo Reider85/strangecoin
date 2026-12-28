@@ -153,6 +153,7 @@ version = 1
 "fee-high" = "fee.high"
 "fee-inactive" = "fee.inactive"
 "fee-source-reservations" = "fee.sourceReservations"
+"fee-oldest-block" = "fee.oldestBlock"
 "block-gas-used" = "block.gasUsed"
 "block-gas-target" = "block.gasTarget"
 "block-gas-source" = "block.gasSource"

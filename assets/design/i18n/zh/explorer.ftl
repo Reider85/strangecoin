@@ -151,6 +151,7 @@ fee-standard = 标准
 fee-high = 高
 fee-inactive = 费用市场尚未激活（SCIP-3）
 fee-source-reservations = 历史 gas 数据按预留量计算（无历史收据）
+fee-oldest-block = 最旧区块
 block-gas-used = 已用 gas
 block-gas-target = 目标 gas
 block-gas-source = gas 数据来源

@@ -151,6 +151,7 @@ fee-standard = Стандартная
 fee-high = Высокая
 fee-inactive = Рынок комиссий пока неактивен (SCIP-3)
 fee-source-reservations = Исторические данные по газу рассчитаны по резервам (исторических receipt нет)
+fee-oldest-block = Старейший блок
 block-gas-used = Использовано газа
 block-gas-target = Целевой газ
 block-gas-source = Источник данных по газу

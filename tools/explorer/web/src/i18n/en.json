@@ -150,6 +150,7 @@
   "fee.high": "High",
   "fee.inactive": "Fee market is not active yet (SCIP-3)",
   "fee.sourceReservations": "Historical gas data is reservation-derived (no historical receipts)",
+  "fee.oldestBlock": "Oldest block",
   "block.gasUsed": "Gas used",
   "block.gasTarget": "Gas target",
   "block.gasSource": "Gas data source",

@@ -150,6 +150,7 @@
   "fee.high": "Высокая",
   "fee.inactive": "Рынок комиссий пока неактивен (SCIP-3)",
   "fee.sourceReservations": "Исторические данные по газу рассчитаны по резервам (исторических receipt нет)",
+  "fee.oldestBlock": "Старейший блок",
   "block.gasUsed": "Использовано газа",
   "block.gasTarget": "Целевой газ",
   "block.gasSource": "Источник данных по газу",

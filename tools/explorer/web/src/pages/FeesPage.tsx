@@ -30,7 +30,7 @@ export function FeesPage() {
                   <Field label={t('fee.burnTotal')} value={data.burn_total} />
                   <Field label={t('fee.burned')} value={data.reward_split.burned} />
                   <Field label={t('fee.miner')} value={data.reward_split.miner} />
-                  <Field label={t('overview.tip')} value={data.oldest_block ?? null} />
+                  <Field label={t('fee.oldestBlock')} value={data.oldest_block ?? null} />
                 </dl>
               </Section>
 

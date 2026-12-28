@@ -150,6 +150,7 @@
   "fee.high": "高",
   "fee.inactive": "费用市场尚未激活（SCIP-3）",
   "fee.sourceReservations": "历史 gas 数据按预留量计算（无历史收据）",
+  "fee.oldestBlock": "最旧区块",
   "block.gasUsed": "已用 gas",
   "block.gasTarget": "目标 gas",
   "block.gasSource": "gas 数据来源",
