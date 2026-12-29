@@ -1,5 +1,31 @@
 # Changelog
 
+## 5.0.7 — grep-гейт «0 stubs» в production-строках (BF-S5-008)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-29
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-008
+
+- **Честная unavailable-маркировка без литерала «stub»**: ключ
+  `agent-activity-stub` → `agent-activity-unavailable` в
+  `assets/design/i18n/{en,ru,zh}/ui.ftl` и регенерированных
+  `crates/strangecoin-ui/locales/{en,ru,zh}/main.ftl`
+  (`en`: «live source unavailable (no fabricated data)»,
+  `ru`: «живой источник недоступен (данные не фабрикуются)»,
+  `zh`: «无实时数据源（不伪造数据）»). Обновлены аксессор
+  `Localization::agent_activity_unavailable`, рендер и a11y-probe
+  `agent-activity-status-unavailable` в
+  `crates/strangecoin-ui/src/screens/agent_activity/feed.rs`, комментарии в
+  `crates/strangecoin-ui/src/backend.rs`, а также внутренний id
+  `activity-unavailable-XX` / хелпер `unavailable_row` в `src/api/mod.rs`.
+  Семантика `available: false` (без фабрикации данных) не изменилась.
+- **Гейт против регресса**: `tools/web-kit/gen_i18n.py --check` теперь
+  отклоняет `stub`/`заглушка`/`占位` во всех production-строках en/ru/zh
+  (`verify_no_stub_literals`); ожидаемый текст зафиксирован в
+  `docs/spec/ui_professional.md` §7.4.1.
+
+---
+
 ## 5.0.6 — Multi-node ACP тест без фиксированных sleep (BF-S5-007)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable

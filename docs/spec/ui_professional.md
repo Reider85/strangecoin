@@ -502,7 +502,9 @@ screen, and reviewed in PR review.
 - **Agent Activity** — filter changes update the feed without a page load;
   the screen reader must announce the new match count. The ACP detail modal
   (opened from an unavailable/legacy-index row) must trap and restore focus,
-  and stub markers must be read as text ("stub - live source unavailable").
+  and unavailable markers must be read as text ("live source unavailable (no fabricated data)").
+  BF-S5-008: the "0 stubs in production strings" grep gate covers en/ru/zh
+  catalogs (`gen_i18n.py --check` enforces 0 `stub`/`заглушка`/`占位` literals).
    `sponsor_tx` rows are live (deterministic txid) since S5-core-P06 / ADR-0032.
    **S5-ui-P02 (ADR-0036 Amendment G)** adds the AA screen (session keys, social
    recovery wizard, paymaster quota): every control's scope, height-based TTL,

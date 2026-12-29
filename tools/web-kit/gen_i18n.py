@@ -23,6 +23,9 @@ PRODUCTS = {
 }
 EGUI_OUTPUT = ROOT / "crates" / "strangecoin-ui" / "locales"
 PLACEHOLDER = re.compile(r"\{\s*\$\s*(\w+)\s*\}")
+# BF-S5-008 (S5-ui-P02 "0 stubs in production strings" grep gate):
+# unavailable rows must be labeled honestly, never as stub/заглушка/占位.
+STUB_LITERAL = re.compile(r"stub|заглушка|占位", re.IGNORECASE)
 # zh fee-tip glossary (BF-S5-005): "tip (fee)" -> 小费, never 顶 (chain tip / 链顶).
 ZH_FEE_TIP_IDS = {
     "ui": (
@@ -115,9 +118,30 @@ def verify_glossary(catalogs):
     return problems
 
 
+def verify_no_stub_literals(catalogs):
+    problems = []
+    for locale in LOCALES:
+        for product, entries in catalogs[locale].items():
+            items = (
+                fluent_text(entries, f"{locale}/{product}.ftl")
+                if isinstance(entries, str)
+                else entries
+            )
+            for fluent_id, value in items.items():
+                if STUB_LITERAL.search(value):
+                    problems.append(
+                        f"{locale}/{product}/{fluent_id}: stub literal in production string: {value}"
+                    )
+    return problems
+
+
 def main():
     mapping, catalogs = load_source()
-    problems = verify_parity(mapping, catalogs) + verify_glossary(catalogs)
+    problems = (
+        verify_parity(mapping, catalogs)
+        + verify_glossary(catalogs)
+        + verify_no_stub_literals(catalogs)
+    )
     if problems:
         for problem in problems:
             print("FAIL " + problem)

@@ -1,5 +1,5 @@
 //! Activity feed panel (UI-P05) — chronological typed table over
-//! [`ActivityRecord`] rows supplied by the screen. Stub rows (unavailable live
+//! [`ActivityRecord`] rows supplied by the screen. Unavailable rows (no live
 //! source) carry an explicit localized marker instead of silently showing
 //! placeholder data. Row clicks feed the one-shot transaction / ACP seams.
 
@@ -66,7 +66,7 @@ impl FeedPanel {
             return;
         }
 
-        let stub = loc.agent_activity_stub();
+        let unavailable = loc.agent_activity_unavailable();
         let type_labels: HashMap<_, _> = EVENT_TYPES
             .iter()
             .map(|kind| (*kind, event_type_label(*kind, loc)))
@@ -99,7 +99,7 @@ impl FeedPanel {
                         if row.available {
                             ui.label(&row.details);
                         } else {
-                            ui.label(format!("{} ({})", row.details, stub));
+                            ui.label(format!("{} ({})", row.details, unavailable));
                         }
                     }
                     _ => {}
@@ -140,8 +140,8 @@ impl FeedPanel {
         ));
         probes.push(status_probe(
             theme,
-            "agent-activity-status-stub",
-            loc.agent_activity_stub(),
+            "agent-activity-status-unavailable",
+            loc.agent_activity_unavailable(),
         ));
         probes.push(status_probe(
             theme,

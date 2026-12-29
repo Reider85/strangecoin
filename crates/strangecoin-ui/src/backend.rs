@@ -691,7 +691,7 @@ pub struct ActivityRecord {
     pub details: String,
     pub txid: Option<String>,
     pub acp_message: Option<String>,
-    /// `false` means the row is an explicit stub (indexer unavailable);
+    /// `false` means the row is an explicit unavailable marker (indexer unavailable);
     /// sponsor rows are live since S5-core-P06 / ADR-0032.
     pub available: bool,
 }
@@ -1285,7 +1285,7 @@ mod tests {
         assert_eq!(first, backend.activities().unwrap());
         assert_eq!(first.len(), 7);
         assert!(first.windows(2).all(|w| w[0].timestamp >= w[1].timestamp));
-        // ADR-0032: the sponsor row is live data, never a stub marker.
+        // ADR-0032: the sponsor row is live data, never an unavailable marker.
         assert!(first.iter().all(|row| row.available));
         assert!(first
             .iter()

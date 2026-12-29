@@ -910,9 +910,13 @@ impl InProcessAgentActivityBackend {
         Self { blockchain }
     }
 
-    fn stub(index: usize, event_type: ActivityEventType, details: &str) -> ActivityRecord {
+    fn unavailable_row(
+        index: usize,
+        event_type: ActivityEventType,
+        details: &str,
+    ) -> ActivityRecord {
         ActivityRecord {
-            id: format!("activity-stub-{index:02}"),
+            id: format!("activity-unavailable-{index:02}"),
             timestamp: 0,
             agent_address: String::new(),
             event_type,
@@ -970,27 +974,27 @@ impl AgentActivityBackend for InProcessAgentActivityBackend {
             });
         }
 
-        rows.push(Self::stub(
+        rows.push(Self::unavailable_row(
             0,
             ActivityEventType::AcpNegotiate,
             "ACP activity requires the Stage-4 indexer",
         ));
-        rows.push(Self::stub(
+        rows.push(Self::unavailable_row(
             1,
             ActivityEventType::AcpTask,
             "ACP activity requires the Stage-4 indexer",
         ));
-        rows.push(Self::stub(
+        rows.push(Self::unavailable_row(
             2,
             ActivityEventType::AcpSettle,
             "ACP activity requires the Stage-4 indexer",
         ));
-        rows.push(Self::stub(
+        rows.push(Self::unavailable_row(
             3,
             ActivityEventType::AcpRevoke,
             "ACP activity requires the Stage-4 indexer",
         ));
-        rows.push(Self::stub(
+        rows.push(Self::unavailable_row(
             4,
             ActivityEventType::BatchedTx,
             "batch activity requires agent_getActivity wiring",
@@ -1665,7 +1669,7 @@ mod ui_p05_tests {
     use super::*;
 
     #[test]
-    fn activity_adapter_marks_indexer_rows_as_stubs_and_never_fabricates_sponsors() {
+    fn activity_adapter_marks_indexer_rows_as_unavailable_and_never_fabricates_sponsors() {
         let dir = std::env::temp_dir().join(format!(
             "strangecoin-ui-p05-activity-{}",
             std::process::id()

@@ -719,7 +719,7 @@ impl Localization {
         agent_activity_col_agent => "agent-activity-col-agent",
         agent_activity_col_type => "agent-activity-col-type",
         agent_activity_col_details => "agent-activity-col-details",
-        agent_activity_stub => "agent-activity-stub",
+        agent_activity_unavailable => "agent-activity-unavailable",
         agent_activity_open_tx => "agent-activity-open-tx",
         agent_activity_open_acp => "agent-activity-open-acp",
         agent_activity_acp_detail => "agent-activity-acp-detail",
