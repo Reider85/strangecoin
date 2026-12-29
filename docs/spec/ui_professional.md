@@ -211,6 +211,13 @@ theme-system = System
 - `ru/main.ftl` and `zh/main.ftl` translated by contributors.
 - Missing translations fall back to `en` (documented in `Localization::tr`
   behavior; logs warning on first miss).
+- **Glossary — `tip (fee)`**: miner/priority fee tip is zh «小费»
+  («矿工小费» / «优先小费»), ru «награда майнера» / «приоритетная награда».
+  Do **not** render a fee tip as zh «顶» or ru «вершина»: those denote the
+  *chain tip* («链顶» / «вершина цепи»), e.g. `overview-tip = 链顶`.
+  Applies to `wallet-send-tip`, `wallet-send-fee-warning-tip`,
+  `tx-detail-fee-tip`, `tx-detail-fee-unavailable`, `fee-miner`, `tx-fee-tip`,
+  `escrow-fee-tip`; zh usage is enforced by `gen_i18n.py --check` (BF-S5-005).
 - PRs welcome; translations reviewed by maintainers.
 
 ---

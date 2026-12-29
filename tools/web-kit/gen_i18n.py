@@ -23,11 +23,22 @@ PRODUCTS = {
 }
 EGUI_OUTPUT = ROOT / "crates" / "strangecoin-ui" / "locales"
 PLACEHOLDER = re.compile(r"\{\s*\$\s*(\w+)\s*\}")
+# zh fee-tip glossary (BF-S5-005): "tip (fee)" -> 小费, never 顶 (chain tip / 链顶).
+ZH_FEE_TIP_IDS = {
+    "ui": (
+        "wallet-send-tip",
+        "wallet-send-fee-warning-tip",
+        "tx-detail-fee-tip",
+        "tx-detail-fee-unavailable",
+    ),
+    "explorer": ("fee-miner", "tx-fee-tip"),
+    "console": ("escrow-fee-tip",),
+}
 
 
-def fluent(path):
+def fluent_text(text, path):
     entries = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -38,6 +49,10 @@ def fluent(path):
             raise ValueError(f"duplicate Fluent key {key} in {path}")
         entries[key] = value
     return entries
+
+
+def fluent(path):
+    return fluent_text(path.read_text(encoding="utf-8"), path)
 
 
 def load_source():
@@ -82,9 +97,27 @@ def verify_parity(mapping, catalogs):
     return problems
 
 
+def verify_glossary(catalogs):
+    problems = []
+    zh = catalogs["zh"]
+    entries_by_product = {**zh, "ui": fluent_text(zh["ui"], "zh/ui.ftl")}
+    for product, ids in ZH_FEE_TIP_IDS.items():
+        for fluent_id in ids:
+            value = entries_by_product[product].get(fluent_id)
+            if value is None:
+                problems.append(
+                    f"zh/{product}/{fluent_id}: missing fee-tip glossary key"
+                )
+            elif "小费" not in value or "顶" in value:
+                problems.append(
+                    f"zh/{product}/{fluent_id}: fee-tip must use 小费, not 顶: {value}"
+                )
+    return problems
+
+
 def main():
     mapping, catalogs = load_source()
-    problems = verify_parity(mapping, catalogs)
+    problems = verify_parity(mapping, catalogs) + verify_glossary(catalogs)
     if problems:
         for problem in problems:
             print("FAIL " + problem)

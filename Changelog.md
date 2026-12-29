@@ -1,5 +1,36 @@
 # Changelog
 
+## 5.0.4 — zh-перевод fee-tip: «顶» → «小费» (BF-S5-005)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-29
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-005
+
+- **zh i18n**: `tx-detail-fee-unavailable` переведён как
+  «费用拆分不可用（无小费收据）» вместо «…（无区块顶收据）» — «顶» означает
+  вершину цепи, а не майнерский tip (`no tip receipt`). Исправлен источник
+  `assets/design/i18n/zh/ui.ftl`, перегенерирован каталог
+  `crates/strangecoin-ui/locales/zh/main.ftl`; терминологическая норма
+  «tip (fee)» → «小费» зафиксирована в `docs/spec/ui_professional.md` §4.2 и
+  проверяется гейтом `tools/web-kit/gen_i18n.py --check`.
+
+---
+
+## 5.0.3 — Explorer FeesPage oldest-block label (BF-S5-004)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-29
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-004
+
+- **Explorer FeesPage**: `oldest_block` отображается под новым ключом
+  `fee.oldestBlock` («Oldest block» / «Старейший блок» / «最旧区块») вместо
+  `overview.tip` («Tip») — высота окна fee history больше не читается как размер
+  чаевых майнеру. Ключ добавлен в `assets/design/i18n/{en,ru,zh}/explorer.ftl`
+  и `key_map.toml`, каталоги перегенерированы через `gen_i18n.py`, обновлены
+  golden-снапшот и smoke-ассерт (100% en/ru/zh паритет).
+
+---
+
 ## 5.0.2 — `fee_history` full-block ratio + missing-height padding (BF-S5-002 / BF-S5-003)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
