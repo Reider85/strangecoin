@@ -35,10 +35,10 @@ use strangecoin_net::discovery::addr_gossip::AddrEntry;
 use strangecoin_net::peer::scoring::AcpViolation;
 use strangecoin_net::rate_limiter::{BucketSpec, RateLimitConfig};
 use strangecoin_net::{
-    AcpEnvelope, AcpHandler, AcpHandlerConfig, AcpKind, AcpMessage, AcpNegotiate, AcpQuote,
-    AcpRevoke, AcpSettle, AcpTask, AgentId, BlockchainView, EscrowAction, EscrowSettlement,
-    MemoryNonceStore, MessageType, NodeId, NodeKeypair, PeerManager, PeerManagerConfig,
-    RateLimiter, ScoringConfig,
+    AcpEnvelope, AcpFeeQuote, AcpHandler, AcpHandlerConfig, AcpKind, AcpMessage, AcpNegotiate,
+    AcpQuote, AcpReject, AcpRevoke, AcpSettle, AcpTask, AgentId, BlockchainView, EscrowAction,
+    EscrowSettlement, MemoryNonceStore, MessageType, NodeId, NodeKeypair, PeerManager,
+    PeerManagerConfig, RateLimiter, ScoringConfig,
 };
 
 // The contract source (WAT + selectors + its own unit tests) lives in the
@@ -879,6 +879,199 @@ fn acp_forged_settle_signature_rejected() {
     let vault = env.vault.as_ref().unwrap();
     assert_eq!(env.bc.get_balance(vault), 50);
     assert_eq!(env.bc.get_balance(&env.addr_b), 0);
+}
+
+// ======================================================== BF-S5-006: fee quote deadline
+
+/// Deterministic `AcpFeeQuote` with the absolute `deadline_height` under test.
+fn fee_quote_at(height: u64, deadline_height: u64) -> AcpFeeQuote {
+    AcpFeeQuote {
+        gas_units: 21_000,
+        base_fee_per_gas: 448,
+        suggested_tip_per_gas: 12,
+        escrow_cost_sc: "0".into(),
+        height,
+        deadline_height,
+        sponsor_verdict: None,
+    }
+}
+
+/// Register agent B's node identity so ACP violation scoring can be asserted.
+fn learn_peer_b(env: &AcpEnv) {
+    env.pm.learn_addrs(vec![AddrEntry {
+        node_id: node_id(0xB2),
+        addr: "10.99.0.2:8081".parse().expect("addr"),
+    }]);
+}
+
+/// BF-S5-006 / spec §5.1: `fee_quote.deadline_height` is enforced at
+/// NEGOTIATE admission — `tip > deadline` → typed `QuoteExpired` + peer score,
+/// `tip == deadline` and `tip < deadline` accept, legacy `None` stays valid.
+#[test]
+fn acp_fee_quote_deadline_enforced() {
+    let env = AcpEnv::new("acp_quote_deadline");
+    learn_peer_b(&env);
+    let peer_b = node_id(0xB2);
+    let a = agent_id(&env.sk_a);
+    let b = agent_id(&env.sk_b);
+    let tip = env.bc.chain_len() as u64 - 1;
+    let quote_frame = |nonce: u64, deadline_height: u64| {
+        let quote = AcpQuote {
+            amount_sc: 50,
+            deadline_blocks: 1000,
+            fee_quote: Some(fee_quote_at(tip, deadline_height)),
+        };
+        sign_wire(negotiate(nonce, &a, &b, Some(quote)), &env.sk_b)
+    };
+
+    // 1. Expired offer (deadline = tip - 1): typed reject, peer charged,
+    //    quote never recorded.
+    let expired = quote_frame(1, tip - 1);
+    let err = env
+        .handler_a
+        .handle(&expired, peer_b)
+        .expect_err("expired offer must be rejected");
+    assert_eq!(
+        err,
+        AcpReject::QuoteExpired {
+            deadline_height: tip - 1,
+            tip_height: tip,
+        }
+    );
+    assert_eq!(
+        env.handler_a.quote_for(a, b),
+        None,
+        "expired offer must not enter the quote map"
+    );
+    assert_eq!(
+        env.pm.get_peer(&peer_b).expect("peer").violation_count,
+        AcpViolation::QuoteExpired.units()
+    );
+
+    // 2. Boundary == tip and future deadline both accept.
+    env.handler_a
+        .handle(&quote_frame(2, tip), peer_b)
+        .expect("deadline == tip is still valid");
+    assert_eq!(
+        env.handler_a
+            .quote_for(a, b)
+            .and_then(|q| q.fee_quote)
+            .map(|f| f.deadline_height),
+        Some(tip)
+    );
+    let future = quote_frame(3, tip + 1);
+    env.handler_a
+        .handle(&future, peer_b)
+        .expect("deadline = tip + 1 accepted");
+    assert_eq!(
+        env.handler_a
+            .quote_for(a, b)
+            .and_then(|q| q.fee_quote)
+            .map(|f| f.deadline_height),
+        Some(tip + 1)
+    );
+
+    // 3. Legacy quote (fee_quote absent) remains valid at any height.
+    env.advance_to(tip + 100);
+    let legacy = AcpQuote {
+        amount_sc: 50,
+        deadline_blocks: 1000,
+        fee_quote: None,
+    };
+    env.handler_a
+        .handle(
+            &sign_wire(negotiate(4, &a, &b, Some(legacy)), &env.sk_b),
+            peer_b,
+        )
+        .expect("legacy quote without fee_quote stays valid");
+
+    // 4. Byte-identical determinism: the same signed frame on an identically
+    //    initialized node produces the same typed reject (no wall clock).
+    let env2 = AcpEnv::new("acp_quote_deadline_det");
+    learn_peer_b(&env2);
+    assert_eq!(
+        env2.handler_a
+            .handle(&expired, peer_b)
+            .expect_err("same reject"),
+        err
+    );
+}
+
+/// BF-S5-006: an offer that was live at NEGOTIATE can expire before TASK;
+/// the recorded quote's `deadline_height` then gates assignment on that node.
+#[test]
+fn acp_task_rejects_expired_recorded_quote() {
+    let mut env = AcpEnv::new("acp_task_quote_deadline");
+    learn_peer_b(&env);
+    let peer_b = node_id(0xB2);
+    let _vault = env.deploy_vault();
+    let a = agent_id(&env.sk_a);
+    let b = agent_id(&env.sk_b);
+    let tip = env.bc.chain_len() as u64 - 1;
+    let deadline_height = tip + 3;
+    let quote = AcpQuote {
+        amount_sc: 50,
+        deadline_blocks: 1000,
+        fee_quote: Some(fee_quote_at(tip, deadline_height)),
+    };
+
+    // B's node sees the signed offer and records it for the pair.
+    env.handler_b
+        .handle(
+            &sign_wire(negotiate(1, &a, &b, Some(quote.clone())), &env.sk_b),
+            peer_b,
+        )
+        .expect("live quote recorded");
+    let (escrow_txid, deadline_block) = env.deposit(quote.amount_sc, tip + 200);
+    assert!(
+        (env.bc.chain_len() as u64 - 1) <= deadline_height,
+        "deposit lands before offer expiry"
+    );
+
+    let task = AcpTask {
+        agent_id_a: a,
+        agent_id_b: b,
+        agent_nonce: 2,
+        task_spec: serde_json::json!({"description": "summarize document X"}),
+        escrow_txid,
+        deadline_block,
+    };
+    env.handler_b
+        .handle(
+            &sign_wire(AcpMessage::Task(task.clone()), &env.sk_a),
+            env.node_a,
+        )
+        .expect("task accepted while offer is live");
+
+    // Mine past the offer deadline, but stay before the escrow deadline so
+    // QuoteExpired (not EscrowDeadline) is the reason for refusal.
+    env.advance_to(deadline_height + 1);
+    let expired_tip = env.bc.chain_len() as u64 - 1;
+    assert!(expired_tip < deadline_block, "escrow deadline still ahead");
+    let err = env
+        .handler_b
+        .handle(
+            &sign_wire(
+                AcpMessage::Task(AcpTask {
+                    agent_nonce: 3,
+                    ..task
+                }),
+                &env.sk_a,
+            ),
+            env.node_a,
+        )
+        .expect_err("expired recorded offer must reject TASK");
+    assert_eq!(
+        err,
+        AcpReject::QuoteExpired {
+            deadline_height,
+            tip_height: expired_tip,
+        }
+    );
+    assert_eq!(
+        env.pm.get_peer(&env.node_a).expect("peer").violation_count,
+        AcpViolation::QuoteExpired.units()
+    );
 }
 
 // ---------------------------------------------------------------- small utils

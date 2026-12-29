@@ -429,7 +429,11 @@ changed by this amendment.
   requested by `prompt-stage5.md` are aliases. `ACP_NEGOTIATE` may carry the
   same quote as an optional serde field with an absolute deadline height; the
   message tag and framing are unchanged, only the signed canonical JSON grows
-  (pre-release breaking note in Changelog 5.0.0).
+  (pre-release breaking note in Changelog 5.0.0). BF-S5-006 closes the
+   enforcement gap: `AcpHandler` rejects `tip_height > deadline_height` at
+   NEGOTIATE/TASK admission with typed `QuoteExpired` + −0.1 peer score
+   (`docs/spec/acp_messages.md` §5.1), so the deadline is a real offer expiry
+   rather than advisory metadata.
 - **Sponsored settlement (hybrid FBP).** The zero-balance agent runs a real
   S5-core-P06 `agent_sponsorTx` with live quota, deposit-floor and policy
   checks, and the same scenario settles the two ACP escrows. Today EntryPoint

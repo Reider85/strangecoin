@@ -126,7 +126,8 @@ Used in two directions:
   H): EIP-1559 dry-run fields plus an **absolute** `deadline_height` for the
   offer; omitted = legacy quote (`#[serde(default, skip_serializing_if)]`, no
   wire-tag change; signed canonical JSON grows when present). Every field is a
-  pure function of committed chain state + injected height.
+  pure function of committed chain state + injected height. `deadline_height`
+  is **enforced** at admission (§5.1, BF-S5-006), not advisory.
 
 ### 3.2. `ACP_TASK`
 
@@ -287,6 +288,33 @@ If peer score drops below `peer_ban_threshold` (0.2, ADR-0022), peer is
 temporarily banned (1h). Below `peer_scoring_persistent_threshold` (0.05),
 permanently banned (30d). Repeated ACP fraud → permanent ban.
 
+### 5.1. Fee-quote deadline enforcement (BF-S5-006, S5-acp-P02)
+
+`quote.fee_quote.deadline_height` is an **absolute chain height** (produced by
+`agent_estimateTaskCost` as `height + FEE_QUOTE_TTL_BLOCKS`, where
+`FEE_QUOTE_TTL_BLOCKS = 64`; injected height, never a wall-clock timestamp).
+`AcpHandler` derives `tip_height = chain_len() - 1` — the same height source as
+the escrow deadline checks — and enforces:
+
+| Admission | Check | Failure action |
+|-----------|-------|----------------|
+| `ACP_NEGOTIATE` (B → A, `quote.fee_quote` present) | `tip_height <= deadline_height` **before** recording the quote | Reject `AcpReject::QuoteExpired { deadline_height, tip_height }`, no quote recorded, peer score −0.1 (`AcpViolation::QuoteExpired`) |
+| `ACP_TASK` (A → B, recorded quote for `(agent_id_a, agent_id_b)` has `fee_quote`) | `tip_height <= deadline_height` after `verify_escrow` succeeds | Reject `AcpReject::QuoteExpired { deadline_height, tip_height }`, no lifecycle transition / settlement, peer score −0.1 (`AcpViolation::QuoteExpired`) |
+
+- The expiry predicate is strictly `tip_height > deadline_height`:
+  `tip_height == deadline_height` is still valid, `tip_height > deadline_height`
+  is expired. Stale offers with a favourable `base_fee_per_gas` cannot be
+  replayed thousands of blocks later at the old price.
+- `fee_quote: None` (legacy quote or a peer whose node did not see the
+  NEGOTIATE offer) degrades to the unconditional checks — exactly like the
+  conditional `amount_sc` check in §5, without a wire-tag change.
+- Third-peer relays (ADR-0034) run `validate_relay_frame` (source signature
+  only); the full deadline check runs at the final recipient's `handle`.
+- Determinism: height-derived only (no `SystemTime`/RNG); identical frames at
+  identical heights produce byte-identical signed envelopes and rejects.
+  Evidence: `tests/acp_messages.rs::{acp_fee_quote_deadline_enforced,
+  acp_task_rejects_expired_recorded_quote}`.
+
 ---
 
 ## 6. Replay protection (invariant #25)
@@ -415,6 +443,7 @@ Stage 2 peer scoring (ADR-0022) is extended for ACP violations:
 | Mismatched agent_b in escrow | -0.3 | Likely fraud (V-45) |
 | Forged settle_signature | -0.3 | Definitely fraud |
 | Premature revoke (deadline_passed=true but deadline not passed) | -0.1 | Bug or attack |
+| Expired `fee_quote.deadline_height` at NEGOTIATE/TASK (BF-S5-006) | -0.1 | `AcpViolation::QuoteExpired` (2 units); stale offer |
 | Rate limit exhaustion (V-44) | -0.05 per drop | Spam pattern |
 | Valid message | +0.01 | Trust building |
 

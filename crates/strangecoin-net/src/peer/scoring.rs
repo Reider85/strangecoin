@@ -276,8 +276,9 @@ pub fn dominant_reason(record: &PeerRecord, config: &ScoringConfig) -> BanReason
 }
 
 /// ACP violation classes (AI-P03, ADR-0030 + `docs/spec/acp_messages.md`
-/// §5/§9): the score delta each escrow-verification failure costs, expressed
-/// in ADR-0022 `violation_count` units.
+/// §5/§9, BF-S5-006): the score delta each escrow-verification or
+/// fee-quote-deadline failure costs, expressed in ADR-0022 `violation_count`
+/// units.
 ///
 /// Unit economics: one violation unit costs `w_violation /
 /// violation_full_weight` score points — **0.05 at the ADR-0022 defaults**
@@ -305,6 +306,9 @@ pub enum AcpViolation {
     /// Forged settle/revoke signature over the escrow id (V-45, spec §5
     /// «Settle signatures», −0.3).
     ForgedEscrowSignature,
+    /// `fee_quote.deadline_height` behind the tip at NEGOTIATE/TASK admission
+    /// (BF-S5-006, spec §5.1, −0.1).
+    QuoteExpired,
 }
 
 impl AcpViolation {
@@ -318,6 +322,7 @@ impl AcpViolation {
             AcpViolation::EscrowAmountMismatch => 6,
             AcpViolation::EscrowDeadline => 2,
             AcpViolation::ForgedEscrowSignature => 6,
+            AcpViolation::QuoteExpired => 2,
         }
     }
 
@@ -392,6 +397,28 @@ mod acp_relay_tests {
         };
         record_acp_relay_violation(&mut record, AcpRelayViolation::LoopInPath);
         assert_eq!(record.violation_count, 4);
+    }
+
+    #[test]
+    fn acp_quote_expired_feeds_scoring_units() {
+        assert_eq!(AcpViolation::QuoteExpired.units(), 2);
+        assert_eq!(AcpViolation::QuoteExpired.spec_points(), 0.1);
+        let mut record = PeerRecord {
+            node_id: crate::noise::NodeId::from_digest_bytes([2; 32]),
+            addr: "127.0.0.1:1".parse().expect("addr"),
+            last_seen: Instant::now(),
+            score: 1.0,
+            latency_ewma: Duration::ZERO,
+            invalid_count: 0,
+            violation_count: 0,
+            uptime_seconds: 0,
+            observed_seconds: 0,
+            uptime_anchor: Instant::now(),
+            responsive_since_anchor: false,
+            verified: false,
+        };
+        record_acp_violation(&mut record, AcpViolation::QuoteExpired);
+        assert_eq!(record.violation_count, 2);
     }
 }
 

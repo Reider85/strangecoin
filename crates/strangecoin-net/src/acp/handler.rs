@@ -16,8 +16,9 @@
 //!    spec §9 has no ACP row for replays — they ride the generic protocol
 //!    channel); store failure → [`AcpReject::NonceStore`] fail-closed, the
 //!    peer is *not* charged for a local fault.
-//! 5. **Body validation** — NEGOTIATE records the bilateral quote;
-//!    TASK/SETTLE/REVOKE run the escrow checks (invariant #24):
+//! 5. **Body validation** — NEGOTIATE checks `fee_quote.deadline_height`
+//!    (BF-S5-006) and records the bilateral quote; TASK/SETTLE/REVOKE run the
+//!    escrow checks (invariant #24):
 //!    existence → `Call` to the configured `EscrowVault` → parties (tx
 //!    sender, calldata addresses, calldata pubkeys) → amount (tx value
 //!    covers the recorded amount; ≥ recorded quote when this node has one)
@@ -97,6 +98,15 @@ pub enum AcpReject {
     /// Escrow verification failure (invariant #24, V-45) — scored with the
     /// class's [`AcpViolation`] units (spec §5/§9).
     Escrow(AcpViolation),
+    /// `fee_quote.deadline_height < tip_height` on NEGOTIATE/TASK admission
+    /// (BF-S5-006, spec §5.1) — scored with
+    /// [`AcpViolation::QuoteExpired`] units.
+    QuoteExpired {
+        /// Expired absolute offer height.
+        deadline_height: u64,
+        /// Tip height at admission (`chain_len - 1`).
+        tip_height: u64,
+    },
     /// Local settlement adapter could not submit the on-chain call —
     /// **not scored** (local submission).
     Settlement(String),
@@ -121,6 +131,13 @@ impl fmt::Display for AcpReject {
             AcpReject::NonceStore(err) => write!(f, "acp nonce store: {err}"),
             AcpReject::NotConfigured(err) => write!(f, "acp not configured: {err}"),
             AcpReject::Escrow(v) => write!(f, "acp escrow verification: {v:?}"),
+            AcpReject::QuoteExpired {
+                deadline_height,
+                tip_height,
+            } => write!(
+                f,
+                "acp fee quote expired: deadline_height {deadline_height} < tip_height {tip_height}"
+            ),
             AcpReject::Settlement(err) => write!(f, "acp settlement submit: {err}"),
             AcpReject::Local(err) => write!(f, "acp local error: {err}"),
             AcpReject::Lifecycle(err) => write!(f, "acp lifecycle: {err}"),
@@ -508,19 +525,18 @@ impl AcpHandler {
         let nonce = message.nonce();
         let accepted = (match message {
             AcpMessage::Negotiate(m) => {
+                let tip_height = self.tip_height();
                 if let Some(quote) = m.quote {
+                    // BF-S5-006: an expired fee quote is never recorded as a
+                    // live offer (height-based, no wall clock).
+                    self.check_quote_deadline(peer, &quote, tip_height)?;
                     self.quotes
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .insert((m.agent_id_a, m.agent_id_b), quote);
                 }
                 let key = LifecycleKey::new(m.agent_id_a, m.agent_id_b, task_hash(&m.task_spec));
-                self.lifecycle_transition(
-                    &key,
-                    LifecycleEvent::Negotiated {
-                        height: self.tip_height(),
-                    },
-                )?;
+                self.lifecycle_transition(&key, LifecycleEvent::Negotiated { height: tip_height })?;
                 Ok(AcpAccepted {
                     kind: AcpKind::Negotiate,
                     sender,
@@ -531,6 +547,11 @@ impl AcpHandler {
             AcpMessage::Task(m) => {
                 let facts =
                     self.verify_escrow(peer, &m.agent_id_a, &m.agent_id_b, &m.escrow_txid)?;
+                // BF-S5-006: the escrow may outlive a stale offer — the offer's
+                // absolute deadline still gates assignment on this node.
+                if let Some(quote) = self.quote_for(m.agent_id_a, m.agent_id_b) {
+                    self.check_quote_deadline(peer, &quote, facts.tip_height)?;
+                }
                 if facts.tip_height > facts.deposit.deadline_block
                     || m.deadline_block != facts.deposit.deadline_block
                 {
@@ -695,6 +716,10 @@ impl AcpHandler {
             AcpReject::Escrow(violation) => {
                 self.peer_manager.record_acp_violation(peer, *violation);
             }
+            AcpReject::QuoteExpired { .. } => {
+                self.peer_manager
+                    .record_acp_violation(peer, AcpViolation::QuoteExpired);
+            }
             AcpReject::NonceStore(_)
             | AcpReject::NotConfigured(_)
             | AcpReject::Settlement(_)
@@ -702,6 +727,30 @@ impl AcpHandler {
             | AcpReject::Lifecycle(_) => {}
         }
         reject
+    }
+
+    /// Enforce the absolute, height-based `fee_quote.deadline_height`
+    /// (BF-S5-006, spec §5.1). Strict `>`: `tip_height == deadline_height`
+    /// still accepts; `fee_quote: None` is a legacy quote and stays valid.
+    /// Scored through [`scored`](Self::scored) on expiry.
+    fn check_quote_deadline(
+        &self,
+        peer: NodeId,
+        quote: &AcpQuote,
+        tip_height: u64,
+    ) -> Result<(), AcpReject> {
+        if let Some(fee) = &quote.fee_quote {
+            if tip_height > fee.deadline_height {
+                return Err(self.scored(
+                    peer,
+                    AcpReject::QuoteExpired {
+                        deadline_height: fee.deadline_height,
+                        tip_height,
+                    },
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Replay check + write-ahead store (invariant #25).

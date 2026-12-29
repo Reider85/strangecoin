@@ -409,7 +409,11 @@ fabricated on a reject.
 - `fee_quote` — absolute `deadline_height = height + 64` (height-based, no wall
   clock), attached to `ACP_NEGOTIATE.quote.fee_quote` when an agent makes an
   offer. Parity with MCP `estimate_fee` on the shared unit price and, for
-  transfer tasks, on `gas_units` / `fee_sc` (BF-S5-001).
+  transfer tasks, on `gas_units` / `fee_sc` (BF-S5-001). The deadline is
+  **enforced** by `AcpHandler` at NEGOTIATE/TASK admission: `tip_height >
+  deadline_height` rejects with typed `QuoteExpired` + −0.1 peer score
+  (`docs/spec/acp_messages.md` §5.1, BF-S5-006), so a stale quote cannot be
+  accepted at an old `base_fee_per_gas` after the offer window.
 
 ### 5.5. `agent_getActivity`
 

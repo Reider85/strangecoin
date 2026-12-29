@@ -1,5 +1,28 @@
 # Changelog
 
+## 5.0.5 — ACP `fee_quote.deadline_height` enforcement (BF-S5-006)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-29
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-006
+
+- **Срок оферты стал обязательным**: `AcpHandler` на admission `ACP_NEGOTIATE`
+  (quote response) и `ACP_TASK` (по записанному quote пары) сверяет
+  `fee_quote.deadline_height` с `tip_height = chain_len() - 1`. При
+  `tip_height > deadline_height` возвращается типизированная ошибка
+  `AcpReject::QuoteExpired { deadline_height, tip_height }` с peer-скорингом
+  `AcpViolation::QuoteExpired` (−0.1 / 2 units); истекшая оферта не попадает в
+  карту quote и не проходит lifecycle/settlement. Граница `==` валидна,
+  legacy `fee_quote: None` остаётся совместимым; релей-хоп проверяет только
+  подпись источника. Семантика зафиксирована в `docs/spec/acp_messages.md` §5.1
+  и §9, `docs/spec/agent_integration.md` §5.4, `docs/ADR/0028-…` (Am.H) и
+  `docs/stage5/INVARIANTS_ENFORCED.md` (п. 3 determinism checklist).
+  Evidence: `tests/acp_messages.rs::{acp_fee_quote_deadline_enforced,
+  acp_task_rejects_expired_recorded_quote}` (истечение, граница, legacy,
+  TASK с истёкшим quote, byte-identical детерминизм).
+
+---
+
 ## 5.0.4 — zh-перевод fee-tip: «顶» → «小费» (BF-S5-005)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
