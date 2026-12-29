@@ -11,7 +11,6 @@
 #![cfg(all(feature = "net", feature = "vm-wasm", feature = "rpc"))]
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use secp256k1::{PublicKey, Secp256k1, SecretKey};
 use serde_json::json;
@@ -34,7 +33,7 @@ use strangecoin_api::{
 use strangecoin_core::consensus::CHAIN_ID_REGTEST;
 use strangecoin_core::escrow::{encode_deposit, escrow_id_bytes, EscrowDepositParams};
 use strangecoin_core::types::{AgentId, Transaction};
-use strangecoin_net::{AcpFeeQuote, AcpQuote, AgentId as NetAgentId};
+use strangecoin_net::{AcpEnvelope, AcpFeeQuote, AcpQuote, AgentId as NetAgentId};
 use strangecoin_sdk::AcpClient;
 use strangecoin_wallet::{derive_secret_key, encode_address, DerivationPath, Language, Mnemonic};
 
@@ -136,15 +135,43 @@ fn fee_quote_from(facade: &BlockchainFacade, gas_units: u64) -> AcpFeeQuote {
     }
 }
 
+/// Attempt-bounded poll limit for ACP delivery and mesh drain (BF-S5-007:
+/// state-based conditions, no wall-clock sleeps).
+const MAX_DELIVERY_POLLS: u32 = 160;
+
+/// `(sender, counterparty, nonce)` of a wire ACP envelope — the exact key
+/// `MetaNonceStore` uses for its write-ahead delivery marker.
+fn acp_frame_identity(frame: &[u8]) -> (NetAgentId, NetAgentId, u64) {
+    let envelope = AcpEnvelope::decode_wire(frame).expect("valid ACP wire frame");
+    let sender = envelope.sender_agent_id;
+    let (a, b) = envelope.message.pair();
+    let counterparty = if sender == a { b } else { a };
+    (sender, counterparty, envelope.message.nonce())
+}
+
 async fn relay_frame(devnet: &MultiNodeDevnet, origin: usize, frame: &[u8]) {
+    let (sender, counterparty, nonce) = acp_frame_identity(frame);
     // Node 0 is the relay-capable seed/funder for every non-origin peer.
+    // It forwards with `hop_limit = 0` to all relay-capable peers except
+    // `origin`; poll their write-ahead nonce instead of a fixed sleep.
     devnet.send_acp_via_relay(origin, 0, frame).unwrap();
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    for node in 0..devnet.node_count() {
+        if node != origin && node != 0 {
+            devnet
+                .wait_for_acp_nonce(node, sender, counterparty, nonce, MAX_DELIVERY_POLLS)
+                .await
+                .unwrap();
+        }
+    }
 }
 
 async fn direct_frame(devnet: &MultiNodeDevnet, origin: usize, target: usize, frame: &[u8]) {
+    let (sender, counterparty, nonce) = acp_frame_identity(frame);
     devnet.send_acp_direct(origin, target, frame).unwrap();
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    devnet
+        .wait_for_acp_nonce(target, sender, counterparty, nonce, MAX_DELIVERY_POLLS)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -347,7 +374,10 @@ async fn three_agent_task_chain_across_nodes_with_relay_and_sponsored_settle() {
     // Stop the P2P mesh first so no in-flight adoption can replace the
     // in-memory paymaster deposit seeded below.
     devnet.shutdown();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    devnet
+        .wait_for_mesh_shutdown(MAX_DELIVERY_POLLS)
+        .await
+        .unwrap();
     let funder = devnet.facade(0).unwrap();
     for (id, _version) in STAGE5_SCIP_VERSIONS {
         funder

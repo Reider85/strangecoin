@@ -30,6 +30,7 @@ use crate::devnet_core::{
 };
 use crate::events::EventBus;
 use crate::network::RateLimitConfig;
+use crate::storage::{Cf, MetaNonceStore};
 use crate::{announce_new_block, Block, MiningTask, Node};
 use strangecoin_core::types::Transaction;
 use strangecoin_net::protocol::hello::Capability;
@@ -488,6 +489,79 @@ impl MultiNodeDevnet {
                 &live.node.blockchain,
             );
         }
+    }
+
+    /// Last accepted ACP replay nonce for `(sender, counterparty)` on `node`
+    /// (read-only view of the `meta` CF written by `MetaNonceStore`, BF-S5-007).
+    pub fn acp_last_nonce(
+        &self,
+        node: usize,
+        sender: AgentId,
+        counterparty: AgentId,
+    ) -> Result<Option<u64>, String> {
+        let key = MetaNonceStore::key(sender, counterparty);
+        let raw = self
+            .facade(node)?
+            .storage_engine()
+            .get(Cf::Meta, &key)
+            .map_err(|err| format!("acp nonce cf read: {err}"))?;
+        match raw {
+            None => Ok(None),
+            Some(bytes) => {
+                let value: [u8; 8] = bytes.as_slice().try_into().map_err(|_| {
+                    format!("acp nonce value must be 8 BE bytes, got {}", bytes.len())
+                })?;
+                Ok(Some(u64::from_be_bytes(value)))
+            }
+        }
+    }
+
+    /// Wait until `node` has admitted an ACP frame with `nonce >= min_nonce`
+    /// from `sender` to `counterparty`. State-based (write-ahead `meta` CF
+    /// nonce), attempt-bounded like [`Self::wait_for_tip_convergence`]: the
+    /// small poll tick is only a wake-up trigger, never a wall-clock deadline.
+    pub async fn wait_for_acp_nonce(
+        &self,
+        node: usize,
+        sender: AgentId,
+        counterparty: AgentId,
+        min_nonce: u64,
+        max_polls: u32,
+    ) -> Result<u64, String> {
+        for _ in 0..max_polls {
+            if let Some(last) = self.acp_last_nonce(node, sender, counterparty)? {
+                if last >= min_nonce {
+                    return Ok(last);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(format!(
+            "ACP frame (nonce >= {min_nonce}) not admitted on node {node} within {max_polls} polls: last={:?}",
+            self.acp_last_nonce(node, sender, counterparty)?
+        ))
+    }
+
+    /// Wait until every connection loop observed the shutdown flag and
+    /// disconnected from the P2P mesh (BF-S5-007, no fixed sleep).
+    pub async fn wait_for_mesh_shutdown(&self, max_polls: u32) -> Result<(), String> {
+        for _ in 0..max_polls {
+            if self
+                .nodes
+                .iter()
+                .all(|live| live.peer_manager.connected_peers().is_empty())
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(format!(
+            "P2P mesh did not drain within {max_polls} polls: {:?}",
+            self.nodes
+                .iter()
+                .map(|live| live.peer_manager.connected_peers().len())
+                .collect::<Vec<_>>()
+        ))
     }
 
     /// Send a source-signed ACP wire frame through `relay_index` over live

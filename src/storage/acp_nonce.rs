@@ -38,7 +38,10 @@ impl MetaNonceStore {
     }
 
     /// The `meta` CF key for one direction (ADR-0030 layout).
-    fn key(sender: AgentId, counterparty: AgentId) -> Vec<u8> {
+    ///
+    /// Public so ops/test observers read the exact same key codec that
+    /// [`AcpNonceStore::store_nonce`] writes (BF-S5-007).
+    pub fn key(sender: AgentId, counterparty: AgentId) -> Vec<u8> {
         meta_key(&format!(
             "acp_nonce:{}:{}",
             hex::encode(sender.0),

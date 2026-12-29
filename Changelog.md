@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.0.6 — Multi-node ACP тест без фиксированных sleep (BF-S5-007)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-29
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-007
+
+- **Детерминизм multi-node теста**: в `tests/agents_three_party_multinode.rs`
+  удалены фиксированные `sleep(150ms)` после relay/direct ACP-кадров и
+  `sleep(300ms)` после `devnet.shutdown()`. Доставка кадра подтверждается
+  state-based poll'ом write-ahead replay-nonce в `meta` CF (`MetaNonceStore`,
+  `AcpHandler::admit_nonce`) на всех конечных узлах relay-веера / целевом узле
+  direct-отправки; остановка P2P mesh — poll'ом до пустого
+  `peer_manager.connected_peers()` на всех узлах. Оба ожидания ограничены
+  числом попыток (`MAX_DELIVERY_POLLS = 160`, wake-up 50 мс только как триггер),
+  по прецеденту `MultiNodeDevnet::wait_for_tip_convergence`; wall-clock
+  задержек в derivable-состоянии теста больше нет. `MetaNonceStore::key`
+  открыт как единственный источник формата ключа, в `MultiNodeDevnet` добавлены
+  `acp_last_nonce`, `wait_for_acp_nonce`, `wait_for_mesh_shutdown`.
+
+---
+
 ## 5.0.5 — ACP `fee_quote.deadline_height` enforcement (BF-S5-006)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
