@@ -742,6 +742,19 @@ async fn mcp_lifecycle_mcp_cli_sequence() {
 
 // -------------------------------------------------- КГ #4: reference mcp-cli
 
+/// Tool names from the generated catalog — single source of truth shared with
+/// the SDK bindings (`crates/strangecoin-sdk/tests/mcp_catalog_sync.rs`).
+fn catalog_tool_names() -> Vec<String> {
+    let catalog: Value =
+        serde_json::from_str(include_str!("../sdk/catalog/catalog.json")).expect("catalog json");
+    catalog["tools"]
+        .as_array()
+        .expect("catalog tools array")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("tool name").to_string())
+        .collect()
+}
+
 /// Round-trip through the real reference client (`uvx mcp-cli`, PyPI
 /// `mcp-cli` — documented setup in `docs/spec/mcp_server.md` §9).
 ///
@@ -798,17 +811,11 @@ async fn mcp_cli_reference_compat() {
         output.status.success(),
         "mcp-cli exited non-zero\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    for tool in [
-        "get_block",
-        "get_balance",
-        "get_nonce",
-        "submit_tx",
-        "call_contract",
-        "estimate_fee",
-        "subscribe_events",
-    ] {
+    // BF-S5-009: assert the full catalogued tool set (11 tools at v5.0),
+    // not just the 7 pre-Stage-5 names.
+    for tool in catalog_tool_names() {
         assert!(
-            stdout.contains(tool),
+            stdout.contains(&tool),
             "mcp-cli listing misses `{tool}`\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
     }

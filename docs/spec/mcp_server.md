@@ -692,8 +692,9 @@ The test seeds a temp regtest chain, writes `server_config.json` pointing
 `["--mcp-stdio", "--mcp-data-dir", <temp>]`, then runs
 `uvx mcp-cli tools --server strangecoin` with the temp directory as the
 client's CWD (mcp-cli discovers `server_config.json` there — the published
-releases ignore a pre-subcommand `--config-file`) and asserts all 7 tool
-names come back. Without the env var the test skips (CI stays offline);
+releases ignore a pre-subcommand `--config-file`) and asserts all catalogued
+tool names (11 at v5.0, read from `sdk/catalog/catalog.json`, BF-S5-009) come
+back. Without the env var the test skips (CI stays offline);
 everything it exercises is covered by
 `mcp_lifecycle_mcp_cli_sequence`.
 

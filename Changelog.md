@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.0.8 — env-gated `mcp-cli` тест сверяется с каталогом (BF-S5-009)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-30
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-009
+
+- **Полный набор тулов в reference-клиенте**: `tests/mcp_server.rs`
+  (`mcp_cli_reference_compat`) теперь берёт ожидаемые имена инструментов из
+  `sdk/catalog/catalog.json` (single source, 11 тулов на текущий момент)
+  вместо хардкода 7 до-Stage-5 имён — economy-тулы `fee_history`,
+  `get_userop_status`, `paymaster_quote`, `submit_userop` тоже ассертятся.
+  Хардкод spec-порядка в всегда-активном `mcp_lifecycle_mcp_cli_sequence`
+  сохранён как отдельный gate. Описание прогона обновлено в
+  `docs/spec/mcp_server.md` §9.1.
+
+---
+
 ## 5.0.7 — grep-гейт «0 stubs» в production-строках (BF-S5-008)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
