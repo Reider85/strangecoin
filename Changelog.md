@@ -1,5 +1,25 @@
 # Changelog
 
+## 5.0.9 — стабильные widget-id у пресетов комиссии (BF-S5-010)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-30
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-010
+
+- **Устранён неиспользуемый `id` пресета**: в
+  `crates/strangecoin-ui/src/screens/wallet.rs` удалён `let _ = id;` —
+  кнопки `low`/`standard`/`high` теперь рисуются через общий
+  `screens::settings::action_button`, который привязывает рендер к стабильному
+  `focus::widget_id(&WidgetMeta::new(id, "button", label))`, минимальному
+  touch-target и focus-ring. Идентификаторы
+  `wallet-fee-preset-{low,standard,high}` вынесены в общую константу
+  `FEE_PRESET_IDS`, используемую и в `WalletScreen::a11y_probes`, и в рендере,
+  поэтому a11y-probes и реальные виджеты больше не расходятся. Состояние
+  «запомнить выбранный пресет» в бэкенде не вводилось (пресет — чистая функция
+  рыночных перцентилей); поведение по клику не изменилось.
+
+---
+
 ## 5.0.8 — env-gated `mcp-cli` тест сверяется с каталогом (BF-S5-009)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable

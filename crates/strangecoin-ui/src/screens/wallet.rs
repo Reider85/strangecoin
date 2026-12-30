@@ -15,11 +15,18 @@ use crate::components::{Button, Card, CardText, CodeBlock, Input, InputType, Tab
 use crate::fee::{check_fee_fields, FeeWarning};
 use crate::focus::{WidgetMeta, FOCUS_OUTLINE_WIDTH, MIN_TOUCH_TARGET};
 use crate::i18n::Localization;
+use crate::screens::settings::action_button;
 use crate::screens::Screen;
 use crate::theme::ThemeManager;
 use eframe::egui;
 
 const HISTORY_PAGE_SIZE: usize = 50;
+/// Stable a11y widget ids for the fee-preset buttons (shared by probes and render).
+const FEE_PRESET_IDS: [&str; 3] = [
+    "wallet-fee-preset-low",
+    "wallet-fee-preset-standard",
+    "wallet-fee-preset-high",
+];
 
 type ContractOutcome = (ContractAction, Result<Vec<u8>, WalletError>);
 
@@ -84,11 +91,11 @@ impl WalletScreen {
         probes.push(self.send_tab.amount.a11y_probe(theme));
         probes.push(self.send_tab.fee.a11y_probe(theme));
         probes.push(self.send_tab.tip.a11y_probe(theme));
-        for (id, label) in [
-            ("wallet-fee-preset-low", "Low fee preset"),
-            ("wallet-fee-preset-standard", "Standard fee preset"),
-            ("wallet-fee-preset-high", "High fee preset"),
-        ] {
+        for (id, label) in FEE_PRESET_IDS.iter().copied().zip([
+            "Low fee preset",
+            "Standard fee preset",
+            "High fee preset",
+        ]) {
             probes.push(Self::interactive_probe(theme, id, "button", label));
         }
         probes.push(Button::new("Send").a11y_probe(theme));
@@ -424,27 +431,19 @@ impl SendTab {
             ));
             if quote.active {
                 ui.horizontal(|ui| {
-                    for (id, label, preset) in [
-                        ("wallet-fee-preset-low", low_label, quote.presets.low),
-                        (
-                            "wallet-fee-preset-standard",
-                            standard_label,
-                            quote.presets.standard,
-                        ),
-                        ("wallet-fee-preset-high", high_label, quote.presets.high),
-                    ] {
-                        let preset_tip = preset.saturating_sub(quote.base_fee_per_gas);
-                        if ui
-                            .add(
-                                egui::Button::new(label)
-                                    .min_size(egui::vec2(MIN_TOUCH_TARGET, MIN_TOUCH_TARGET)),
-                            )
-                            .clicked()
-                        {
+                    for ((label, preset), id) in [
+                        (low_label, quote.presets.low),
+                        (standard_label, quote.presets.standard),
+                        (high_label, quote.presets.high),
+                    ]
+                    .into_iter()
+                    .zip(FEE_PRESET_IDS)
+                    {
+                        if action_button(&label, id, ui, theme_manager) {
+                            let preset_tip = preset.saturating_sub(quote.base_fee_per_gas);
                             self.fee.set_value(&preset.to_string());
                             self.tip.set_value(&preset_tip.to_string());
                         }
-                        let _ = id;
                     }
                 });
             }
