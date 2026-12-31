@@ -2447,11 +2447,14 @@ pub mod test_support {
             )];
             transactions.extend(txs);
             // S5-core-P03: crafted test blocks follow the same deterministic
-            // base-fee rule as mined blocks (no clock/RNG in the preimage).
+            // base-fee rule that `Blockchain::commit_block` validates against
+            // (`parent_state.receipts` from the StateCache, not `inner.receipts`
+            // — BF-S5-013), with no clock/RNG in the preimage.
+            let parent_state = inner.balances.to_state();
             let fee_active = inner.rules.expected_version(height)
                 >= strangecoin_core::economics::fee_market::FEE_MARKET_CONSENSUS_VERSION;
             let base_fee_per_gas = if fee_active {
-                let parent_gas_used: u64 = inner
+                let parent_gas_used: u64 = parent_state
                     .receipts
                     .iter()
                     .filter(|receipt| receipt.block_height == previous.index)
@@ -2482,7 +2485,6 @@ pub mod test_support {
                 receipts_root: [0u8; 32],
             };
             block.tx_root = strangecoin_core::serialize::compute_tx_root(&block.transactions);
-            let parent_state = inner.balances.to_state();
             #[cfg(feature = "vm-wasm")]
             let post = {
                 let mut vm = strangecoin_vm_wasm::WasmiExecutor::new();

@@ -1,5 +1,39 @@
 # Changelog
 
+## 5.0.12 — e2e активного fee market на devnet (BF-S5-013)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-31
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-013
+
+- **Закрыт пробел e2e S5-ui-P01**: новый тест
+  `tests/devnet_e2e.rs::devnet_active_fee_market_explorer_parity_with_eth_gas_price`
+  (`#[cfg(feature = "explorer")]`) прогоняет буквальный CLI-оверрайд
+  `sc devnet scip activate 3 --at 2`, активирует SCIP-3 на реальной regtest
+  RocksDB-цепочке, крафтит 4 блока с подписанными transfer-нагрузками и
+  проверяет через живой explorer REST `/api/v1/fees`: `active=true`,
+  `burn_total>0`, `reward_split` сходится, `presets.standard>0` и точно совпадает
+  с `eth_gasPrice`; добавлен CI-гейт `cargo test --features explorer --test devnet_e2e`.
+- **Три попутных фикса, без которых сценарий BF-S5-013 не выполнялся**:
+  1. `src/cli/devnet.rs` + `src/devnet_core.rs` — `sc devnet start` и
+     `fork_from_snapshot` теперь пишут `META_CHAIN_ID = 3` в `Cf::Meta`;
+     ранее `command_scip_activate` читал этот ключ, но никто его не записывал,
+     поэтому CLI-оверрайд всегда отказывал (`refusing`) даже на regtest.
+     Fail-closed проверка `chain_id == 3` сохранена.
+  2. `src/lib.rs::craft_block_at_with_signals` — расчёт `parent_gas_used` для
+     `base_fee_per_gas` приведён к валидируемому
+     `parent_state.receipts` (`StateCache::to_state()`), а не `inner.receipts`:
+     при последовательных fee-активных блоках с транзакциями заголовок
+     расходился с `validate_and_apply` (`base fee mismatch: expected 392, got 400`).
+- **Честные FBP**: `sc_devnetMine` (`mine_instant`) по-прежнему крафтит пустые
+  блоки (drain только encrypted-mempool), а стандартный genesis на 10 000 SC не
+  позволяет оплатить даже один 21 000-gas EIP-1559 transfer при base fee ≥ 1;
+  поэтому тест использует devnet-only пополнение баланса в `Cf::State` и
+  `test_support::craft_block_at`. Консенсус, genesis и режимы продакшн-майнинга
+  не изменены.
+
+---
+
 ## 5.0.11 — разделение relay-capability на forward и recipient (BF-S5-012)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable

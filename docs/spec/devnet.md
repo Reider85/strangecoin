@@ -28,6 +28,7 @@ No P2P, sync, PoW loop, GUI, or `EventBus` consumer other than WS subscriptions.
 | `start --fork-from-snapshot F` | commitment-verified snapshot import (network_id 3 only), no prefund |
 | `mine N [--rpc-port P]` | posts `sc_devnetMine(["0xN"])`; preflights `eth_chainId == 3` |
 | `fork F` | alias for `start --fork-from-snapshot F` |
+| `scip activate <id> --at <height>` | regtest-only forced `ActivationRecord` in `meta` CF (S5-core-P01, ADR-0037); opens RocksDB standalone, so the node must be stopped; `META_CHAIN_ID = 3` marker is written by `start` and `fork_from_snapshot` (BF-S5-013) |
 
 Defaults: `D = ./devnet`, HTTP `8545`, WS `8546`; no explorer listener unless
 `--explorer-port` is passed. Unknown flags, port 0, equal ports, `N = 0`,
@@ -108,6 +109,12 @@ connection budget `-32046`, request timeout `-32603`).
    chain), deploying via a crafted block with the 0-based create nonce.
    `genesis.json` and its golden hash stay unchanged; the printed address
    must be copied into `[acp] escrow_contract` to enable settlement.
+9. **Active fee market on a default devnet (BF-S5-013)**: `sc_devnetMine` crafts
+   empty blocks, and the 10 000-SC regtest genesis cannot pay a 21 000-gas
+   EIP-1559 transfer even at the base-fee floor (1). The active-fee-market e2e
+   (`tests/devnet_e2e.rs`) therefore funds a deterministic DEV account in
+   `Cf::State` and crafts transfer-loaded blocks via `test_support::craft_block_at`
+   on a CLI-activated chain; genesis, consensus and production mining are untouched.
 
 ## 8. Verification evidence
 

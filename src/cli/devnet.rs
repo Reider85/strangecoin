@@ -418,6 +418,15 @@ async fn command_start(args: &DevnetArgs) -> Result<(), String> {
                 args.data_dir.display()
             ));
         }
+        // BF-S5-013: persist the regtest chain id so the standalone
+        // `sc devnet scip activate` CLI can fail-closed on mainnet/testnet DBs.
+        engine
+            .put(
+                crate::storage::Cf::Meta,
+                &crate::storage::meta_key(crate::storage::META_CHAIN_ID),
+                &crate::storage::codec::encode_u32(DEVNET_CHAIN_ID),
+            )
+            .map_err(|err| err.to_string())?;
         drop(engine);
     }
 

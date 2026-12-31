@@ -284,6 +284,11 @@ jobs:
           cargo test --features explorer --test faucet_explorer_e2e -j 2
           cargo test --test docs_quickstart_smoke
 
+      # BF-S5-013: active EIP-1559 fee-market e2e needs the opt-in explorer
+      # listener, so it is compiled out of the default `nextest --workspace` run.
+      - name: Active devnet fee market e2e (BF-S5-013)
+        run: cargo test --features explorer --test devnet_e2e -j 2
+
       - name: Ensure disk headroom before SDK gates
         if: ${{ !vars.RUNS_ON }}
         shell: bash

@@ -161,6 +161,14 @@ pub fn fork_from_snapshot(
     let engine = crate::storage::RocksDbEngine::open(data_dir)?;
     let imported = crate::storage::import_snapshot(&engine, snapshot, DEVNET_CHAIN_ID)
         .map_err(|err| StrangecoinError::ConfigError(format!("snapshot import failed: {err}")))?;
+    // BF-S5-013: same chain-id marker as `devnet start`, so the standalone
+    // `sc devnet scip activate` override recognizes a forked regtest DB too.
+    use crate::storage::StorageEngine;
+    engine.put(
+        crate::storage::Cf::Meta,
+        &crate::storage::meta_key(crate::storage::META_CHAIN_ID),
+        &crate::storage::codec::encode_u32(DEVNET_CHAIN_ID),
+    )?;
     drop(engine);
     info!(height = imported.height, state_root = ?imported.state_root, "devnet forked from snapshot");
     Ok(header)
