@@ -148,7 +148,8 @@ the one-command agent onboarding surface:
 Stage-4 single-chain reclassification (BF-S4-P05 / Amendment F) is superseded
 by an opt-in multi-node P2P mode. `cargo strangecoin agent devnet --nodes N
 [--agents M] [--fund SC] [--out path]` starts N real nodes (Noise P2P mesh,
-per-node RocksDB/keystore/port, `Capability::AcpRelay`) with node 0 as
+per-node RocksDB/keystore/port, `Capability::AcpRelay` +
+`Capability::AcpRelayRecipient`) with node 0 as
 bootstrap peer, relay and funder; other nodes start from node 0's
 commitment-verified regtest snapshot, then converge on tip via P2P. Agents are
 funded by crafted transfers announced over the mesh. `--single` (and the

@@ -74,10 +74,17 @@ pub enum Capability {
     /// Advertised only when `[mempool] encrypted_mode` is enabled; the HELLO
     /// wire layout (20 bytes) and `MIN_PROTO_VERSION` stay unchanged.
     EncryptedMempool = 0x80,
-    /// Third-peer gossip relay for signed ACP envelopes (S5-acp-P01,
-    /// ADR-0034). Opt-in via `[acp] relay_enabled`; unnegotiated peers never
-    /// receive relay frames.
+    /// Third-peer gossip relay **forwarding** for signed ACP envelopes
+    /// (S5-acp-P01, ADR-0034; BF-S5-012 / Amendment A). Opt-in via
+    /// `[acp] relay_enabled`; unnegotiated peers never forward relay frames.
     AcpRelay = 0x100,
+    /// **Receiving** final-hop relayed ACP envelopes (`hop_limit == 0`)
+    /// addressed to local agents (BF-S5-012, ADR-0034 Amendment A). Advertised
+    /// by default on `net`-enabled nodes; requires only the existing source
+    /// signature check (`AcpHandler::validate_relay_frame`), bounded dedup,
+    /// path/hop caps and the `acp_relay` rate bucket. Does **not** authorize
+    /// forwarding — that still requires `AcpRelay`.
+    AcpRelayRecipient = 0x200,
 }
 
 impl Capability {

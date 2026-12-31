@@ -608,6 +608,31 @@ CI gates:
   third-peer relay (tag `0x1A`, best-effort broadcast, source signature
   preserved, bounded path/hop, dedicated bucket); the on-chain storage rule is
   unchanged and relayed settlement is byte-identical to the direct path.
+### 12.1. Relay capability split: forward vs recipient (BF-S5-012, ADR-0034 Amendment A)
+
+`Capability::AcpRelay = 0x100` authorizes **forwarding** only; it stays opt-in
+via `[acp] relay_enabled` (default off, config.toml + restart).
+`Capability::AcpRelayRecipient = 0x200` authorizes **receiving final-hop relay
+frames** (`hop_limit == 0`) addressed to local agents and is advertised by
+default on every `net`-enabled node. Reception requires no relay mode: the
+recipient runs `validate_relay_frame` (source secp256k1 signature), bounded
+dedup, path/hop caps and the `acp_relay` rate bucket before the full `handle()`
+pipeline (nonce + escrow + settlement); it never forwards.
+
+| Node role | Local capabilities | Receives `hop_limit == 0` | Forwards `hop_limit > 0` |
+|---|---|---|---|
+| Relay (forwarder) | `AcpRelay \| AcpRelayRecipient` | yes | yes |
+| Recipient-only (default) | `AcpRelayRecipient` | yes | no (debug drop) |
+| Pre-BF-S5-012 peer | none | no | no |
+
+Relay peer selection: a final-hop frame (`hop_limit - 1 == 0`) goes to connected
+peers negotiating `AcpRelay | AcpRelayRecipient` (excluding `origin` and
+`relay_path`); intermediate hops go only to `AcpRelay` peers. HELLO negotiation
+is a bitwise AND, so forwarders advertise both bits. Wire tag `0x1A`, the relay
+frame codec, HELLO's 20-byte layout, `MIN_PROTO_VERSION = 2` and consensus are
+unchanged. Mixed networks with a pre-BF-S5-012 relay still require
+`[acp] relay_enabled` on the recipient (honest FBP).
+
 - **ACP does not do off-chain HTLC settlement.** Stage 4 uses on-chain
   `EscrowVault` for settlement (publicly verifiable). Off-chain HTLC is
   Stage 5+ research.

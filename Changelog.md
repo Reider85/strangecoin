@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.0.11 — разделение relay-capability на forward и recipient (BF-S5-012)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-31
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-012
+
+- **Получатель relay-кадров больше не обязан включать `[acp] relay_enabled`**:
+  capability разделена на `Capability::AcpRelay = 0x100` (opt-in **форвардинг**)
+  и `Capability::AcpRelayRecipient = 0x200` (по умолчанию **приём** финального
+  хопа `hop_limit == 0`, адресованного локальным агентам). В
+  `crates/strangecoin-net/src/peer/connection_loop.rs` локальный гейт и выбор
+  пиров разделены: финальный хоп доставляется пирам с
+  `AcpRelay | AcpRelayRecipient`, промежуточные хопы — только `AcpRelay`;
+  узел без `AcpRelay` не форвардит кадры с `hop_limit > 0`. Проверка
+  source-подписи (`validate_relay_frame`), dedup, path/hop-лимиты, бакет
+  `acp_relay` и `AcpRelayViolation` scoring сохраняются. Пroduction-узел и
+  multi-node devnet advertise `AcpRelayRecipient` по умолчанию (forwarder
+  advertise оба бита из-за AND-переговоров HELLO). Wire-формат кадра `0x1A`,
+  20-байтовый HELLO, `MIN_PROTO_VERSION = 2` и консенсус не меняются.
+  Зафиксирован честный FBP: со старым релеем `v5.0.0` (не знающим `0x200`)
+  получателю всё ещё нужен `[acp] relay_enabled`. Обновлены
+  `docs/ADR/0034-relayed-acp.md` (Amendment A, до кода),
+  `docs/spec/acp_messages.md` §12.1, `tools/devnet/agent/README.md`,
+  `docs/spec/devnet.md` и V-65 в threat model; добавлены интеграционные тесты
+  `crates/strangecoin-net/tests/acp_relay_capabilities.rs` на реальных Noise-сессиях.
+
+---
+
 ## 5.0.10 — честная маркировка `escrow_cost` в `agent_estimateTaskCost` (BF-S5-011)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable

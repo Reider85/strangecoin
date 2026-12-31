@@ -8,6 +8,37 @@ gate (§3 #2, BF-S4-P09). ADR-0030 (ACP wire + real EscrowVault settlement) and
 ADR-0040 (sealed-envelope relay, wire-tag precedent) are prerequisites; no
 consensus rule changes here (transport layer only).
 
+**Amendment A (2026-12-31, BF-S5-012) — split `relay-forward` vs `relay-recipient`
+capabilities.** Decision 3 conflated two roles in `Capability::AcpRelay = 0x100`:
+forwarding relayed frames and receiving a final-hop frame (`hop_limit == 0`)
+addressed to the local node. A recipient with `[acp] relay_enabled = false` was
+therefore invisible to relay forwarding and dropped inbound `0x1A` frames at
+the local capability gate (`crates/strangecoin-net/src/peer/connection_loop.rs`).
+Amendment A keeps `AcpRelay = 0x100` as the opt-in **relay-forward** role and
+adds `Capability::AcpRelayRecipient = 0x200` as the **relay-recipient** role:
+
+- `AcpRelayRecipient` is advertised by default on every `net`-enabled node
+  (receiving needs only the existing `AcpHandler::validate_relay_frame` source
+  signature check, bounded dedup, path/hop caps, the `acp_relay` rate bucket
+  and the full `handle()` nonce/settlement pipeline at the final hop). It does
+  **not** authorize forwarding.
+- Forwarding (`hop_limit > 0`) still requires `AcpRelay` both locally and on
+  the selected peer. For the final hop (`hop_limit - 1 == 0`) a relay selects
+  peers with `AcpRelay | AcpRelayRecipient`. Because HELLO negotiation is a
+  bitwise AND, a relay forwarder must advertise both bits: otherwise a
+  recipient-only peer would negotiate 0 and never be selected.
+- Wire impact: HELLO stays 20 bytes (`u32` bitfield, bit `0x200` was free),
+  `MIN_PROTO_VERSION` stays 2, tag `0x1A` and the relay frame codec are
+  unchanged; no consensus/genesis change.
+- Backward-compatibility FBP: a `v5.0.0` relay does not know bit `0x200`, so
+  in mixed networks with an old relay the recipient still needs
+  `[acp] relay_enabled = true`. Two upgraded nodes (new relay + recipient-only
+  node) deliver final-hop frames without relay mode on the recipient.
+- Threat V-65: default-on recipient capability widens inbound exposure to
+  signed `0x1A` frames, but those remain bounded by the `acp_relay` bucket,
+  pre-allocation length caps, signature verification before processing and
+  existing `AcpRelayViolation` scoring; forwarding authority is unchanged.
+
 **Numbering FBP:** ADR-0034 is a reserved BACKLOG §5 slot ("Wire ACP-over-gossip,
 relay through third peer"). `analytics/ROADMAP.md` also reserves 0034 for the
 Stage 6 K-framework WASM model; `analytics/prompt-stage5.md:34` explicitly
@@ -59,13 +90,16 @@ handled by the *outer* wrapper and by peer scoring on the authenticated Noise
    requires canonical re-encode equality (ADR-0040 `encrypted.rs` precedent).
    `MAX_ACP_RELAY_PATH = 3` bounds path memory; `hop_limit` default 3.
 
-3. **Capability and activation.** `Capability::AcpRelay = 0x100`; the enum's
-   `#[repr(u8)]` becomes `#[repr(u32)]` (all eight u8 bits are occupied:
-   `0x01..=0x80`). The HELLO wire layout stays 20 bytes and
-   `MIN_PROTO_VERSION` stays 2 — unnegotiated peers simply never receive relay
-   frames. Advertisement and forwarding are opt-in: `[acp] relay_enabled`
-   (default `false`, config.toml + restart); tests inject the capability bit
-   directly. This bounds the V-65 attack surface.
+3. **Capability and activation (superseded for reception by Amendment A).**
+   `Capability::AcpRelay = 0x100`; the enum's `#[repr(u8)]` becomes
+   `#[repr(u32)]` (all eight u8 bits are occupied: `0x01..=0x80`). The HELLO
+   wire layout stays 20 bytes and `MIN_PROTO_VERSION` stays 2 — unnegotiated
+   peers simply never receive relay frames. Advertisement and forwarding are
+   opt-in: `[acp] relay_enabled` (default `false`, config.toml + restart);
+   tests inject the capability bit directly. This bounds the V-65 attack
+   surface. Amendment A splits the receiving role into
+   `Capability::AcpRelayRecipient = 0x200` (default on) while keeping
+   `AcpRelay` as the opt-in forwarding role.
 
 4. **Validation split — relay nodes never settle.** `AcpHandler` gains
    `validate_relay_frame(frame, origin_peer)`: wire decode → `AcpEnvelope::verify()`

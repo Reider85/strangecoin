@@ -35,7 +35,7 @@ cargo strangecoin agent devnet --nodes 4 --agents 3 --fund 1000SC --out agents.j
 - `--nodes N` (`2..=10`) starts N **real** nodes in one process with a full
   Noise P2P mesh, an isolated RocksDB directory per node, deterministic
   Ed25519 identities (`NodeKeypair::from_seed([i; 32])`) and
-  `Capability::AcpRelay` enabled on every node. Default ports (loopback only):
+  `Capability::AcpRelay` (forwarding) and `Capability::AcpRelayRecipient` (final-hop reception, BF-S5-012) enabled on every node. Default ports (loopback only):
   P2P `19081 + i`, RPC `18545 + i`. The command stays alive until Ctrl-C.
 - Node 0 is the bootstrap peer, third-peer ACP relay and funder. It mines the
   deterministic prefund (10 × 1000 raw units), deploys `EscrowVault`, and
@@ -65,6 +65,7 @@ temp directory unless `MultiNodeDevnetConfig::data_dir` is provided.
   devnet exposes relay peers via JSONL `relay_peers` and
   `MultiNodeDevnet::send_acp_via_relay`; generic SDK peer discovery stays
   injectable (Stage 5+ residual).
+- Final-hop reception does **not** require `[acp] relay_enabled`: receiving nodes advertise `Capability::AcpRelayRecipient` by default (BF-S5-012 / ADR-0034 Amendment A), while only forwarders need `[acp] relay_enabled` (`Capability::AcpRelay`). With a pre-BF-S5-012 relay peer, the recipient still needs relay mode enabled (old relays do not know bit `0x200`).
 - Third-peer relay broadcast is best-effort across all relay-capable peers;
   `ACP_SETTLE` (which mines an on-chain release) is delivered directly to the
   escrow destination node in the multi-node e2e so exactly one node mines the

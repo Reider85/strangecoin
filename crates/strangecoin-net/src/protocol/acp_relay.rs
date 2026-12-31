@@ -284,6 +284,10 @@ mod tests {
         assert!(crate::protocol::is_known_tag(MSG_ACP_RELAY));
         assert_eq!(MSG_ACP_RELAY, 0x1A);
         assert_eq!(crate::protocol::hello::Capability::AcpRelay.bit(), 0x100);
+        assert_eq!(
+            crate::protocol::hello::Capability::AcpRelayRecipient.bit(),
+            0x200
+        );
         let cfg = crate::rate_limiter::RateLimitConfig::default();
         assert_eq!(cfg.acp_relay, crate::rate_limiter::BucketSpec::new(100, 10));
         let now = std::time::Instant::now();

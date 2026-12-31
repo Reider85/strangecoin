@@ -440,9 +440,12 @@ pub struct AcpConfig {
     /// `tip % cadence == 0`. Zero disables the sweep (honest no-op).
     #[serde(default = "default_acp_lifecycle_sweep_every_blocks")]
     pub lifecycle_sweep_every_blocks: u64,
-    /// Third-peer gossip relay (S5-acp-P01, ADR-0034). Default off: a node
-    /// advertises `Capability::AcpRelay` and forwards signed ACP envelopes
-    /// only when explicitly enabled here (config.toml + restart).
+    /// Third-peer gossip relay **forwarding** (S5-acp-P01, ADR-0034;
+    /// BF-S5-012 / Amendment A). Default off: a node advertises
+    /// `Capability::AcpRelay` and forwards signed ACP envelopes only when
+    /// explicitly enabled here (config.toml + restart). Receiving final-hop
+    /// frames addressed to local agents is always on via
+    /// `Capability::AcpRelayRecipient` and does not require this flag.
     #[serde(default)]
     pub relay_enabled: bool,
 }

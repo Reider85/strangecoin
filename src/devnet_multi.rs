@@ -225,7 +225,8 @@ impl MultiNodeDevnet {
                 max_connections: DEVNET_MAX_CONNECTIONS,
                 max_per_ip_range: DEVNET_MAX_PER_IP_RANGE,
                 local_capabilities: strangecoin_net::protocol::hello::STAGE2_CAPABILITIES
-                    | Capability::AcpRelay.bit(),
+                    | Capability::AcpRelay.bit()
+                    | Capability::AcpRelayRecipient.bit(),
                 ..PeerManagerConfig::default()
             };
             let peer_manager = Arc::new(PeerManager::new(pm_config, identity));

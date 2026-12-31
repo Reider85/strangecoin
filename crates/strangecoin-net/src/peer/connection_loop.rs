@@ -378,15 +378,18 @@ fn dispatch_acp(ctx: &ConnectionContext, node_id: NodeId, payload: &[u8]) -> boo
     true
 }
 
-/// Third-peer ACP relay dispatch (S5-acp-P01, ADR-0034, V-65).
+/// Third-peer ACP relay dispatch (S5-acp-P01, ADR-0034, BF-S5-012 / Amendment A, V-65).
 ///
 /// The source signature is verified at every hop with `validate_relay_frame`
 /// (no nonce/escrow/settlement on relays). `hop_limit == 0` marks the final
-/// hop — that node alone runs the full `AcpHandler::handle` pipeline; every
-/// earlier hop only forwards to negotiated relay-capable peers, skipping the
-/// origin and every peer already in the path. Paths are transparent and
-/// bounded; loops, forged signatures and hop abuse feed the ADR-0022 ladder
-/// through the relay-specific violation class.
+/// hop — that node alone runs the full `AcpHandler::handle` pipeline; it needs
+/// only `Capability::AcpRelayRecipient` (default on), not forwarding mode.
+/// Earlier hops require `Capability::AcpRelay` (opt-in forwarding) and forward
+/// to negotiated peers: final-hop frames to `AcpRelay | AcpRelayRecipient`
+/// peers, intermediate hops to `AcpRelay` peers only, skipping the origin and
+/// every peer already in the path. Paths are transparent and bounded; loops,
+/// forged signatures and hop abuse feed the ADR-0022 ladder through the
+/// relay-specific violation class.
 #[cfg(feature = "acp")]
 fn dispatch_acp_relay(ctx: &ConnectionContext, origin: NodeId, payload: &[u8]) -> bool {
     use crate::peer::scoring::AcpRelayViolation;
@@ -397,8 +400,13 @@ fn dispatch_acp_relay(ctx: &ConnectionContext, origin: NodeId, payload: &[u8]) -
         debug!(target = "net::acp", peer = %origin, "acp relay dropped — handler not wired");
         return true;
     };
-    if ctx.peer_manager.local_capabilities() & Capability::AcpRelay.bit() == 0 {
-        debug!(target = "net::acp", peer = %origin, "acp relay dropped — relay capability disabled");
+    let local_caps = ctx.peer_manager.local_capabilities();
+    let can_forward = local_caps & Capability::AcpRelay.bit() != 0;
+    // A forwarder is also a recipient; a default node only needs the
+    // recipient bit to accept final-hop frames addressed to its agents.
+    let can_receive = can_forward || local_caps & Capability::AcpRelayRecipient.bit() != 0;
+    if !can_receive {
+        debug!(target = "net::acp", peer = %origin, "acp relay dropped — recipient capability disabled");
         return true;
     }
 
@@ -464,16 +472,28 @@ fn dispatch_acp_relay(ctx: &ConnectionContext, origin: NodeId, payload: &[u8]) -
         return true;
     }
 
+    if !can_forward {
+        debug!(target = "net::acp", peer = %origin, "acp relay dropped — forwarding capability disabled");
+        return true;
+    }
+
     let mut next_path = frame.path.clone();
     next_path.push(origin);
-    let forwarded = match encode_relay(&frame.inner_frame, &next_path, frame.hop_limit - 1) {
+    let next_hop = frame.hop_limit - 1;
+    let forwarded = match encode_relay(&frame.inner_frame, &next_path, next_hop) {
         Ok(bytes) => bytes,
         Err(err) => {
             warn!(target = "net::acp", peer = %origin, error = %err, "relay re-encode failed");
             return true;
         }
     };
-    let bit = Capability::AcpRelay.bit();
+    // BF-S5-012 / ADR-0034 Amendment A: a final-hop frame needs only a
+    // recipient-capable peer, while intermediate hops need a forwarder.
+    let peer_mask = if next_hop == 0 {
+        Capability::AcpRelay.bit() | Capability::AcpRelayRecipient.bit()
+    } else {
+        Capability::AcpRelay.bit()
+    };
     for peer in ctx.peer_manager.connected_peers() {
         if peer == origin || next_path.contains(&peer) {
             continue;
@@ -481,7 +501,7 @@ fn dispatch_acp_relay(ctx: &ConnectionContext, origin: NodeId, payload: &[u8]) -
         let capable = ctx
             .peer_manager
             .peer_capabilities(&peer)
-            .is_some_and(|caps| caps & bit != 0);
+            .is_some_and(|caps| caps & peer_mask != 0);
         if capable {
             if let Err(err) = ctx.peer_manager.send_to_peer(&peer, &forwarded) {
                 debug!(target = "net::acp", peer = %peer, error = %err, "acp relay send failed");
