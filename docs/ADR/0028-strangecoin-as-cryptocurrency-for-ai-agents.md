@@ -422,7 +422,10 @@ changed by this amendment.
 - **Fee-aware ACP.** `agent_estimateTaskCost` becomes a deterministic quote:
   VM dry-run gas (`gas_units`/`gas_estimate`), EIP-1559 `base_fee` and
   `suggested_tip` from the committed tip (S5-core-P03), `escrow_cost` (the
-  existing 2× reservation — FBP: not a deposit+settle dry-run), an optional
+  existing 2× reservation — FBP: not a deposit+settle dry-run; BF-S5-011
+  surfaces `"escrow_cost_mode": "2x_empty_call_proxy"` in the
+  `agent_estimateTaskCost` response so consumers cannot mistake the proxy for
+  an exact estimate, while the ACP wire `AcpFeeQuote` stays unchanged), an optional
   read-only `sponsor_quote` from the paymaster policy snapshot (quota is **not**
   consumed by a quote), and `fee_quote.deadline_height` derived from injected
   height. Existing response keys stay for back-compatibility; the short names

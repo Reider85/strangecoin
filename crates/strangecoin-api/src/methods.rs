@@ -34,6 +34,11 @@ use crate::session::{AgentSession, AgentSessionManager, SessionMetadata, Session
 /// (S5-acp-P02). Height-based so the offer never depends on wall clock.
 const FEE_QUOTE_TTL_BLOCKS: u64 = 64;
 
+/// Honest label of the `escrow_cost` estimate (BF-S5-011): 2 × dry-run of an
+/// empty call to EscrowVault, not a real `deposit`+`release` dry-run. Exact
+/// escrow calldata simulation (`strangecoin_core::escrow`) is Stage 6 work.
+const ESCROW_COST_MODE: &str = "2x_empty_call_proxy";
+
 /// Method registry for the `agent_*` namespace.
 pub struct MethodRegistry {
     methods: HashMap<String, Box<dyn AgentMethod + Send + Sync>>,
@@ -913,6 +918,9 @@ impl AgentMethodImpl {
             "suggested_tip_per_gas": tip,
             "fee_market_active": unit_price > 0,
             "escrow_available": !ctx.config.escrow_vault.trim().is_empty(),
+            // BF-S5-011: consumers must not mistake the 2× empty-call proxy
+            // for a deposit+settle dry-run (full simulation deferred to Stage 6).
+            "escrow_cost_mode": ESCROW_COST_MODE,
             // prompt-stage5.md S5-acp-P02 short names are aliases, not a rename.
             "gas_estimate": gas_units,
             "base_fee": base_fee,

@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.0.10 — честная маркировка `escrow_cost` в `agent_estimateTaskCost` (BF-S5-011)
+
+**Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable
+**Date**: 2026-12-31
+**Prompt**: `analytics/BUGFIXES-stage5.md` BF-S5-011
+
+- **Явный FBP-режим оценки escrow**: в ответ `agent_estimateTaskCost` добавлено
+  аддитивное поле `"escrow_cost_mode": "2x_empty_call_proxy"` — `escrow_cost`
+  получается как 2 × dry-run пустого call к `EscrowVault`, а не как dry-run
+  реальных `deposit`+`release`. Агент, показывающий `fee_quote` контрагенту в
+  `ACP_NEGOTIATE`, теперь видит, что это прокси, а не точная стоимость
+  escrow-операций. Wire-формат `AcpFeeQuote` и консенсус не меняются; точный
+  расчёт по селекторам `strangecoin_core::escrow` остаётся работой Stage 6.
+  Обновлены `docs/spec/agent_integration.md` §5.4 и
+  `docs/ADR/0028-strangecoin-as-cryptocurrency-for-ai-agents.md` (Amendment H);
+  ассерты добавлены в `tests/mcp_server.rs` и `tests/agent_rpc.rs`.
+
+---
+
 ## 5.0.9 — стабильные widget-id у пресетов комиссии (BF-S5-010)
 
 **Status**: Unreleased / post-`v5.0.0-stage5` bugfix, stage tag stays immutable

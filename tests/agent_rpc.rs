@@ -275,6 +275,7 @@ async fn keyless_node_fails_closed_and_stubs_stay_typed() {
     assert_eq!(cost["fee_quote"]["gas_units"], TRANSFER_GAS_COST);
     assert_eq!(cost["base_fee_per_gas"], 0);
     assert_eq!(cost["fee_market_active"], false);
+    assert_eq!(cost["escrow_cost_mode"], "2x_empty_call_proxy");
 }
 
 #[tokio::test]

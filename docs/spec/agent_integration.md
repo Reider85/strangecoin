@@ -373,6 +373,7 @@ fabricated on a reject.
   "base_fee_per_gas": 448,
   "suggested_tip_per_gas": 12,
   "fee_market_active": true,
+  "escrow_cost_mode": "2x_empty_call_proxy",
   "gas_estimate": 125000,
   "base_fee": 448,
   "suggested_tip": 12,
@@ -400,7 +401,10 @@ fabricated on a reject.
   `suggested_tip_per_gas` from the committed tip; S5-core-P03). `0` before
   SCIP-3 activates; the fixed Stage 4 price constant is removed.
 - `acp_escrow_cost_sc` / `escrow_cost` — gas × unit price for the 2×
-  EscrowVault reservation (FBP in ADR-0028 Amendment H).
+  EscrowVault reservation (FBP in ADR-0028 Amendment H); `escrow_cost_mode`
+  is `"2x_empty_call_proxy"` to make that proxy explicit (BF-S5-011). A real
+  `deposit`+`release` calldata dry-run is deferred to Stage 6; `escrow_cost` is
+  `"0"` when `escrow_available` is `false`.
 - `total_sc` — `amount` + `fee_sc` + `acp_escrow_cost_sc`.
 - `sponsor_quote` — read-only verdict from the live paymaster policy snapshot
   (deposit, floor, height-window quota, allowed methods, max gas); never

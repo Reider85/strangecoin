@@ -1697,6 +1697,9 @@ async fn agent_estimate_task_cost_parity_with_mcp_estimate_fee() {
     assert_eq!(cost["fee_quote"]["height"], height);
     assert_eq!(cost["fee_quote"]["deadline_height"], height + 64);
     assert_eq!(cost["sponsor_quote"]["verdict"], "unavailable");
+    // BF-S5-011: the escrow estimate is explicitly labelled as a 2× empty-call
+    // proxy, never presented as a deposit+settle dry-run.
+    assert_eq!(cost["escrow_cost_mode"], "2x_empty_call_proxy");
 
     // BF-S5-001: transfer consumes the consensus gas, so fee_sc is the real
     // cost (not zero) and matches MCP `estimate_fee` on both gas and price.
